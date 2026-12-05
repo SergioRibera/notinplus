@@ -4090,9 +4090,9 @@ dependencies = [
 
 [[package]]
 name = "istmo"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f9ef7ecff82a77a877e08f9f0fce49d3841358f344e428f56b74ddc48c0ee7e"
+checksum = "62dcf26bfc5802b21e46fc2e2c872e4941ae8bd153ea912fb941ce44fcebb1b1"
 dependencies = [
  "istmo-android",
  "istmo-core",
@@ -4103,9 +4103,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-android"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad179466d509ea51ad26fe6fa99d758709c0532e270c06511874570d2044ce01"
+checksum = "98274c37094a525f2ce75bf3a47018d588aa9b13fb3759fe8c82a52bbf280002"
 dependencies = [
  "android-activity",
  "flume",
@@ -4118,9 +4118,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-build"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40ed9df0d2ea22a9e019ba7b469a31a765bf38e5e8704598b0816bc768bb4433"
+checksum = "55901cef8059f2c78e1ed5ef485a75e05dc2497ac4d157a24814e1fb2e2ac79a"
 dependencies = [
  "embed-resource",
  "globset",
@@ -4137,9 +4137,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-camera"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e33ee299850fd1ab8b6ac68a2f1525e2521e43c6938548b4f5519687c6dc2d61"
+checksum = "9a9911936f24863c9b07f4fc331fcb78f6d19c4a52530599bcd8f44ef08e93fc"
 dependencies = [
  "flume",
  "istmo-build",
@@ -4153,9 +4153,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-core"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eeb7f736c5805f8352c2623ed6ab9b040d6b4c54a0adf469e629016dfe87e1e6"
+checksum = "3303057949dfe2e71d811671e8c256de8d7eb2413250652fd58068622041ce63"
 dependencies = [
  "flume",
  "futures-core",
@@ -4169,9 +4169,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-data-store"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6e3f7bec52d83a4b66bf8c04e5ea269ef5f721f70f10ba5cfc42c94be50fdb1"
+checksum = "a132b3959df7465f658824e50040aa5d5722750a4ae88c87c520e65d357f9abf"
 dependencies = [
  "istmo-build",
  "istmo-core",
@@ -4183,9 +4183,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-dnd"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "245fcf32ce0f29ec2d6ffc3960020628de1478e02e769d3b615c7a92503196cd"
+checksum = "16b960e37468c03907ea6045fd0cbe7aa470082b802eb669b931716922df1a59"
 dependencies = [
  "dispatch2",
  "flume",
@@ -4206,9 +4206,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-file-picker"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c3cf7b61be01c159970907eddf284cb79d7d6d774b2b142ee0348abe6651a07"
+checksum = "127f434c08910b449533ecd986c4edfb97267161af45cdf21c671235371565bb"
 dependencies = [
  "istmo-build",
  "istmo-core",
@@ -4228,9 +4228,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-ios"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d86b44dd6e57819dca84752087430180bcfc0b08d33e3f37d907eafecdd39916"
+checksum = "31f7e197069a916d172c3b96a53b2a8cdfe0c64cfe2f1f7b6373c4a9346e1a11"
 dependencies = [
  "flume",
  "istmo-core",
@@ -4241,9 +4241,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-macros"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46e79afc620d9ac97d177f004cfd34a561ca163e6f0b50c37392c059de016e1d"
+checksum = "09645b3c3aa6bc514e7fa815312cb294f3891f850a91cdb102e93496ec2a92a7"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4252,9 +4252,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-media"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b29720dd44de5aa22ea2548206908bebeb80cadd260856f38cd196542ff0c62d"
+checksum = "834db346ebca62084949770402e58d33b7f046bb7a6dd0ce5a1d1faf55d2422e"
 dependencies = [
  "istmo-build",
  "istmo-core",
@@ -4263,9 +4263,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-opener"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74a8a1617e1d9e6c49b4701ff7ef0422cfb8293d06e6226f796989479b164561"
+checksum = "37ae343e45c25a30e937eb86df5d94e521a717aa91c64e0863b2ce4747abb431"
 dependencies = [
  "flume",
  "istmo-build",
@@ -4275,9 +4275,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-pen"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d4b873c6f395849ad95ba577a6893cbb5a27e7627618303d8e335ea7421e796"
+checksum = "4358b0f5137a6c5f9b99c63df0c80a7e13f5376817cf49676494da96ca6dbf7e"
 dependencies = [
  "block2 0.6.2",
  "flume",
@@ -4298,9 +4298,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-plugins"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56bbf54dbdd4abf88526e7c085ca95a5bff7b3eac843ad3bef82817a6619ab27"
+checksum = "106a0a52ac64c1f914bfa2700bd9435a8153cba530983ecff1ba45e661cf19d8"
 dependencies = [
  "block2 0.6.2",
  "flume",
@@ -4320,18 +4320,18 @@ dependencies = [
 
 [[package]]
 name = "istmo-plugins-schema"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f07d3ec840b03cf11315c200c72e8ea2a823514c95791326868d2fb4b17ae53"
+checksum = "7afefe67c5792731e23ce20048f344674f9c457d6f1cd28daff79d917b6daba4"
 dependencies = [
  "istmo-build",
 ]
 
 [[package]]
 name = "istmo-share"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f51520c7277a59ee5759a1bd6b13a487c6e67715780b4f79fb036e1f132f4d8"
+checksum = "65194e9a09861ec829eea9eeeabe8ff39d539c0da701b491a1a54378424a1d6c"
 dependencies = [
  "dispatch2",
  "flume",
@@ -4350,9 +4350,9 @@ dependencies = [
 
 [[package]]
 name = "istmo-window"
-version = "0.1.1-alpha.9"
+version = "0.1.1-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac14104b0acadbe49c22d6e33a76606cf1f1c366b46e4f28b041f4c462bb7279"
+checksum = "311a0e91921e5a956c97292f70125a5c544bd4e6847911cee35580d9c32cd059"
 dependencies = [
  "raw-window-handle",
 ]

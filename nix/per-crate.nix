@@ -48,18 +48,6 @@ let
       ];
     };
     istmo-camera = _: bindgen;
-    # buildRustCrate exports each build script key twice, as
-    # `DEP_ISTMO_MEDIA_<KEY>` and `DEP_ISTMO_MEDIA_<VERSION>_<KEY>`, and
-    # istmo-build reads every `DEP_*_ISTMO_SHARED_TYPES`: the plugins using
-    # the media types would see them twice and fail. Keep the first name,
-    # the only one Cargo sets.
-    istmo-media = _: {
-      postConfigure = ''
-        if [ -e target/env ]; then
-          sed -i '/^export DEP_ISTMO_MEDIA_[0-9]/d' target/env
-        fi
-      '';
-    };
     # `bind_java_type!` emits its type checks in HashMap order, so every
     # build of a crate using it (android-activity) gets another crate hash,
     # and two machines filling the cache with the same paths leave
