@@ -94,10 +94,8 @@ async fn open() -> Result<SessionHandle, ScanError> {
         .map_err(|err| ScanError::from(CameraError::from(err)))?;
     let client = Arc::new(client);
     match client.request_access().await.map_err(CameraError::from)? {
-        AccessStatus::Granted => {}
-        AccessStatus::Denied | AccessStatus::Restricted | AccessStatus::NotDetermined => {
-            return Err(ScanError::Denied);
-        }
+        AccessStatus::Granted | AccessStatus::NotApplicable => {}
+        _ => return Err(ScanError::Denied),
     }
     let devices = client.devices().await.map_err(CameraError::from)?;
     let device = devices

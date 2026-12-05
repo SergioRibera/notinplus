@@ -22,9 +22,9 @@ missing_errors_doc = "allow"
 redundant_pub_crate = "allow"
 
 [dependencies]
-istmo-core = "0.1.1-alpha.7"
-istmo-macros = "0.1.1-alpha.7"
+istmo-core = "0.1.1-alpha.9"
+istmo-macros = "0.1.1-alpha.9"
 wincode = { version = "0.6", default-features = false, features = ["derive", "std"] }
 
 [build-dependencies]
-istmo-build = "0.1.1-alpha.7"
+istmo-build = "0.1.1-alpha.9"
