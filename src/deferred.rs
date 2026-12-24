@@ -208,8 +208,16 @@ mod tests {
 
     use super::*;
 
+    /// The queue is one per process: a flush in one test would run what
+    /// another one has waiting.
+    fn alone() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     #[test]
     fn a_burst_runs_once_with_the_last_job() {
+        let _alone = alone();
         let ran = Arc::new(AtomicUsize::new(0));
         for i in 1..=5 {
             let ran = Arc::clone(&ran);
@@ -221,6 +229,7 @@ mod tests {
 
     #[test]
     fn run_now_runs_what_waits_and_only_once() {
+        let _alone = alone();
         let ran = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&ran);
         schedule("test.now", move || {
@@ -234,6 +243,7 @@ mod tests {
 
     #[test]
     fn flush_runs_everything_waiting() {
+        let _alone = alone();
         let ran = Arc::new(AtomicUsize::new(0));
         for key in ["test.flush.a", "test.flush.b"] {
             let ran = Arc::clone(&ran);
