@@ -110,6 +110,14 @@ pub fn read_cached(item: ItemId, kind: &str) -> Option<Arc<[u8]>> {
     Some(bytes)
 }
 
+static CHANGES: crate::pulse::Pulse = crate::pulse::Pulse::new();
+
+/// Beats when the content of any document changes.
+#[must_use]
+pub fn changes() -> &'static crate::pulse::Pulse {
+    &CHANGES
+}
+
 /// The snapshot of `item` changed: glances and cached reads are stale.
 #[sismo::function("plugins::content_changed")]
 fn changed(item: ItemId) {
@@ -118,6 +126,7 @@ fn changed(item: ItemId) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&item);
+    CHANGES.beat();
 }
 
 /// Replace the content bytes of `item` and let sync and search know.

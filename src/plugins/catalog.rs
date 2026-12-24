@@ -8,17 +8,18 @@ use notin_plugin::catalog::{Failed, Origin, PluginCatalog};
 use notin_plugin::erased::ErasedKind;
 use notin_plugin::kind::KindInfo;
 
-use super::builtin::{CanvasPlugin, PdfPlugin};
+use super::builtin::{CanvasPlugin, CollectionPlugin, PdfPlugin};
 
 static CATALOG: OnceLock<RwLock<PluginCatalog>> = OnceLock::new();
 
 #[sismo::function("plugins::catalog_init")]
 fn init() -> RwLock<PluginCatalog> {
     let mut catalog = PluginCatalog::default();
-    let builtins: [Arc<dyn notin_plugin::plugin::Plugin>; 3] = [
+    let builtins: [Arc<dyn notin_plugin::plugin::Plugin>; 4] = [
         Arc::new(CanvasPlugin),
         Arc::new(PdfPlugin),
         Arc::new(notin_notes::NotesPlugin::default()),
+        Arc::new(CollectionPlugin),
     ];
     for plugin in builtins {
         if let Err(err) = catalog.add(plugin, Origin::Builtin) {

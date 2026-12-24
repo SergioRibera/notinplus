@@ -263,6 +263,13 @@ impl Replica for LibraryReplica {
         {
             sismo::scope!("sync::replica::import_refs");
             refs::record_doc(item, &merged);
+            let collection = Self::open().is_ok_and(|lib| {
+                lib.item(item)
+                    .is_some_and(|i| i.kind.is(crate::collections::KIND))
+            });
+            if collection {
+                crate::collections::arrived(item, &merged);
+            }
         }
         self.versions().remove(&item);
         Ok(())

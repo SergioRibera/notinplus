@@ -5,7 +5,7 @@ use freya::prelude::*;
 use notin_i18n::tr;
 use notin_plugin::face::{CoverRequest, Face, FaceContext, FaceRequest, PaneKey};
 
-use super::builtin::{canvas::CanvasKind, pdf::PdfKind};
+use super::builtin::{canvas::CanvasKind, collection::CollectionKind, pdf::PdfKind};
 use super::content::{SnapshotStore, doc_id};
 use crate::app::{CanvasMount, CanvasPane};
 use crate::library::{DocKind, ItemId, PaneId, ViewSlot, WorkspaceId};
@@ -114,6 +114,19 @@ impl Face for PdfFace {
     #[sismo::function("plugins::faces_cover")]
     fn cover(&self, cover: &CoverRequest) -> Option<Element> {
         Some(pdf_cover(cover))
+    }
+}
+
+/// Collection.
+#[derive(Debug, Default)]
+pub struct CollectionFace;
+
+impl Face for CollectionFace {
+    type Kind = CollectionKind;
+
+    #[sismo::function("plugins::collection_face")]
+    fn render(&self, ctx: FaceContext<CollectionKind>) -> Element {
+        crate::screens::collections::page::CollectionPage { ctx }.into_element()
     }
 }
 

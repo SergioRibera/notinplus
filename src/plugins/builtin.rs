@@ -1,7 +1,8 @@
-//! The plugins that ship with NotIn Plus and live in the shell: Lienzo and
-//! PDF. Nota and Biblia ship from their own crates.
+//! The plugins that ship with NotIn Plus and live in the shell: Lienzo,
+//! PDF and Colección. Nota and Biblia ship from their own crates.
 
 pub mod canvas;
+pub mod collection;
 pub mod pdf;
 
 use std::sync::{Arc, OnceLock};
@@ -10,7 +11,7 @@ use notin_i18n::tr;
 use notin_plugin::info::PluginInfo;
 use notin_plugin::plugin::{Plugin, Registrar};
 
-use crate::plugins::faces::{CanvasFace, PdfFace};
+use crate::plugins::faces::{CanvasFace, CollectionFace, PdfFace};
 
 static CANVAS: OnceLock<Arc<canvas::CanvasKind>> = OnceLock::new();
 static PDF: OnceLock<Arc<pdf::PdfKind>> = OnceLock::new();
@@ -57,5 +58,21 @@ impl Plugin for PdfPlugin {
     fn register(&self, registrar: &mut Registrar) {
         let kind = registrar.kind(pdf_kind());
         registrar.face(PdfFace, kind);
+    }
+}
+
+/// Collections: pieces of other documents kept together.
+#[derive(Debug, Default)]
+pub struct CollectionPlugin;
+
+impl Plugin for CollectionPlugin {
+    fn info(&self) -> PluginInfo {
+        PluginInfo::new(crate::collections::KIND, tr!("collections-plugin-name"))
+            .description(tr!("collections-plugin-description"))
+    }
+
+    fn register(&self, registrar: &mut Registrar) {
+        let kind = registrar.kind(Arc::new(collection::CollectionKind::default()));
+        registrar.face(CollectionFace, kind);
     }
 }

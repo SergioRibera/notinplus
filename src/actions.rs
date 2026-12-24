@@ -82,6 +82,15 @@ pub fn for_item(data: &LibraryData, item: ItemId, origin: Origin) -> Vec<ActionE
         )
         .icon(lucide::link_2()),
     ));
+    if let Some(place) = crate::screens::collections::pick::Place::document(data, item) {
+        entries.push(ActionEntry::Item(
+            Action::new(
+                tr!("collections-add-to"),
+                run(move || crate::screens::collections::pick::open(place.clone(), None)),
+            )
+            .icon(lucide::layers()),
+        ));
+    }
     entries.push(ActionEntry::Divider);
     entries.push(ActionEntry::Item(
         Action::new(

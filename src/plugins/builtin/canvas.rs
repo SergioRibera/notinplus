@@ -136,6 +136,20 @@ impl CanvasKind {
             .find(|(_, _, marks)| marks.iter().any(|m| m.bookmark == bookmark))
             .map(|(doc, _, _)| *doc)
     }
+
+    /// What bookmark `bookmark` says, if indexed.
+    #[must_use]
+    #[sismo::function("canvas_kind::body_of_bookmark")]
+    pub fn body_of_bookmark(&self, bookmark: [u8; 16]) -> Option<String> {
+        self.index
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .docs
+            .iter()
+            .flat_map(|(_, _, marks)| marks)
+            .find(|m| m.bookmark == bookmark)
+            .map(|m| m.body.clone())
+    }
 }
 
 impl DocumentKind for CanvasKind {

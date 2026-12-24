@@ -50,9 +50,11 @@ impl LibraryView {
         consume_root_context::<Self>()
     }
 
-    /// The view, when a library root is mounted (not in bare previews).
+    /// The view, when a library root is mounted (not in bare previews)
+    /// and this is the interface's thread.
     #[must_use]
     pub fn try_get() -> Option<Self> {
+        freya_core::current_context::CurrentContext::try_with(|_| ())?;
         try_consume_root_context::<Self>()
     }
 
@@ -169,6 +171,7 @@ pub enum LibraryEdit {
     ClosePane,
     CloseTab,
     CreateFolder,
+    CreateCollection,
     UndoImport,
     SplitPane,
     DuplicateDesk,
@@ -202,6 +205,7 @@ impl LibraryEdit {
             Self::ClosePane => tr!("state-failed-close-pane"),
             Self::CloseTab => tr!("state-failed-close-tab"),
             Self::CreateFolder => tr!("state-failed-create-folder"),
+            Self::CreateCollection => tr!("state-failed-create-collection"),
             Self::UndoImport => tr!("state-failed-undo-import"),
             Self::SplitPane => tr!("state-failed-split-pane"),
             Self::DuplicateDesk => tr!("state-failed-duplicate-desk"),

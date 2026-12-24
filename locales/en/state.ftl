@@ -8,6 +8,7 @@ state-failed-resize = Couldn't resize
 state-failed-close-pane = Couldn't close the pane
 state-failed-close-tab = Couldn't close the tab
 state-failed-create-folder = Couldn't create the folder
+state-failed-create-collection = Couldn't create the collection
 state-failed-undo-import = Couldn't undo the import
 state-failed-split-pane = Couldn't split the pane
 state-failed-duplicate-desk = Couldn't duplicate the desk

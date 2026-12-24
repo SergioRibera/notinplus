@@ -128,6 +128,21 @@ impl Bar {
                 }),
             ));
         }
+        if let Some(source) = menu.reference.clone() {
+            let place = crate::screens::collections::pick::Place {
+                source,
+                text: None,
+                color: menu.active.and_then(|i| inks.get(i).copied()),
+            };
+            let at = Area::new(menu.at.into(), Size2D::zero());
+            items.push(BarItem::action(
+                tr!("collections-action"),
+                lucide::layers(),
+                self.finish(move || {
+                    crate::screens::collections::pick::open_next(place.clone(), Some(at));
+                }),
+            ));
+        }
         for (label, icon, run) in &menu.extra {
             let run = Rc::clone(run);
             if menu.sticky {

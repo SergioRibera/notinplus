@@ -9,8 +9,8 @@ use notin_plugin::bookmark::SourceRef;
 use notin_plugin::services::Placement;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Button, EmptyState, Group, Lazy, ListRow, SearchField, Section, Segmented, Sheet, Tag, Text,
-    TextRole, tokens,
+    Button, EmptyState, Group, IconButton, Lazy, ListRow, SearchField, Section, Segmented, Sheet,
+    Tag, Text, TextRole, tokens,
 };
 
 mod outline;
@@ -162,6 +162,7 @@ fn bookmarks(
         .enumerate()
         .map(|(at, mark)| {
             let anchor = mark.anchor.clone();
+            let place = crate::screens::collections::pick::Place::mark(kind_id, id, &mark);
             let kind_id = kind_id.to_owned();
             let dot = mark
                 .color
@@ -174,6 +175,18 @@ fn bookmarks(
                         .height(Size::px(10.0))
                         .corner_radius(tokens::radius::FULL)
                         .background(dot)
+                        .into_element(),
+                ))
+                .trailing(notin_ui_kit::Trailing::Element(
+                    IconButton::new(freya::icons::lucide::layers(), tr!("collections-add-to"))
+                        .size(tokens::size::BUTTON_SM)
+                        .on_press(move |e: Event<PressEventData>| {
+                            e.stop_propagation();
+                            crate::screens::collections::pick::open(
+                                place.clone(),
+                                Some(notin_ui_kit::press_anchor(&e)),
+                            );
+                        })
                         .into_element(),
                 ))
                 .dense(true)

@@ -8,6 +8,7 @@ state-failed-resize = No se pudo cambiar el tamaño
 state-failed-close-pane = No se pudo cerrar el panel
 state-failed-close-tab = No se pudo cerrar la pestaña
 state-failed-create-folder = No se pudo crear la carpeta
+state-failed-create-collection = No se pudo crear la colección
 state-failed-undo-import = No se pudo deshacer la importación
 state-failed-split-pane = No se pudo dividir el panel
 state-failed-duplicate-desk = No se pudo duplicar la mesa
