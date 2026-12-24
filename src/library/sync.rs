@@ -7,7 +7,7 @@ use super::error::Result;
 use super::graveyard::{Buried, Graveyard, Tombstone};
 use super::links::Link;
 use super::model::{Folder, Item, Pins, Tag, Tagging, Workspace};
-use super::{Library, LibraryData, bodies, now_millis, refs};
+use super::{Library, LibraryData, bodies, now_millis, places, refs};
 
 /// One record as it travels between devices.
 #[istmo::message]
@@ -190,6 +190,9 @@ impl Library {
                 updated_at,
                 bytes,
             } => {
+                if item == places::RECORD_ID {
+                    return Ok(places::apply_remote(&bytes)?);
+                }
                 if self.data.index.item(item).is_none() {
                     return Ok(false);
                 }
@@ -374,6 +377,9 @@ impl LibraryData {
         if self.index.pins.updated_at > 0 {
             heads.push(head(BlobKind::Pins, PINS_ID, self.index.pins.updated_at));
         }
+        if let Some(at) = places::stamp() {
+            heads.push(head(BlobKind::Snapshot, places::RECORD_ID.0, at));
+        }
         heads.extend(
             crate::settings::stored::heads()
                 .into_iter()
@@ -453,6 +459,18 @@ impl LibraryData {
 
     #[sismo::function("library::sync::snapshot_record")]
     fn snapshot_record(&self, item: super::ItemId) -> Option<(u64, SyncRecord)> {
+        if item == places::RECORD_ID {
+            let (updated_at, bytes) = places::outgoing()?;
+            return Some((
+                updated_at,
+                SyncRecord::Snapshot {
+                    item,
+                    plugin_id: places::RECORD_NAME.to_owned(),
+                    updated_at,
+                    bytes,
+                },
+            ));
+        }
         let entry = self.index.item(item)?;
         let plugin_id = entry.kind.plugin_id.clone();
         let updated_at = bodies::plugin_snapshot_stamp(item, &plugin_id)?;
@@ -558,6 +576,7 @@ impl LibraryData {
                 .iter()
                 .find(|w| w.id.0 == key.id)
                 .map(|w| w.updated_at),
+            BlobKind::Snapshot if key.id == places::RECORD_ID.0 => places::stamp(),
             BlobKind::Snapshot => self
                 .index
                 .item(super::ItemId(key.id))

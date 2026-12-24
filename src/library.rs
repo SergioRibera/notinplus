@@ -30,6 +30,7 @@ pub mod index;
 pub mod links;
 pub mod model;
 mod pins;
+pub mod places;
 pub mod refs;
 pub mod shared;
 pub mod sync;
@@ -2437,6 +2438,28 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[test]
+    fn places_on_the_map_travel_as_the_state_of_no_document() {
+        let (data, ..) = tagged();
+        let yard = Graveyard::default();
+        let node = ItemId::new_v4().0;
+        places::put(places::MapId::Collections, [(node, Some((3.0, 4.0)))]).unwrap();
+        let key = BlobKey {
+            kind: BlobKind::Snapshot,
+            id: places::RECORD_ID.0,
+        };
+        assert!(data.sync_heads(&yard).iter().any(|h| h.key() == key));
+        let Some(sync::SyncRecord::Snapshot { item, bytes, .. }) = data.sync_record(key, &yard)
+        else {
+            panic!("the places are one record");
+        };
+        // A device that knows nothing about places finds no such document
+        // and leaves the record alone.
+        assert!(data.index.item(item).is_none());
+        assert!(!places::apply_remote(&bytes).unwrap(), "nothing new here");
+        assert!(places::of(places::MapId::Collections).contains(&(node, (3.0, 4.0))));
     }
 
     #[test]
