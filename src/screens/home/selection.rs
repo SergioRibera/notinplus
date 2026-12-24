@@ -159,6 +159,7 @@ impl Component for SelectionActions {
                         folder,
                         selection: group.clone(),
                         folders: group_folders.clone(),
+                        ..flows::create::Context::default()
                     });
                     done();
                 },

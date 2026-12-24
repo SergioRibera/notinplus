@@ -11,7 +11,7 @@ use freya::prelude::Bytes;
 use notin_i18n::tr;
 
 use super::card::{DocCardData, FolderCardData, Thumb};
-use crate::library::{FolderId, Item, ItemId, LibraryData};
+use crate::library::{FolderId, Item, ItemId, LibraryData, ROOT_FOLDER};
 use crate::plugins::content::Glance;
 use crate::settings::SortOrder;
 
@@ -45,9 +45,16 @@ pub struct FilterChip {
     pub label: String,
 }
 
-/// The filter chips: everything, each installed kind, then folders.
+/// Whether documents of `kind` show elsewhere than in `folder`'s shelf:
+/// at the root, collections have a half of Home for themselves.
+fn shown_apart(folder: FolderId, kind: &str) -> bool {
+    folder == ROOT_FOLDER && kind == crate::collections::KIND
+}
+
+/// The filter chips of `folder`: everything, each installed kind, then
+/// folders.
 #[must_use]
-pub fn filter_chips() -> Vec<FilterChip> {
+pub fn filter_chips(folder: FolderId) -> Vec<FilterChip> {
     let mut chips = vec![FilterChip {
         filter: Filter::All,
         label: tr!("home-filter-all"),
@@ -57,6 +64,7 @@ pub fn filter_chips() -> Vec<FilterChip> {
             .kinds()
             .iter()
             .map(|k| k.info())
+            .filter(|info| !shown_apart(folder, &info.id))
             .map(|info| FilterChip {
                 filter: Filter::Kind(info.id.into_owned()),
                 label: info.plural.into_owned(),
@@ -105,7 +113,7 @@ impl Shelf {
         let mut items: Vec<&Item> = data
             .items_of(folder)
             .into_iter()
-            .filter(|i| filter.keeps(i))
+            .filter(|i| filter.keeps(i) && !shown_apart(folder, &i.kind.plugin_id))
             .collect();
         let mut folders = if filter.keeps_folders() {
             data.folders_of(folder)
@@ -281,7 +289,8 @@ fn thumb(id: ItemId, cover: &Arc<[u8]>) -> Thumb {
 
 #[cfg(test)]
 mod tests {
-    use crate::library::{DocKind, Item, ItemId, LibraryData, ROOT_FOLDER};
+    use super::*;
+    use crate::library::DocKind;
 
     #[test]
     fn a_cover_too_big_to_decode_never_reaches_a_card() {
@@ -304,5 +313,21 @@ mod tests {
         };
         let card = super::card(&LibraryData::default(), &item, false, 0);
         assert!(card.thumbnail.is_none());
+    }
+
+    #[test]
+    fn collections_leave_the_root_shelf_but_not_a_folder() {
+        let inside = FolderId([3; 16]);
+        let kinds = |folder| -> Vec<String> {
+            filter_chips(folder)
+                .into_iter()
+                .filter_map(|chip| match chip.filter {
+                    Filter::Kind(kind) => Some(kind),
+                    Filter::All | Filter::Folders => None,
+                })
+                .collect()
+        };
+        assert!(!kinds(ROOT_FOLDER).contains(&crate::collections::KIND.to_owned()));
+        assert!(kinds(inside).contains(&crate::collections::KIND.to_owned()));
     }
 }

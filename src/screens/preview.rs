@@ -16,6 +16,7 @@ use crate::library::{
 };
 use crate::plugins::builtin::{canvas, pdf};
 
+mod collections;
 mod dialogs;
 mod map;
 mod quotes;
@@ -84,6 +85,11 @@ fn named_mesas(now: u64) -> impl Iterator<Item = Workspace> {
 /// A library like the one in the design: a study mesa, pinned
 /// documents, two folders and a mix of kinds.
 pub(crate) fn demo() -> LibraryData {
+    demo_with(Vec::new())
+}
+
+/// [`demo`] with `more` documents.
+fn demo_with(more: Vec<Item>) -> LibraryData {
     let now = crate::format::now();
     let estudio = folder("Estudio", [0x7B, 0x8C, 0xFF, 0xFF]);
     let clases = folder("Clases", [0x5F, 0xB3, 0x8A, 0xFF]);
@@ -156,9 +162,12 @@ pub(crate) fn demo() -> LibraryData {
     let index = LibraryIndex {
         version: crate::library::INDEX_VERSION,
         folders: vec![estudio, clases],
-        items: vec![
+        items: [
             romanos, cuaderno, biblia, plan, sermon, mapa, manual, inside, efesios, griego,
-        ],
+        ]
+        .into_iter()
+        .chain(more)
+        .collect(),
         pins: crate::library::model::Pins {
             order: pins,
             updated_at: 0,

@@ -16,6 +16,7 @@ use super::Browse;
 use super::card::{CardActions, DocCard, FolderCard, Selecting};
 use super::selection::Selection;
 use super::shelf::{DocEntry, Filter, FolderEntry, Shelf, filter_chips};
+use super::tabs::Tabs;
 use crate::library::{FolderId, ItemId, LibraryData, ROOT_FOLDER};
 use crate::references::kind_color;
 use crate::settings::{SettingsStore, ShelfLayout, SortOrder};
@@ -94,10 +95,10 @@ fn breadcrumb(data: &LibraryData, browse: Browse) -> Rect {
 
 /// One chip per filter, kinds with their colour.
 #[sismo::function("home::filter_chips")]
-fn chips(mut filter: State<Filter>) -> Vec<Element> {
+fn chips(mut filter: State<Filter>, folder: FolderId) -> Vec<Element> {
     let p = palette();
     let current = filter.read().clone();
-    filter_chips()
+    filter_chips(folder)
         .into_iter()
         .map(|chip| {
             let tint = match &chip.filter {
@@ -119,7 +120,7 @@ fn chips(mut filter: State<Filter>) -> Vec<Element> {
 }
 
 /// The sort menu, hanging from the button.
-fn sort_button(sort: SortOrder, mut area: State<Area>) -> Rect {
+pub(super) fn sort_button(sort: SortOrder, mut area: State<Area>) -> Rect {
     let button = Button::new(sort.label())
         .ghost()
         .small()
@@ -209,9 +210,9 @@ fn tools(
 }
 
 /// Height of the toolbar's controls.
-const TOOL: f32 = tokens::size::BUTTON_SM;
+pub(super) const TOOL: f32 = tokens::size::BUTTON_SM;
 /// Height of the row holding the breadcrumb.
-const CRUMBS: f32 = 40.0;
+pub(super) const CRUMBS: f32 = 40.0;
 /// Height of the filter chips.
 const CHIPS: f32 = 36.0;
 
@@ -234,11 +235,16 @@ impl Component for LibraryBar {
         let library = SettingsStore::get().read().library;
         let sort_area = use_state(Area::default);
         let compact = width_class().is_compact();
+        let browse = Browse::get();
         let breadcrumb = rect()
             .height(Size::px(CRUMBS))
             .cross_align(Alignment::Center)
             .horizontal()
-            .child(breadcrumb(&self.data, Browse::get()));
+            .child(if browse.folder() == ROOT_FOLDER {
+                Tabs.into_element()
+            } else {
+                breadcrumb(&self.data, browse).into_element()
+            });
         let tools = tools(library.layout, library.sort, sort_area, self.selection);
         let head = if compact {
             rect()
@@ -274,7 +280,7 @@ impl Component for LibraryBar {
                                 .height(Size::px(CHIPS))
                                 .cross_align(Alignment::Center)
                                 .spacing(6.0)
-                                .children(chips(self.filter)),
+                                .children(chips(self.filter, browse.folder())),
                         )
                         .width(Size::auto()),
                     ),

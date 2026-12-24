@@ -1,13 +1,15 @@
-//! Home: what to continue, the mesas, the pinned documents and the
-//! library.
+//! Home: what to continue, the mesas, and either the library with its
+//! pinned documents or the collections.
 
 pub mod app_bar;
 pub mod card;
+pub mod collections;
 pub mod fab;
 pub mod library;
 pub mod mesas;
 pub mod selection;
 pub mod shelf;
+pub mod tabs;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,12 +22,14 @@ use notin_ui_kit::theme::palette;
 use notin_ui_kit::{Button, EmptyState, Lazy, Skeleton, WidthClass, tokens, width_class};
 
 use self::app_bar::AppBar;
+use self::collections::{CollectionColumns, CollectionRow, CollectionsBar};
 use self::fab::Fab;
 use self::library::{Columns, EmptyShelf, GridRow, LibraryBar, PinnedRow, ShelfRow};
 use self::mesas::MesaStrip;
 use self::selection::{Selection, SelectionActions};
 use self::shelf::{Filter, Shelf};
-use crate::library::{FolderId, LibraryData, LibraryError, ROOT_FOLDER};
+use self::tabs::HomeTab;
+use crate::library::{FolderId, ItemId, LibraryData, LibraryError, ROOT_FOLDER};
 use crate::route::Route;
 use crate::settings::{SettingsStore, ShelfLayout};
 use crate::state::{LibraryState, LibraryView};
@@ -39,6 +43,7 @@ pub(crate) fn tally(total: &AtomicU64, by: u64) -> u64 {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Browse {
     folder: State<FolderId>,
+    tab: State<HomeTab>,
 }
 
 impl std::fmt::Debug for Browse {
@@ -70,13 +75,34 @@ impl Browse {
     pub fn enter(mut self, folder: FolderId) {
         self.folder.set(folder);
     }
+
+    /// The half of Home on screen at the root; subscribes the caller.
+    #[must_use]
+    pub fn tab(&self) -> HomeTab {
+        *self.tab.read()
+    }
+
+    /// Show `tab` without keeping it, so previews leave no trace.
+    #[cfg(test)]
+    pub(crate) fn preview(mut self, tab: HomeTab) {
+        self.tab.set(tab);
+    }
+
+    /// Show `tab`, now and the next time the app opens.
+    pub fn show(mut self, tab: HomeTab) {
+        if *self.tab.peek() != tab {
+            self.tab.set(tab);
+            tab.remember();
+        }
+    }
 }
 
 /// Install the browse state at the app root.
 #[sismo::function("home::use_browse_root")]
 pub fn use_browse_root() {
     let folder = use_state(|| ROOT_FOLDER);
-    use_hook(|| provide_context_for_scope_id(Browse { folder }, ScopeId::ROOT));
+    let tab = use_state(HomeTab::last);
+    use_hook(|| provide_context_for_scope_id(Browse { folder, tab }, ScopeId::ROOT));
 }
 
 /// Go Home and show `folder`.
@@ -228,6 +254,10 @@ enum Block {
     /// A row of the list layout.
     Item(usize),
     Empty,
+    CollectionsBar,
+    /// A row of collection cards.
+    Collections(usize),
+    NoCollections,
     /// Room for the + button and the system bar.
     End,
 }
@@ -237,6 +267,8 @@ enum Block {
 struct Body {
     data: Arc<LibraryData>,
     shelf: Arc<Shelf>,
+    collections: Arc<Vec<ItemId>>,
+    collection_columns: CollectionColumns,
     blocks: Vec<Block>,
     columns: Columns,
     selection: State<Selection>,
@@ -273,7 +305,9 @@ impl Body {
             Block::Bar => LibraryBar::height(self.compact) + 16.0,
             Block::Row(_) => GridRow::height(self.columns),
             Block::Item(_) => ShelfRow::HEIGHT,
-            Block::Empty => Self::EMPTY,
+            Block::Empty | Block::NoCollections => Self::EMPTY,
+            Block::CollectionsBar => CollectionsBar::height(self.compact) + 16.0,
+            Block::Collections(_) => self.collection_columns.row_height(),
             Block::End => 120.0 + self.bottom,
         }
     }
@@ -327,6 +361,17 @@ impl Body {
                 }
                 .into_element(),
             ),
+            Block::CollectionsBar => Some(CollectionsBar.into_element()),
+            Block::Collections(row) => Some(
+                CollectionRow {
+                    data: Arc::clone(&self.data),
+                    list: Arc::clone(&self.collections),
+                    columns: self.collection_columns,
+                    row,
+                }
+                .into_element(),
+            ),
+            Block::NoCollections => Some(collections::empty()),
             Block::Empty => Some(
                 EmptyShelf {
                     folder: self.folder,
@@ -351,6 +396,8 @@ impl Body {
 struct BottomActions {
     selection: State<Selection>,
     folder: FolderId,
+    /// The collections show.
+    gathered: bool,
     inset: f32,
 }
 
@@ -379,6 +426,7 @@ impl Component for BottomActions {
         if !active {
             return Fab {
                 folder,
+                collections: self.gathered,
                 bottom: 24.0f32.mul_add(-rest, inset),
             }
             .into_element();
@@ -406,16 +454,28 @@ impl Loaded {
         if at_root {
             blocks.push(Block::Mesas);
         }
+        blocks.push(Block::Bar);
         if pinned {
             blocks.push(Block::Pinned);
         }
-        blocks.push(Block::Bar);
         if shelf.is_empty() {
             blocks.push(Block::Empty);
         } else if SettingsStore::get().read().library.layout == ShelfLayout::List {
             blocks.extend((0..ShelfRow::count(shelf)).map(Block::Item));
         } else {
             blocks.extend((0..GridRow::count(shelf, columns)).map(Block::Row));
+        }
+        blocks.push(Block::End);
+        blocks
+    }
+
+    /// The blocks when `count` collections show instead of the library.
+    fn collection_blocks(count: usize, columns: CollectionColumns) -> Vec<Block> {
+        let mut blocks = vec![Block::Top, Block::Mesas, Block::CollectionsBar];
+        if count == 0 {
+            blocks.push(Block::NoCollections);
+        } else {
+            blocks.extend((0..columns.rows(count)).map(Block::Collections));
         }
         blocks.push(Block::End);
         blocks
@@ -445,10 +505,10 @@ impl Component for Loaded {
         if folder != ROOT_FOLDER && data.folder(folder).is_none() {
             Browse::get().enter(ROOT_FOLDER);
         }
-        // Entering another folder ends the selection made in this one.
+        // Entering another folder or half ends the selection made here.
         use_side_effect(move || {
             sismo::scope!("home::selection_reset");
-            let _entered = Browse::get().folder();
+            let _entered = (Browse::get().folder(), Browse::get().tab());
             selection.write().clear();
         });
 
@@ -457,12 +517,26 @@ impl Component for Loaded {
         let (listed, trash) = shelves.get(data, folder, &current_filter, sort);
         let at_root = folder == ROOT_FOLDER;
         let columns = Columns::fit(content_width);
+        crate::pulse::use_pulse(crate::collections::changes());
+        let gathered = at_root && Browse::get().tab() == HomeTab::Collections;
+        let collections = if gathered {
+            collections::list(data, sort)
+        } else {
+            Arc::default()
+        };
+        let collection_columns = CollectionColumns::fit(content_width, class.is_compact());
         let body = Body {
-            blocks: Self::blocks(
-                &listed,
-                columns,
-                (at_root, at_root && !data.pinned().is_empty()),
-            ),
+            blocks: if gathered {
+                Self::collection_blocks(collections.len(), collection_columns)
+            } else {
+                Self::blocks(
+                    &listed,
+                    columns,
+                    (at_root, at_root && !data.pinned().is_empty()),
+                )
+            },
+            collections,
+            collection_columns,
             data: Arc::clone(data),
             shelf: listed,
             columns,
@@ -538,6 +612,7 @@ impl Component for Loaded {
             .child(BottomActions {
                 selection,
                 folder,
+                gathered,
                 inset: insets.bottom,
             })
     }
@@ -571,6 +646,7 @@ fn on_key(e: &Event<KeyboardEventData>, mut selection: State<Selection>, folder:
                     folder,
                     selection: selection.peek().items.clone(),
                     folders: selection.peek().folders.clone(),
+                    ..crate::flows::create::Context::default()
                 });
                 true
             }

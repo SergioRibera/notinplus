@@ -33,6 +33,8 @@ pub struct Context {
     pub selection: Vec<ItemId>,
     /// Folders selected in Home, taken along like the documents.
     pub folders: Vec<FolderId>,
+    /// The menu opens from the collections: a new one comes first.
+    pub collections: bool,
 }
 
 impl Context {
@@ -264,9 +266,16 @@ impl Menu {
 impl Component for Menu {
     #[sismo::function("flows::menu")]
     fn render(&self) -> impl IntoElement {
-        let (tiles, cold) = tiles();
-        let rest: Vec<CatalogEntry> = crate::plugins::catalog()
-            .entries()
+        let (mut tiles, cold) = tiles();
+        let entries = crate::plugins::catalog().entries();
+        if self.context.collections
+            && let Some(entry) = entries.iter().find(|e| e.kind == crate::collections::KIND)
+        {
+            tiles.retain(|tile| key(tile) != key(entry));
+            tiles.insert(0, entry.clone());
+            tiles.truncate(TILES);
+        }
+        let rest: Vec<CatalogEntry> = entries
             .into_iter()
             .filter(|e| !tiles.iter().any(|t| key(t) == key(e)))
             .collect();

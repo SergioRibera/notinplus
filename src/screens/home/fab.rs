@@ -37,6 +37,8 @@ fn bubble(size: f32, fill: Color, icon: Bytes, icon_color: Color, label: String)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fab {
     pub folder: FolderId,
+    /// The menu offers a new collection first.
+    pub collections: bool,
     /// Space reserved at the bottom (safe area).
     pub bottom: f32,
 }
@@ -49,8 +51,10 @@ impl Component for Fab {
         let shortcuts = SettingsStore::get().read().pen.fab_shortcuts;
         let folder = self.folder;
         let bottom = MARGIN + self.bottom;
+        let collections = self.collections;
         let context = move || Context {
             folder,
+            collections,
             ..Context::default()
         };
         let bubbles = shortcuts
