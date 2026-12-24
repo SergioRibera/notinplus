@@ -186,6 +186,7 @@ pub enum LibraryEdit {
     ReorderPinned,
     Restore,
     EmptyTrash,
+    Link,
 }
 
 impl LibraryEdit {
@@ -218,6 +219,7 @@ impl LibraryEdit {
             Self::ReorderPinned => tr!("state-failed-reorder-pinned"),
             Self::Restore => tr!("state-failed-restore"),
             Self::EmptyTrash => tr!("state-failed-empty-trash"),
+            Self::Link => tr!("state-failed-link"),
         }
     }
 }

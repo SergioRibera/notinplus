@@ -112,6 +112,15 @@ pub fn document_picker(purpose: Purpose) {
         .open();
 }
 
+/// Pick a document to link `from` with, over the open sheet or screen.
+#[sismo::function("flows::link_sheet_over")]
+pub fn link_sheet_over(from: ItemId) {
+    let purpose = Purpose::Link { from };
+    Sheet::titled(purpose.title())
+        .child(DocumentPicker { purpose })
+        .push();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DocumentPicker {
     purpose: Purpose,

@@ -61,6 +61,12 @@ pub fn link_with(item: ItemId) {
     pickers::document_picker(pickers::Purpose::Link { from: item });
 }
 
+/// [`link_with`] over the screen that asks for it, which stays open.
+#[sismo::function("flows::link_with_over")]
+pub fn link_with_over(item: ItemId) {
+    pickers::link_sheet_over(item);
+}
+
 /// Pin or unpin `item`.
 #[sismo::function("flows::toggle_pin")]
 pub fn toggle_pin(item: ItemId, pin: bool) {

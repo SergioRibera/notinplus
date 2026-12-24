@@ -280,6 +280,13 @@ pub fn refs_from(item: ItemId) -> Vec<RefEntry> {
         .collect()
 }
 
+/// Every reference between two items.
+#[must_use]
+#[sismo::function("library::refs::all")]
+pub fn all() -> Vec<RefEntry> {
+    index().entries.clone()
+}
+
 /// References pointing at `item`.
 #[must_use]
 #[sismo::function("library::refs::refs_to")]

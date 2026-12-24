@@ -1,0 +1,757 @@
+//! The surface a map is seen on: it paints the scene, follows the hand
+//! and keeps the view inside the map.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use freya::prelude::*;
+// A key of the keyboard; `Key` names a card.
+use freya::prelude::Key as Pressed;
+use notin_i18n::tr;
+use notin_ui_kit::theme::palette;
+use notin_ui_kit::{Divider, IconButton, tokens};
+
+use super::hand::{Act, HOLD, Hand, MOUSE};
+use super::paint::{Focus, LooseFrom, Painter, Target};
+use super::scene::{Hit, Key, Moved, Scene};
+use super::view::{Bounds, Frame, View};
+
+/// How long the map takes to get where it was sent.
+const GLIDE: Duration = Duration::from_millis(240);
+const GLIDE_STEPS: u16 = 15;
+/// Step of the zoom buttons and keys.
+const ZOOM_STEP: f32 = 1.25;
+/// Push of the arrow keys, in stage pixels.
+const NUDGE: f32 = 80.0;
+/// Wheel travel to zoom, as on the canvas.
+const WHEEL: f32 = 0.0015;
+/// Extra reach of a finger over a mouse, in stage pixels.
+const FINGER: f32 = 8.0;
+
+/// What the map is and what covers its stage; read by gestures, which
+/// run between renders.
+#[derive(Clone, Copy, Debug, Default)]
+struct Ground {
+    content: Bounds,
+    frame: Frame,
+    /// The view was chosen by hand, so it is not refitted.
+    chosen: bool,
+    /// Something was shown already.
+    started: bool,
+}
+
+/// Where a map is being looked at, shared by the stage and everything
+/// that moves it: the zoom bar, the minimap, search.
+#[derive(Clone)]
+pub(super) struct Navigator {
+    view: State<View>,
+    /// Bumped to stop a glide on its way.
+    glide: State<u64>,
+    ground: Rc<RefCell<Ground>>,
+}
+
+impl PartialEq for Navigator {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.ground, &other.ground)
+    }
+}
+
+impl std::fmt::Debug for Navigator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Navigator")
+            .field("ground", &self.ground.borrow())
+            .finish_non_exhaustive()
+    }
+}
+
+fn bump(mut count: State<u64>) {
+    let next = count.peek().wrapping_add(1);
+    count.set(next);
+}
+
+/// A navigator that starts at `saved`, or showing everything.
+pub(super) fn use_navigator(saved: Option<View>) -> Navigator {
+    let view = use_state(move || saved.unwrap_or_default());
+    let glide = use_state(|| 0);
+    let ground = use_hook(move || {
+        Rc::new(RefCell::new(Ground {
+            chosen: saved.is_some(),
+            ..Ground::default()
+        }))
+    });
+    Navigator {
+        view,
+        glide,
+        ground,
+    }
+}
+
+impl Navigator {
+    /// The view now; subscribes the caller.
+    #[must_use]
+    pub(super) fn view(&self) -> View {
+        *self.view.read()
+    }
+
+    /// The view, when the user chose it.
+    #[must_use]
+    pub(super) fn chosen(&self) -> Option<View> {
+        self.ground.borrow().chosen.then(|| *self.view.peek())
+    }
+
+    /// What the map holds and the stage it is on changed.
+    fn ground(&self, content: Bounds, frame: Frame) {
+        let mut ground = self.ground.borrow_mut();
+        let changed = ground.content != content || ground.frame != frame;
+        if !changed || frame.width <= 0.0 || frame.height <= 0.0 {
+            return;
+        }
+        let refit = !ground.chosen;
+        let first = !ground.started;
+        ground.content = content;
+        ground.frame = frame;
+        ground.started = true;
+        drop(ground);
+        let mut view = self.view;
+        let next = if first && refit {
+            View::first(&content, &frame)
+        } else if refit {
+            View::fit(&content, &frame)
+        } else {
+            view.peek().settled(&content, &frame)
+        };
+        if first || refit {
+            view.set_if_modified(next);
+        } else {
+            self.glide(next);
+        }
+    }
+
+    fn show(&self, view: View) {
+        self.stop();
+        let mut state = self.view;
+        state.set_if_modified(view);
+    }
+
+    fn stop(&self) {
+        bump(self.glide);
+    }
+
+    /// Travel to `to`, easing out; at once with reduced motion.
+    #[sismo::function("map::glide")]
+    fn glide(&self, to: View) {
+        self.stop();
+        let mut view = self.view;
+        if notin_ui_kit::reduce_motion() {
+            view.set_if_modified(to);
+            return;
+        }
+        let from = *view.peek();
+        if from == to {
+            return;
+        }
+        let glide = self.glide;
+        let token = *glide.peek();
+        spawn(traced!("task::map::glide", async move {
+            for step in 1..=GLIDE_STEPS {
+                timer(GLIDE / u32::from(GLIDE_STEPS)).await;
+                if *glide.peek() != token {
+                    return;
+                }
+                let t = 1.0 - (1.0 - f32::from(step) / f32::from(GLIDE_STEPS)).powi(3);
+                view.set(from.toward(to, t));
+            }
+        }));
+    }
+
+    fn choose(&self) {
+        self.ground.borrow_mut().chosen = true;
+    }
+
+    /// Show everything.
+    pub(super) fn fit(&self) {
+        let ground = *self.ground.borrow();
+        self.ground.borrow_mut().chosen = false;
+        self.glide(View::fit(&ground.content, &ground.frame));
+    }
+
+    /// Zoom by `factor` around the middle of the stage.
+    pub(super) fn zoom(&self, factor: f32) {
+        let ground = *self.ground.borrow();
+        self.choose();
+        self.glide(self.view.peek().zoomed(
+            ground.frame.center(),
+            factor,
+            &ground.content,
+            &ground.frame,
+        ));
+    }
+
+    /// Bring the map point `at` to the middle, close enough to read.
+    pub(super) fn reveal(&self, at: (f32, f32)) {
+        let ground = *self.ground.borrow();
+        self.choose();
+        let scale = self.view.peek().scale.max(0.8);
+        self.glide(
+            View::centered(at, scale, &ground.frame).settled(&ground.content, &ground.frame),
+        );
+    }
+
+    /// Put the map point `at` in the middle now, as the minimap drags.
+    fn look_at(&self, at: (f32, f32)) {
+        let ground = *self.ground.borrow();
+        self.choose();
+        self.show(
+            View::centered(at, self.view.peek().scale, &ground.frame)
+                .settled(&ground.content, &ground.frame),
+        );
+    }
+
+    fn nudge(&self, dx: f32, dy: f32) {
+        let ground = *self.ground.borrow();
+        self.choose();
+        let view = *self.view.peek();
+        self.glide(
+            View {
+                tx: view.tx + dx,
+                ty: view.ty + dy,
+                ..view
+            }
+            .settled(&ground.content, &ground.frame),
+        );
+    }
+
+    /// Keys that move any map. Returns whether `key` was one of them.
+    pub(super) fn key(&self, key: &Pressed) -> bool {
+        match key {
+            Pressed::Character(c) => match c.as_str() {
+                "0" => self.fit(),
+                "+" | "=" => self.zoom(ZOOM_STEP),
+                "-" => self.zoom(1.0 / ZOOM_STEP),
+                _ => return false,
+            },
+            Pressed::Named(NamedKey::ArrowLeft) => self.nudge(NUDGE, 0.0),
+            Pressed::Named(NamedKey::ArrowRight) => self.nudge(-NUDGE, 0.0),
+            Pressed::Named(NamedKey::ArrowUp) => self.nudge(0.0, NUDGE),
+            Pressed::Named(NamedKey::ArrowDown) => self.nudge(0.0, -NUDGE),
+            Pressed::Named(_) => return false,
+        }
+        true
+    }
+}
+
+/// Something dragged in from outside the map, looking for a card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Incoming {
+    pub(super) key: Key,
+    /// Where it was picked up and where it is, in window coordinates.
+    pub(super) from: CursorPoint,
+    pub(super) at: CursorPoint,
+}
+
+/// What the user did on a map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Did {
+    Select(Option<Key>),
+    Open(Key),
+    Line(Key),
+    /// Put a card somewhere, its corner in map units.
+    Place(Key, (f32, f32)),
+    Link(Key, Key),
+}
+
+/// The surface of a map.
+#[derive(Clone, PartialEq)]
+pub(super) struct Stage {
+    pub(super) scene: Rc<Scene>,
+    pub(super) nav: Navigator,
+    pub(super) selected: Option<Key>,
+    /// Cards that stay lit, over what the selection lights.
+    pub(super) lit: Option<Rc<std::collections::HashSet<usize>>>,
+    /// What covers each edge: left, top, right, bottom.
+    pub(super) covered: (f32, f32, f32, f32),
+    pub(super) incoming: State<Option<Incoming>>,
+    /// What dragging the dot of the selected card does.
+    pub(super) handle_hint: String,
+    pub(super) on_do: EventHandler<Did>,
+}
+
+impl std::fmt::Debug for Stage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stage")
+            .field("cards", &self.scene.cards.len())
+            .field("selected", &self.selected)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the hand has picked up.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+enum Held {
+    #[default]
+    Nothing,
+    Card(Key, (f32, f32)),
+    Line(Key, (f32, f32)),
+}
+
+/// Everything the handlers of a stage share.
+#[derive(Clone)]
+struct Surface {
+    scene: Rc<Scene>,
+    nav: Navigator,
+    selected: Option<usize>,
+    hand: Rc<RefCell<Hand>>,
+    /// Bumped by each press, so an old hold does nothing.
+    press: State<u64>,
+    held: State<Held>,
+    area: State<Area>,
+    on_do: EventHandler<Did>,
+}
+
+impl Surface {
+    fn local(&self, at: CursorPoint) -> (f32, f32) {
+        let origin = self.area.peek().origin;
+        #[allow(clippy::cast_possible_truncation, reason = "window coordinates")]
+        (at.x as f32 - origin.x, at.y as f32 - origin.y)
+    }
+
+    fn down(&self, id: u64, at: CursorPoint) {
+        self.nav.stop();
+        let at = self.local(at);
+        let view = *self.nav.view.peek();
+        let slack = if id == MOUSE { 0.0 } else { FINGER };
+        let hit = self.scene.hit(at, view, self.selected, slack);
+        let act = self
+            .hand
+            .borrow_mut()
+            .down(id, at, hit, view, Instant::now());
+        bump(self.press);
+        let token = *self.press.peek();
+        self.act(act);
+        if id != MOUSE && matches!(hit, Some(Hit::Card { .. })) {
+            let surface = self.clone();
+            spawn(traced!("task::map::hold", async move {
+                timer(HOLD).await;
+                if *surface.press.peek() == token {
+                    let act = surface.hand.borrow_mut().hold(&surface.scene);
+                    surface.act(act);
+                }
+            }));
+        }
+    }
+
+    fn moved(&self, id: u64, at: CursorPoint) {
+        if !self.hand.borrow().busy() {
+            return;
+        }
+        let ground = *self.nav.ground.borrow();
+        let act = self.hand.borrow_mut().moved(
+            id,
+            self.local(at),
+            &self.scene,
+            *self.nav.view.peek(),
+            (&ground.content, &ground.frame),
+            Instant::now(),
+        );
+        self.act(act);
+    }
+
+    fn up(&self, id: u64) {
+        bump(self.press);
+        let act = self
+            .hand
+            .borrow_mut()
+            .up(id, &self.scene, *self.nav.view.peek(), Instant::now());
+        self.act(act);
+    }
+
+    #[sismo::function("map::act")]
+    fn act(&self, act: Option<Act>) {
+        let mut held = self.held;
+        let ground = *self.nav.ground.borrow();
+        match act {
+            None => {}
+            Some(Act::Look(view)) => {
+                self.nav.choose();
+                self.nav.show(view.resisted(&ground.content, &ground.frame));
+            }
+            Some(Act::Settle) => {
+                let view = *self.nav.view.peek();
+                self.nav.glide(view.settled(&ground.content, &ground.frame));
+            }
+            Some(Act::Select(key)) => self.on_do.call(Did::Select(key)),
+            Some(Act::Open(key)) => self.on_do.call(Did::Open(key)),
+            Some(Act::Line(key)) => self.on_do.call(Did::Line(key)),
+            Some(Act::Carry(key, corner)) => held.set(Held::Card(key, corner)),
+            Some(Act::Drop(key, corner)) => {
+                self.nav.choose();
+                held.set(Held::Nothing);
+                self.on_do.call(Did::Place(key, corner));
+            }
+            Some(Act::Draw(key, at)) => held.set(Held::Line(key, at)),
+            Some(Act::Link(key, at)) => {
+                held.set(Held::Nothing);
+                if let Some(to) = self.card_at(at).filter(|to| *to != key) {
+                    self.on_do.call(Did::Link(key, to));
+                }
+            }
+            Some(Act::Cancel) => {
+                held.set_if_modified(Held::Nothing);
+            }
+        }
+    }
+
+    fn card_at(&self, at: (f32, f32)) -> Option<Key> {
+        match self.scene.hit(at, *self.nav.view.peek(), None, FINGER)? {
+            Hit::Card { card, .. } | Hit::Handle(card) => self.scene.cards.get(card).map(|c| c.key),
+            Hit::Line(_) => None,
+        }
+    }
+}
+
+impl Component for Stage {
+    #[sismo::function("map::stage")]
+    fn render(&self) -> impl IntoElement {
+        let p = palette();
+        let scene = Rc::clone(&self.scene);
+        let hand = use_hook(|| Rc::new(RefCell::new(Hand::default())));
+        let painter = use_hook(|| Rc::new(RefCell::new(Painter::default())));
+        let press = use_state(|| 0u64);
+        let held = use_state(Held::default);
+        let mut area = use_state(Area::default);
+        let mut incoming = self.incoming;
+        let size = area.read().size;
+        let selected = self.selected.and_then(|key| scene.position(key));
+
+        let moved: Moved = match *held.read() {
+            Held::Card(key, corner) => scene.position(key).map(|card| (card, corner)),
+            _ => None,
+        };
+        let (left, top, right, bottom) = self.covered;
+        let frame = Frame {
+            width: size.width,
+            height: size.height,
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let surface = Surface {
+            scene: Rc::clone(&scene),
+            nav: self.nav.clone(),
+            selected,
+            hand,
+            press,
+            held,
+            area,
+            on_do: self.on_do.clone(),
+        };
+        // The edges of the map hold still while a card is on its way.
+        let nav = self.nav.clone();
+        let content = moved.is_none().then(|| scene.extent(None));
+        use_side_effect_with_deps(&(content, frame), move |(content, frame)| {
+            if let Some(content) = content {
+                nav.ground(*content, *frame);
+            }
+        });
+
+        let loose = match (*held.read(), *incoming.read()) {
+            (Held::Line(key, at), _) => scene.position(key).map(|c| (LooseFrom::Card(c), at)),
+            (_, Some(incoming)) => Some((
+                LooseFrom::Stage(surface.local(incoming.from)),
+                surface.local(incoming.at),
+            )),
+            _ => None,
+        };
+        let target = loose.and_then(|(from, at)| {
+            let key = surface.card_at(at)?;
+            scene
+                .position(key)
+                .filter(|&card| from != LooseFrom::Card(card))
+        });
+        let focus = Focus {
+            selected,
+            lit: selected
+                .filter(|_| loose.is_none())
+                .map(|card| scene.around(card))
+                .or_else(|| self.lit.as_deref().cloned().filter(|_| loose.is_none())),
+            moved,
+            target,
+            loose,
+            hint: self.handle_hint.clone(),
+        };
+        let view = self.nav.view();
+        let shown = Rc::clone(&scene);
+        let canvas = RenderCallback::new(move |ctx: &mut FillRenderContext| {
+            let families: Vec<_> = ctx
+                .text_style_state
+                .font_families
+                .iter()
+                .cloned()
+                .chain(freya_core::integration::default_fonts())
+                .collect();
+            let RenderTarget::Background {
+                canvas,
+                font_collection,
+            } = &mut ctx.target
+            else {
+                return;
+            };
+            painter.borrow_mut().paint(
+                &Target {
+                    canvas,
+                    fonts: font_collection,
+                    families: &families,
+                    palette: &p,
+                },
+                &shown,
+                view,
+                &frame,
+                &focus,
+            );
+        });
+
+        let touch = |run: fn(&Surface, &TouchEventData)| {
+            let surface = surface.clone();
+            move |e: Event<TouchEventData>| run(&surface, e.data())
+        };
+        let mouse_down = surface.clone();
+        let mouse_move = surface.clone();
+        let mouse_up = surface.clone();
+        let wheel = surface.clone();
+        let cancel = surface.clone();
+        rect()
+            .expanded()
+            .background(canvas)
+            .on_sized(move |e: Event<SizedEventData>| area.set_if_modified(e.area))
+            .on_mouse_down(move |e: Event<MouseEventData>| {
+                if matches!(e.button, Some(MouseButton::Left | MouseButton::Middle)) {
+                    mouse_down.down(MOUSE, e.global_location);
+                }
+            })
+            .on_global_pointer_move(move |e: Event<PointerEventData>| {
+                let at = e.global_location();
+                let coming = *incoming.peek();
+                if let Some(mut coming) = coming {
+                    coming.at = at;
+                    incoming.set(Some(coming));
+                }
+                if matches!(e.data(), PointerEventData::Mouse(_)) {
+                    mouse_move.moved(MOUSE, at);
+                }
+            })
+            .on_global_pointer_up(move |e: Event<PointerEventData>| {
+                let coming = *incoming.peek();
+                if let Some(coming) = coming {
+                    incoming.set(None);
+                    let at = mouse_up.local(e.global_location());
+                    if let Some(to) = mouse_up.card_at(at) {
+                        mouse_up.on_do.call(Did::Link(coming.key, to));
+                    }
+                }
+                if matches!(e.data(), PointerEventData::Mouse(_)) {
+                    mouse_up.up(MOUSE);
+                }
+            })
+            .on_touch_start(touch(|s, e| s.down(e.finger_id, e.global_location)))
+            .on_touch_move(touch(|s, e| s.moved(e.finger_id, e.global_location)))
+            .on_touch_end(touch(|s, e| s.up(e.finger_id)))
+            .on_touch_cancel(move |_: Event<TouchEventData>| {
+                let act = cancel.hand.borrow_mut().cancel();
+                cancel.act(Some(act));
+                cancel.act(Some(Act::Settle));
+            })
+            .on_wheel(move |e: Event<WheelEventData>| {
+                #[allow(clippy::cast_possible_truncation, reason = "a wheel delta")]
+                let factor = (-(e.delta_y as f32) * WHEEL).exp();
+                let ground = *wheel.nav.ground.borrow();
+                wheel.nav.choose();
+                wheel.nav.show(wheel.nav.view.peek().zoomed(
+                    wheel.local(e.global_location),
+                    factor,
+                    &ground.content,
+                    &ground.frame,
+                ));
+            })
+    }
+}
+
+/// Zoom out, how close the map is, zoom in and show everything.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ZoomBar {
+    pub(super) nav: Navigator,
+}
+
+impl Component for ZoomBar {
+    #[sismo::function("map::zoom_bar")]
+    fn render(&self) -> impl IntoElement {
+        use freya::icons::lucide;
+        let p = palette();
+        let nav = |run: fn(&Navigator)| {
+            let nav = self.nav.clone();
+            move |_: Event<PressEventData>| run(&nav)
+        };
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "between 2 and 200"
+        )]
+        let percent = (self.nav.view().scale * 100.0).round() as u32;
+        panel()
+            .horizontal()
+            .cross_align(Alignment::Center)
+            .padding(4.0)
+            .spacing(2.0)
+            .child(
+                IconButton::new(lucide::minus(), tr!("map-zoom-out"))
+                    .size(36.0)
+                    .on_press(nav(|n| n.zoom(1.0 / ZOOM_STEP))),
+            )
+            .child(
+                label()
+                    .text(tr!("map-zoom-level", "percent" => percent))
+                    .width(Size::px(52.0))
+                    .text_align(TextAlign::Center)
+                    .font_size(tokens::text::META)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .color(p.t1),
+            )
+            .child(
+                IconButton::new(lucide::plus(), tr!("map-zoom-in"))
+                    .size(36.0)
+                    .on_press(nav(|n| n.zoom(ZOOM_STEP))),
+            )
+            .child(Divider::vertical(20.0))
+            .child(
+                IconButton::new(lucide::maximize(), tr!("map-fit"))
+                    .size(36.0)
+                    .on_press(nav(Navigator::fit)),
+            )
+    }
+}
+
+/// Something that sits over the map.
+#[must_use]
+pub(super) fn panel() -> Rect {
+    let p = palette();
+    rect()
+        .corner_radius(tokens::radius::LG)
+        .background(p.s1)
+        .border(
+            Border::new()
+                .fill(p.line)
+                .width(1.0)
+                .alignment(BorderAlignment::Inner),
+        )
+}
+
+/// Size of the minimap and the space around what it shows.
+pub(super) const MINIMAP: (f32, f32) = (226.0, 130.0);
+const MINIMAP_PAD: f32 = 12.0;
+
+/// The whole map in small, with the part on screen outlined. Pressing or
+/// dragging it goes there.
+#[derive(Clone, PartialEq)]
+pub(super) struct Minimap {
+    pub(super) scene: Rc<Scene>,
+    pub(super) nav: Navigator,
+}
+
+impl std::fmt::Debug for Minimap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Minimap").finish_non_exhaustive()
+    }
+}
+
+/// The view that fits `content` in the minimap.
+fn small(content: &Bounds) -> View {
+    let (w, h) = (
+        2.0f32.mul_add(-MINIMAP_PAD, MINIMAP.0),
+        2.0f32.mul_add(-MINIMAP_PAD, MINIMAP.1),
+    );
+    let scale = (w / content.width().max(1.0)).min(h / content.height().max(1.0));
+    let (cx, cy) = content.center();
+    View {
+        tx: cx.mul_add(-scale, MINIMAP.0 / 2.0),
+        ty: cy.mul_add(-scale, MINIMAP.1 / 2.0),
+        scale,
+    }
+}
+
+impl Component for Minimap {
+    #[sismo::function("map::minimap")]
+    fn render(&self) -> impl IntoElement {
+        use freya_engine::prelude::{Paint, PaintStyle, Rect as SkRect};
+        let p = palette();
+        let view = self.nav.view();
+        let content = self.scene.extent(None);
+        let small = small(&content);
+        let frame = self.nav.ground.borrow().frame;
+        let scene = Rc::clone(&self.scene);
+        let mut dragging = use_state(|| false);
+        let mut origin = use_state(Area::default);
+        let go = {
+            let nav = self.nav.clone();
+            move |at: CursorPoint| {
+                let corner = origin.peek().origin;
+                #[allow(clippy::cast_possible_truncation, reason = "window coordinates")]
+                let at = (at.x as f32 - corner.x, at.y as f32 - corner.y);
+                nav.look_at(small.to_map(at));
+            }
+        };
+        let press = go.clone();
+        let canvas = RenderCallback::new(move |ctx: &mut FillRenderContext| {
+            let RenderTarget::Background { canvas, .. } = &mut ctx.target else {
+                return;
+            };
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            for card in &scene.cards {
+                let area = card.area();
+                let (x0, y0) = small.to_stage((area.x0, area.y0));
+                let (x1, y1) = small.to_stage((area.x1, area.y1));
+                paint.set_color(card.tint.with_a(170));
+                let spot = SkRect::new(x0, y0, x1.max(x0 + 3.0), y1.max(y0 + 2.0));
+                canvas.draw_round_rect(spot, 1.5, 1.5, &paint);
+            }
+            let shown = view.visible(&frame);
+            let (x0, y0) = small.to_stage((shown.x0, shown.y0));
+            let (x1, y1) = small.to_stage((shown.x1, shown.y1));
+            let spot = SkRect::new(
+                x0.max(2.0),
+                y0.max(2.0),
+                x1.min(MINIMAP.0 - 2.0),
+                y1.min(MINIMAP.1 - 2.0),
+            );
+            paint.set_color(p.accent.with_a(30));
+            canvas.draw_round_rect(spot, 3.0, 3.0, &paint);
+            paint.set_style(PaintStyle::Stroke);
+            paint.set_stroke_width(1.5);
+            paint.set_color(p.accent);
+            canvas.draw_round_rect(spot, 3.0, 3.0, &paint);
+        });
+        panel()
+            .width(Size::px(MINIMAP.0))
+            .height(Size::px(MINIMAP.1))
+            .a11y_alt(tr!("map-minimap"))
+            .child(
+                rect()
+                    .expanded()
+                    .background(canvas)
+                    .on_sized(move |e: Event<SizedEventData>| origin.set_if_modified(e.area))
+                    .on_pointer_down(move |e: Event<PointerEventData>| {
+                        dragging.set(true);
+                        press(e.global_location());
+                    })
+                    .on_global_pointer_move(move |e: Event<PointerEventData>| {
+                        if *dragging.peek() {
+                            go(e.global_location());
+                        }
+                    })
+                    .on_global_pointer_up(move |_: Event<PointerEventData>| {
+                        dragging.set_if_modified(false);
+                    }),
+            )
+    }
+}
