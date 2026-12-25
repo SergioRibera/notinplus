@@ -4,7 +4,6 @@ editor-suggest-references = References
 # $source: where the quote comes from, e.g. "Genesis 1:3 · Bible".
 editor-quote-live = { $source } · live block
 editor-quote-copy = { $source } · fixed copy
-editor-quote-gone = { $source } · no longer exists
 editor-quote-color = Text color
 editor-quote-options = Quote options
 # $source: where the pictures come from, e.g. "PDF document".

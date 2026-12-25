@@ -6,7 +6,7 @@ mod header;
 mod here;
 mod notices;
 mod palette;
-mod panel;
+pub(crate) mod panel;
 pub(crate) mod panes;
 
 use std::sync::Arc;

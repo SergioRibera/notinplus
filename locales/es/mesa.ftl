@@ -84,11 +84,6 @@ mesa-links-linked = Vinculados
 mesa-links-linked-empty = No está vinculado con nada.
 mesa-links-mentions = Lo mencionan
 mesa-links-mentions-empty = Ningún documento lo cita todavía.
-mesa-links-broken = Referencias rotas
-mesa-links-broken-row = Referencia a un documento que ya no está
-mesa-links-from-bookmark = Desde un marcador
-mesa-links-from-text-box = Desde un cuadro de texto
-mesa-links-from-note = Desde el texto de la nota
 
 mesa-outline-collapse = Contraer
 mesa-outline-expand = Expandir

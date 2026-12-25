@@ -16,6 +16,8 @@ use notin_ui_kit::theme::palette;
 
 use super::CloseOnNavigate;
 use super::snapshot::{self, Unpictured};
+use crate::broken::menu::{Link, named};
+use crate::broken::{self, Home, Standing};
 use crate::library::{ItemId, bodies};
 use crate::references;
 use crate::state::LibraryView;
@@ -157,6 +159,8 @@ pub(crate) struct LiveCrop {
     /// Its name as written when inserted.
     pub(crate) label: String,
     pub(crate) theme: EditorTheme,
+    /// Where its link can be changed.
+    pub(crate) home: Option<Home>,
 }
 
 impl Component for LiveCrop {
@@ -212,11 +216,23 @@ impl Component for LiveCrop {
                 )
             }
         };
-        let name = if gone && shown.label.is_empty() {
+        let standing = if gone || shown.deleted {
+            broken::standing(&self.target, data.as_deref())
+        } else {
+            Standing::Fine
+        };
+        let name = if gone && !self.label.is_empty() {
             self.label.clone()
         } else {
             shown.label.clone()
         };
+        let link = (standing != Standing::Fine).then(|| Link {
+            home: self.home.clone(),
+            target: self.target.clone(),
+            label: name.clone(),
+            standing,
+        });
+        let name = named(&name, standing);
         rect()
             .width(Size::fill())
             .corner_radius(px(10.0))
@@ -234,6 +250,10 @@ impl Component for LiveCrop {
             .on_sized(move |e: Event<SizedEventData>| width.set_if_modified(e.area.width()))
             .on_press(move |event: Event<PressEventData>| {
                 event.stop_propagation();
+                if let Some(link) = link.clone() {
+                    link.open(notin_ui_kit::press_anchor(&event));
+                    return;
+                }
                 crate::plugins::navigate::open(&target, Placement::Preferred);
                 if let Some(close) = try_consume_context::<CloseOnNavigate>() {
                     (close.0)();

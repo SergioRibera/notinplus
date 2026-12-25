@@ -18,6 +18,8 @@ use notin_ui_kit::theme::palette;
 use notin_ui_kit::{IconButton, ListRow, Popover, Trailing, press_anchor, tokens};
 
 use super::CloseOnNavigate;
+use crate::broken::menu::{Link, named};
+use crate::broken::{self, Home, Standing};
 use crate::references;
 use crate::state::LibraryView;
 
@@ -65,6 +67,8 @@ impl Decorator for LiveQuotes {
                         target,
                         label: transclusion.label.to_owned(),
                         theme: transclusion.theme.clone(),
+                        home: (!transclusion.read_only)
+                            .then_some(Home::Editor(transclusion.controller)),
                     })
                     .into_element(),
             );
@@ -132,7 +136,21 @@ impl Component for LiveQuote {
         let unavailable = gone
             .then(|| references::quote_unavailable(&self.target))
             .flatten();
-        let out_of_reach = unavailable.is_some();
+        let standing = if gone && unavailable.is_none() {
+            // Its document may be there without what it quoted.
+            match broken::standing(&self.target, data.as_deref()) {
+                Standing::Fine => Standing::PlaceNotFound,
+                standing => standing,
+            }
+        } else {
+            Standing::Fine
+        };
+        let link = (standing != Standing::Fine).then(|| Link {
+            home: self.edit.map(|(controller, _)| Home::Editor(controller)),
+            target: self.target.clone(),
+            label: source.clone(),
+            standing,
+        });
         let zoom = self.theme.zoom;
         let px = |length: f32| length * zoom;
         let tint = chip.color.resolve(&p);
@@ -142,7 +160,11 @@ impl Component for LiveQuote {
         }
         let open = {
             let target = self.target.clone();
-            move || {
+            move |at: Area| {
+                if let Some(link) = link.clone() {
+                    link.open(at);
+                    return;
+                }
                 crate::plugins::navigate::open(&target, Placement::Preferred);
                 if let Some(close) = try_consume_context::<CloseOnNavigate>() {
                     (close.0)();
@@ -198,7 +220,7 @@ impl Component for LiveQuote {
             // of the quote opens its source.
             .on_press(move |event: Event<PressEventData>| {
                 event.stop_propagation();
-                open();
+                open(press_anchor(&event));
             })
             .maybe_child(interlinear.map(|interlinear| {
                 super::interlinear::InterlinearView {
@@ -237,7 +259,7 @@ impl Component for LiveQuote {
                             .spacing(px(6.))
                             .on_press(move |event: Event<PressEventData>| {
                                 event.stop_propagation();
-                                footer_open();
+                                footer_open(press_anchor(&event));
                             })
                             .child(
                                 SvgViewer::new(chip.icon)
@@ -251,11 +273,7 @@ impl Component for LiveQuote {
                                     .font_size(px(13.))
                                     .max_lines(1)
                                     .text_overflow(TextOverflow::Ellipsis)
-                                    .text(if gone && !out_of_reach {
-                                        tr!("editor-quote-gone", "source" => source)
-                                    } else {
-                                        source
-                                    }),
+                                    .text(named(&source, standing)),
                             )
                             .child(
                                 SvgViewer::new(freya::icons::lucide::arrow_up_right())

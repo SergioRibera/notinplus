@@ -134,6 +134,25 @@ impl PieceCard {
         ));
     }
 
+    /// Another place for a piece that lost its own.
+    fn relink(&self) -> Option<ActionEntry> {
+        let data = LibraryView::get().peek_data();
+        let shown = live::show(&self.piece, data.as_deref());
+        if shown.standing == Standing::Current {
+            return None;
+        }
+        let link = crate::broken::menu::Link {
+            home: Some(crate::broken::Home::Collection(self.item)),
+            target: self.piece.source.clone(),
+            label: live::plain(&shown.text),
+            standing: crate::broken::standing(&self.piece.source, data.as_deref()),
+        };
+        Some(ActionEntry::Item(
+            Action::closing(tr!("broken-relink"), move || link.clone().choose())
+                .icon(freya::icons::lucide::link_2()),
+        ))
+    }
+
     /// Everything that can be done with the piece.
     #[expect(clippy::too_many_lines, reason = "one flat list of menu entries")]
     fn menu(&self, at: CursorPoint) {
@@ -186,6 +205,7 @@ impl PieceCard {
         ];
         if self.can_edit {
             entries.push(ActionEntry::Divider);
+            entries.extend(self.relink());
             entries.push(ActionEntry::Item(
                 Action::closing(tr!("collections-move-topic"), {
                     let piece = piece.clone();

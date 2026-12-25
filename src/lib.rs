@@ -32,6 +32,7 @@ pub mod android_clipboard;
 pub mod annotation;
 pub mod app;
 pub mod bookmark;
+pub mod broken;
 pub mod brush;
 pub mod builtin;
 pub mod bundle;

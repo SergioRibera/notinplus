@@ -37,6 +37,8 @@ fn lock() -> std::sync::MutexGuard<'static, HashMap<CanvasMount, Arc<Mutex<Board
 #[sismo::function("active_boards::set")]
 pub(crate) fn set(mount: CanvasMount, board: Arc<Mutex<Board>>) {
     lock().insert(mount, board);
+    // Its links can be listed from now on.
+    crate::broken::changes().beat();
 }
 
 /// Drop the registration if `board` still matches what was stored.

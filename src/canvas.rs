@@ -73,6 +73,7 @@ pub use place::{Ask, Picked, PlaceFace};
 pub use press::{HeldTool, Pointer, Refusal, RefusedBy};
 pub use select::{Bounds, Clip, Selection};
 mod image;
+mod links;
 mod text;
 
 pub use beautify::{Options as BeautifyOptions, WORD_IDLE};

@@ -26,8 +26,10 @@ use notin_i18n::tr;
 use notin_plugin::bookmark::SourceRef;
 use notin_plugin::services::Placement;
 use notin_ui_kit::theme::{Palette, palette};
-use notin_ui_kit::{Lazy, RefChip, tokens};
+use notin_ui_kit::{Lazy, RefChip, press_anchor, tokens};
 
+use crate::broken::menu::Link;
+use crate::broken::{self, Home, Standing};
 use crate::deep_link;
 use crate::references::{self, Insert};
 use crate::state::LibraryView;
@@ -132,7 +134,12 @@ pub fn configure_for(
         BODY_EDITORS.with(|editors| {
             let mut editors = editors.borrow_mut();
             let list = editors.entry(item).or_default();
+            let known = list.contains(&controller);
             list.retain(|known| known.is_mounted() && *known != controller);
+            if !known {
+                // Its links can be listed from now on.
+                broken::changes().beat();
+            }
             list.push(controller);
         });
     }
@@ -153,6 +160,7 @@ pub fn configure(editor: MarkdownEditor) -> MarkdownEditor {
 /// documents ("Insert as image") go to `sink`.
 #[sismo::function("editor::configure")]
 pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEditor {
+    let home = editor.controller_handle().map(Home::Editor);
     let editor = editor
         .theme(theme(&palette()))
         // Menus stay in what the system bars and the keyboard leave visible.
@@ -169,8 +177,9 @@ pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEdi
                 .recycle(true)
                 .into_element()
         })
-        .decorator(SchemeEmbed::new(deep_link::SCHEME, |embed| {
+        .decorator(SchemeEmbed::new(deep_link::SCHEME, move |embed| {
             let chip = Chip {
+                home: home.clone().filter(|_| !embed.read_only),
                 target: SourceRef::from_link(embed.url),
                 written: embed.label.to_owned(),
                 ink: embed.theme.colors.text,
@@ -397,6 +406,8 @@ impl Component for PlaceChip {
 /// Inline chip for a `notein://` reference.
 #[derive(Clone, Debug, PartialEq)]
 struct Chip {
+    /// Where it can be changed; `None` in a text that is only shown.
+    home: Option<Home>,
     target: SourceRef,
     /// Label the link was written with.
     written: String,
@@ -426,13 +437,39 @@ impl Chip {
         {
             shown.label.clone_from(&self.written);
         }
+        let standing = if shown.broken || shown.deleted {
+            broken::standing(&self.target, data.as_deref())
+        } else {
+            Standing::Fine
+        };
+        if standing != Standing::Fine && !shown.deleted && !self.written.trim().is_empty() {
+            // What it was called says more than what is missing.
+            shown.label.clone_from(&self.written);
+        }
+        // Only what is surely gone is called broken.
+        let gone = standing.is_broken() || standing == Standing::NeedsPlugin;
         let target = self.target.clone();
+        let link = (standing != Standing::Fine).then(|| Link {
+            home: self.home.clone(),
+            target: self.target.clone(),
+            label: shown.label.clone(),
+            standing,
+        });
+        let opens = link.is_none();
         rect()
             // It opened on pointer down; a card it sits in must not open too.
-            .on_press(|event: Event<PressEventData>| event.stop_propagation())
+            .on_press(move |event: Event<PressEventData>| {
+                event.stop_propagation();
+                if let Some(link) = link.clone() {
+                    link.open(press_anchor(&event));
+                }
+            })
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 sismo::scope!("editor::chip_open");
                 event.stop_propagation();
+                if !opens {
+                    return;
+                }
                 let in_app = !matches!(target, SourceRef::External { .. });
                 crate::plugins::navigate::open(&target, Placement::Preferred);
                 if in_app && let Some(close) = try_consume_context::<CloseOnNavigate>() {
@@ -441,8 +478,8 @@ impl Chip {
             })
             .child(
                 RefChip::new(shown.label, shown.icon, shown.color.resolve(&p))
-                    .broken(shown.broken)
-                    .faded(shown.deleted)
+                    .broken(gone)
+                    .faded(shown.deleted || (shown.broken && !gone))
                     .ink(self.ink)
                     .zoom(self.zoom),
             )

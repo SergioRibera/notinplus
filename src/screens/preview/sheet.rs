@@ -16,6 +16,7 @@ use crate::library::{ItemId, ScratchId};
 
 mod edges;
 mod find;
+mod links;
 mod menus;
 mod modes;
 mod places;

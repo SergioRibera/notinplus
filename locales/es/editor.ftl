@@ -3,7 +3,6 @@
 editor-suggest-references = Referencias
 editor-quote-live = { $source } · bloque vivo
 editor-quote-copy = { $source } · copia fija
-editor-quote-gone = { $source } · ya no existe
 editor-quote-color = Color del texto
 editor-quote-options = Opciones de la cita
 editor-snapshot-copy = { $source } · imágenes, copia fija

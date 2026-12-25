@@ -13,6 +13,7 @@ use notin_ui_kit::{
     Tag, Text, TextRole, tokens,
 };
 
+pub(crate) mod broken;
 mod outline;
 
 use super::Focus;
@@ -363,22 +364,6 @@ impl Component for Links {
         let mut mentions: Vec<ItemId> = refs::refs_to(item).into_iter().map(|r| r.from).collect();
         mentions.dedup();
         let mentions: Vec<Element> = mentions.into_iter().filter_map(|m| self.row(m)).collect();
-        let broken: Vec<Element> = refs::refs_from(item)
-            .into_iter()
-            .filter(|r| self.data.item(r.to).is_none_or(|i| i.trashed.is_some()))
-            .map(|r| {
-                ListRow::new(tr!("mesa-links-broken-row"))
-                    .subtitle(match r.origin {
-                        refs::RefOrigin::Bookmark(_) => tr!("mesa-links-from-bookmark"),
-                        refs::RefOrigin::TextBox => tr!("mesa-links-from-text-box"),
-                        refs::RefOrigin::Note => tr!("mesa-links-from-note"),
-                    })
-                    .icon(lucide::unlink())
-                    .danger(true)
-                    .dense(true)
-                    .into_element()
-            })
-            .collect();
         let section =
             |title: String, rows: Vec<Element>, empty: String, action: Option<Element>| {
                 let none = rows.is_empty();
@@ -423,9 +408,6 @@ impl Component for Links {
                 tr!("mesa-links-mentions-empty"),
                 None,
             ))
-            .maybe_child(
-                (!broken.is_empty())
-                    .then(|| section(tr!("mesa-links-broken"), broken, String::new(), None)),
-            )
+            .child(broken::BrokenLinks { item })
     }
 }

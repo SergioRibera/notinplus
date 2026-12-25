@@ -84,11 +84,6 @@ mesa-links-linked = Linked
 mesa-links-linked-empty = It isn't linked to anything.
 mesa-links-mentions = Mentioned by
 mesa-links-mentions-empty = No document cites it yet.
-mesa-links-broken = Broken references
-mesa-links-broken-row = Reference to a document that's gone
-mesa-links-from-bookmark = From a bookmark
-mesa-links-from-text-box = From a text box
-mesa-links-from-note = From the note's text
 
 mesa-outline-collapse = Collapse
 mesa-outline-expand = Expand

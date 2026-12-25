@@ -19,6 +19,8 @@ use crate::library::{BackgroundStyle, DocKind, ItemId, LibraryData, ROOT_FOLDER,
 use crate::place::{Frame, PLACE_COLORS};
 use crate::references;
 
+mod broken;
+
 const DESKTOP: (f32, f32) = (900.0, 760.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 
@@ -119,6 +121,8 @@ thread_local! {
     static TEXT: RefCell<String> = const { RefCell::new(String::new()) };
     static NOTE: Cell<Option<Shown>> =
         const { Cell::new(None) };
+    /// The links that do not open are listed under the note.
+    static LISTED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A note open until its last state says otherwise.
@@ -142,14 +146,24 @@ impl Component for Page {
         let value = use_state(|| TEXT.with_borrow(Clone::clone));
         let open = self.open;
         use_hook(|| NOTE.set(Some((value, controller, open))));
-        rect().expanded().padding(24.0).child(
-            crate::editor::configure_for(
-                freya_markdown_editor::prelude::MarkdownEditor::new(value).controller(controller),
-                cited().note,
+        rect()
+            .expanded()
+            .padding(24.0)
+            .spacing(24.0)
+            .child(
+                crate::editor::configure_for(
+                    freya_markdown_editor::prelude::MarkdownEditor::new(value)
+                        .controller(controller),
+                    cited().note,
+                )
+                .slash_menu()
+                .width(Size::fill()),
             )
-            .slash_menu()
-            .width(Size::fill()),
-        )
+            .maybe_child(LISTED.get().then(|| {
+                rect()
+                    .width(Size::px(330.0))
+                    .child(crate::screens::mesa::panel::broken::BrokenLinks { item: cited().note })
+            }))
     }
 }
 
