@@ -12,9 +12,12 @@ const WINDOW: (f32, f32) = (900.0, 640.0);
 /// Width of the popup under test, which nothing else has.
 const WIDTH: f32 = 200.0;
 
+/// What the popup hangs from, and whether it goes above it.
+type Anchored = State<Option<(Area, bool)>>;
+
 thread_local! {
     static HEIGHT: Cell<Option<State<f32>>> = const { Cell::new(None) };
-    static FLOATING: Cell<Option<State<Option<(Area, bool)>>>> = const { Cell::new(None) };
+    static FLOATING: Cell<Option<Anchored>> = const { Cell::new(None) };
 }
 
 /// Content whose height the test changes.

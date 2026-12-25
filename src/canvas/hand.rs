@@ -275,7 +275,10 @@ mod tests {
     }
 
     /// Everything that takes the place of the chosen tool, and how it ends.
-    const PASSING: [(&str, fn(&mut Board)); 21] = [
+    /// What borrows the hand, by name.
+    type Passing = (&'static str, fn(&mut Board));
+
+    const PASSING: [Passing; 21] = [
         ("a paste, then a tap on nothing", |b| {
             paste(b);
             drag(b, Pointer::Mouse, HeldTool::Own, &[(5.0, 900.0)]);
