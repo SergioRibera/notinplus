@@ -41,6 +41,7 @@ impl Taken {
         match &piece.source {
             SourceRef::Canvas { .. } => Self::Bookmark,
             SourceRef::External { .. } => Self::Document,
+            source if crate::references::place_of(source).is_some() => Self::Bookmark,
             source if live::is_whole(source) => Self::Document,
             SourceRef::Plugin { plugin_id, .. } if plugin_id == notin_notes::kind::KIND => {
                 if piece.color.is_some() {

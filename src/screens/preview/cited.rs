@@ -420,3 +420,74 @@ fn leaving_the_choice_changes_nothing() {
         "the canvas was written"
     );
 }
+
+#[test]
+fn a_new_name_reaches_the_note_that_is_open() {
+    let c = make("Turbina");
+    let place = references::canvas_place(c.canvas, c.point.0);
+    let mut note = Note::new(
+        DESKTOP,
+        &format!("Ver {}.", references::chip_markdown("antes", &place)),
+    );
+    note.settle();
+    assert!(note.at("Entra la turbina").is_some());
+
+    // As when another device renames it.
+    let handle = scratch::enter();
+    let mut lib = pollster::block_on(handle.lock());
+    let doc = pollster::block_on(lib.load_doc(c.canvas)).expect("the canvas");
+    let mut board = Board::default();
+    board.replace_doc(doc);
+    board.describe_place(
+        c.point,
+        PlaceFace {
+            name: "Entrada".to_owned(),
+            ..PlaceFace::default()
+        },
+    );
+    pollster::block_on(lib.save_doc(c.canvas, board.doc())).expect("saved");
+    drop(lib);
+    crate::plugins::builtin::canvas::after_save(
+        c.canvas,
+        &crate::plugins::builtin::canvas::CanvasContent::of(board.doc()),
+        board.doc().places(),
+        &board.doc().snapshot_bytes().expect("exported"),
+    );
+    note.until("the new name", |note| note.at("Entrada").is_some());
+}
+
+#[test]
+fn places_are_kept_in_collections() {
+    use crate::collections::live::{self, Standing};
+    use crate::collections::model::same_place;
+    use crate::collections::{Piece, PieceId};
+
+    let c = *cited();
+    let handle = scratch::enter();
+    let data = LibraryData::clone(&pollster::block_on(handle.lock()));
+    let shown = |source: SourceRef| {
+        let saved = live::capture(&source, None, Some(&data));
+        live::show(
+            &Piece {
+                id: PieceId::fresh(),
+                source,
+                topic: None,
+                saved,
+                color: None,
+                note: String::new(),
+                added_at: 0,
+            },
+            Some(&data),
+        )
+    };
+    let zone = shown(link(c.zone));
+    assert_eq!(live::plain(&zone.text), "Lado de alta presión");
+    assert_eq!(zone.source, "Ciclo Rankine");
+    assert_eq!(zone.standing, Standing::Current);
+    assert_eq!(shown(link(c.gone)).standing, Standing::Copy);
+
+    let old = SourceRef::Canvas { bookmark: c.point };
+    assert_eq!(live::plain(&shown(old.clone()).text), "Entra la turbina");
+    assert!(same_place(&old, &link(c.point)), "one place, two links");
+    assert!(!same_place(&old, &link(c.zone)));
+}

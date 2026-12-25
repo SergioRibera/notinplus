@@ -309,6 +309,13 @@ impl Collection {
 /// each was taken.
 #[must_use]
 pub fn same_place(a: &SourceRef, b: &SourceRef) -> bool {
+    // A point has two links: one names its canvas and the other does not.
+    if let (Some(a), Some(b)) = (
+        crate::references::place_of(a),
+        crate::references::place_of(b),
+    ) {
+        return a == b;
+    }
     match (a, b) {
         (
             SourceRef::Plugin {

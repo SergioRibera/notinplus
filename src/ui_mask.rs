@@ -167,3 +167,27 @@ pub fn contains(x: f32, y: f32) -> bool {
         covered
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use torin::prelude::{Area, Point2D, Size2D};
+
+    use super::{MaskSlot, UiRegion, contains, publish_mask};
+
+    fn area(x: f32, y: f32, side: f32) -> Area {
+        Area::new(Point2D::new(x, y), Size2D::new(side, side))
+    }
+
+    #[test]
+    fn a_canvas_on_a_sheet_takes_its_presses_and_nothing_else_does() {
+        publish_mask(UiRegion::Modal, area(0.0, 0.0, 400.0));
+        let slot = MaskSlot::next();
+        slot.open(area(100.0, 100.0, 50.0));
+        assert!(!contains(120.0, 120.0), "through the opening");
+        assert!(contains(20.0, 20.0), "the rest of the sheet");
+        slot.clear();
+        assert!(contains(120.0, 120.0), "closed with its canvas");
+        publish_mask(UiRegion::Modal, Area::default());
+        assert!(!contains(20.0, 20.0));
+    }
+}

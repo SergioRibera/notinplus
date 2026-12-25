@@ -7,6 +7,7 @@ use notin_plugin::bookmark::SourceRef;
 
 use super::{KIND, Piece, Saved};
 use crate::library::{ItemId, LibraryData};
+use crate::plugins::builtin::canvas::Found;
 use crate::references::{self, ChipColor};
 
 /// How the source of a piece is doing.
@@ -54,11 +55,23 @@ pub const fn is_whole(source: &SourceRef) -> bool {
 /// The text at `source` as it is now; `None` when its kind tells no text
 /// or the place is gone.
 fn text_now(source: &SourceRef, data: Option<&LibraryData>) -> Option<(String, Option<String>)> {
+    if let Some(id) = references::place_of(source) {
+        let Some(Found::Here(place)) = crate::plugins::builtin::canvas_kind().find_place(id) else {
+            return None;
+        };
+        let text = place.text();
+        let text = if text.trim().is_empty() {
+            place.title()
+        } else {
+            text
+        };
+        let canvas = document_of(source)
+            .and_then(|item| data?.item(item))
+            .map(|found| found.name.clone());
+        return Some((text, canvas));
+    }
     match source {
-        SourceRef::Canvas { bookmark } => {
-            let body = crate::plugins::builtin::canvas_kind().body_of_bookmark(bookmark.0)?;
-            Some((body, None))
-        }
+        SourceRef::Canvas { .. } => None,
         SourceRef::Plugin {
             plugin_id, item, ..
         } if is_whole(source) => {
@@ -91,8 +104,11 @@ fn kind_label(plugin: &str) -> String {
 }
 
 /// Whether the kind of `source` can say what its places hold. Kinds that
-/// cannot (an ink canvas) never tell a missing place from an empty one.
+/// cannot (the ink of a canvas) never tell a missing place from an empty one.
 fn tells_text(source: &SourceRef) -> bool {
+    if references::place_of(source).is_some() {
+        return true;
+    }
     match source {
         SourceRef::Canvas { .. } | SourceRef::External { .. } => true,
         SourceRef::Plugin { plugin_id, .. } => {

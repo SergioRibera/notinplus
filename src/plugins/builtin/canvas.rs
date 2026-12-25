@@ -143,16 +143,6 @@ impl CanvasKind {
             .map(|canvas| canvas.doc)
     }
 
-    /// What point or zone `id` is called and says, if it is there.
-    #[must_use]
-    #[sismo::function("canvas_kind::body_of_bookmark")]
-    pub fn body_of_bookmark(&self, id: [u8; 16]) -> Option<String> {
-        self.read()
-            .iter()
-            .find_map(|canvas| canvas.get(id))
-            .map(Place::text)
-    }
-
     /// What is known of point or zone `id`.
     #[must_use]
     #[sismo::function("canvas_kind::find_place")]
