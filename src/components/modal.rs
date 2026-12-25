@@ -28,15 +28,25 @@ pub fn provide_host_modal_chrome() {
             left: edges.left,
         }
     });
-    let on_sized = Callback::<Area, ()>::new(|area: Area| {
-        publish_mask(UiRegion::Modal, area);
-    });
-    let on_dismiss = Callback::<(), ()>::new(|()| {
-        set_mask(UiRegion::Modal, None);
-    });
     use_provide_context(move || ModalChrome {
         gutters: Some(gutters),
-        on_sized: Some(on_sized),
-        on_dismiss: Some(on_dismiss),
+        ..masking()
     });
+}
+
+/// Keeps presses off the canvas while a modal is up.
+pub(crate) fn masking() -> ModalChrome {
+    ModalChrome {
+        gutters: None,
+        on_sized: Some(Callback::new(|area: Area| {
+            publish_mask(UiRegion::Modal, area);
+        })),
+        on_dismiss: Some(Callback::new(|()| {
+            // The one under it, or the one that took its place, still
+            // covers the window.
+            if ModalController::get().depth() == 0 {
+                set_mask(UiRegion::Modal, None);
+            }
+        })),
+    }
 }

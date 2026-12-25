@@ -214,7 +214,7 @@ fn shell_with(
         let covered = use_memo(move || gutters);
         use_provide_context(move || notin_ui_kit::ModalChrome {
             gutters: Some(covered),
-            ..Default::default()
+            ..crate::components::modal::masking()
         });
         let _settings = crate::settings::use_settings_root();
         use_hook(|| {

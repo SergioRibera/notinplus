@@ -15,7 +15,7 @@ use super::{
 };
 use crate::canvas::{Board, Bounds, lock};
 use crate::library::ItemId;
-use crate::ui_mask::MaskSlot;
+use crate::ui_mask::use_mask_slot;
 
 /// Room the box leaves around itself for its handles.
 const HANDLES: f32 = 10.0;
@@ -29,7 +29,6 @@ pub(super) struct Actions {
     pub(super) board: Arc<Mutex<Board>>,
     pub(super) item: Option<ItemId>,
     pub(super) state: InkState,
-    pub(super) mask: MaskSlot,
 }
 
 impl PartialEq for Actions {
@@ -54,7 +53,6 @@ impl Component for Actions {
             ink,
             read_only,
             cites,
-            mask: self.mask,
         }))
     }
 }
@@ -96,7 +94,6 @@ struct Bar {
     read_only: bool,
     /// What is selected can be cited.
     cites: bool,
-    mask: MaskSlot,
 }
 
 impl PartialEq for Bar {
@@ -187,7 +184,7 @@ impl Component for Bar {
         // The bar floats over the selection in the window, kept inside the
         // pane and clear of the handles.
         let (x0, y0, x1, y1) = self.bounds;
-        let mask = self.mask;
+        let mask = use_mask_slot();
         // Only read when something opens beside the bar.
         let mut bar = use_state(Area::default);
         let pane = try_consume_context::<PaneArea>()
@@ -212,7 +209,8 @@ impl Component for Bar {
                 .children(self.items(bar)),
         )
         .above()
-        .centered();
+        .centered()
+        .clipped();
         if pane.width() > 0.0 {
             floating.bounds(pane)
         } else {

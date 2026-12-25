@@ -10,7 +10,7 @@ use super::keys::{ctrl, shift};
 use super::{InkState, beside, clipboard, floating};
 use crate::canvas::{Board, glide, lock};
 use crate::library::ItemId;
-use crate::ui_mask::MaskSlot;
+use crate::ui_mask::use_mask_slot;
 
 /// What can be done at the world point, shown at the window one.
 #[sismo::function("ink::sheet_menu")]
@@ -103,7 +103,6 @@ impl Fit {
 pub(super) struct Zoom {
     pub(super) board: Arc<Mutex<Board>>,
     pub(super) state: InkState,
-    pub(super) mask: MaskSlot,
     /// Whether the bar that looks for words is open.
     pub(super) find: State<bool>,
 }
@@ -182,7 +181,7 @@ impl Component for Zoom {
         #[expect(clippy::cast_possible_truncation, reason = "a percentage")]
         let percent = (*self.state.zoom.read() * 100.0).round() as i32;
         let board = Arc::clone(&self.board);
-        let mask = self.mask;
+        let mask = use_mask_slot();
         let find = self.find;
         // Only read when the menu opens under it.
         let mut pill = use_state(Area::default);

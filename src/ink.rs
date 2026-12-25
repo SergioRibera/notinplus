@@ -12,7 +12,6 @@ use notin_ui_kit::{Icon, tokens};
 use crate::brush::{BrushKind, BrushPreset};
 use crate::canvas::{Board, Bounds, InputMode, Picked, lock};
 use crate::library::ItemId;
-use crate::ui_mask::MaskSlot;
 
 mod brush;
 pub(crate) mod choose;
@@ -318,10 +317,6 @@ pub struct Chrome {
     /// Document the canvas belongs to; scratch canvases have none.
     pub item: Option<ItemId>,
     pub state: InkState,
-    pub dock_mask: MaskSlot,
-    pub zoom_mask: MaskSlot,
-    pub bar_mask: MaskSlot,
-    pub place_mask: MaskSlot,
     /// Extra bottom offset (text toolbar while editing).
     pub lift: f32,
     /// The pane showing this canvas, when it sits in a mesa: the dock
@@ -367,11 +362,12 @@ impl Component for Chrome {
             .height(Size::fill())
             .position(Position::new_absolute().top(0.0).left(0.0))
             .layer(Layer::Overlay)
+            // Nothing over the canvas paints or takes presses outside it.
+            .overflow(Overflow::Clip)
             .maybe_child((!read_only && focused).then(|| dock::Dock {
                 board: Arc::clone(&self.board),
                 item: self.item,
                 state: self.state,
-                mask: self.dock_mask,
                 lift: self.lift,
                 hand: finger_draws,
             }))
@@ -388,18 +384,15 @@ impl Component for Chrome {
                 board: Arc::clone(&self.board),
                 item: self.item,
                 state: self.state,
-                mask: self.bar_mask,
             })
             .child(places::PlaceBar {
                 board: Arc::clone(&self.board),
                 item: self.item,
                 state: self.state,
-                mask: self.place_mask,
             })
             .child(menus::Zoom {
                 board: Arc::clone(&self.board),
                 state: self.state,
-                mask: self.zoom_mask,
                 find: finding,
             })
     }

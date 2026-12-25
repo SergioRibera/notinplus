@@ -14,18 +14,26 @@ use crate::brush::{BrushPreset, InkPoint};
 use crate::canvas::{Board, HeldTool, Pointer, lock};
 use crate::library::{ItemId, ScratchId};
 
+mod edges;
 mod find;
+mod menus;
+mod modes;
 mod places;
 
 const DESKTOP: (f32, f32) = (1440.0, 860.0);
 const TABLET: (f32, f32) = (820.0, 1180.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 
+/// What is around a canvas that does not fill the window.
+const OUTSIDE: Color = Color::from_rgb(255, 0, 255);
+
 thread_local! {
     static MOUNT: Cell<Option<CanvasMount>> = const { Cell::new(None) };
     /// Document the next canvas belongs to; scratch without one.
     static ITEM: Cell<Option<ItemId>> = const { Cell::new(None) };
     static OPEN: Cell<Option<State<bool>>> = const { Cell::new(None) };
+    /// Room left around the canvas for the rest of a window.
+    static AROUND: Cell<f32> = const { Cell::new(0.0) };
 }
 
 /// A canvas filling the window under the app's toasts, until [`close`].
@@ -42,7 +50,13 @@ fn pane() -> Element {
     });
     rect()
         .expanded()
-        .maybe_child(open.read().then(|| CanvasPane { mount }))
+        .background(OUTSIDE)
+        .child(
+            rect()
+                .expanded()
+                .padding(AROUND.get())
+                .maybe_child(open.read().then(|| CanvasPane { mount })),
+        )
         .child(notin_ui_kit::ToastHost::new(0.0))
         .into_element()
 }
@@ -54,6 +68,7 @@ fn settle(runner: &mut TestingRunner) {
 
 fn runner(size: (f32, f32)) -> (TestingRunner, Arc<Mutex<Board>>) {
     sandbox();
+    crate::ui_mask::reset();
     let app = shell_with(demo, pane, size, notin_ui_kit::Gutters::default());
     let (mut runner, ()) = TestingRunner::new(app, size.into(), |_| (), 1.0);
     // Nothing here may reach the clipboard of whoever runs the tests.

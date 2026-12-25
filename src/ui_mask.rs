@@ -168,6 +168,14 @@ pub fn contains(x: f32, y: f32) -> bool {
     })
 }
 
+/// Forget every rect: the window of the last test is gone.
+#[cfg(test)]
+pub fn reset() {
+    if let Ok(mut slots) = mask().write() {
+        slots.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use torin::prelude::{Area, Point2D, Size2D};

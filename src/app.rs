@@ -24,7 +24,6 @@ use crate::canvas::{AnchorSourceRef, Board, InputMode, RedrawNotifier, drawing_s
 use crate::hooks::use_safe_area_insets;
 use crate::library::{ItemId, ScratchId, TabTarget, ViewSlot};
 use crate::prefs;
-use crate::ui_mask::{MaskSlot, use_mask_slot};
 
 /// Which flavour of mount the surrounding [`canvas_root`] call represents.
 /// Drives per-mount side effects (doc load, viewport sidecar routing)
@@ -487,33 +486,8 @@ pub(crate) struct ChromeState {
     /// Last window area of the canvas text toolbar. Bottom overlays add its
     /// height to their offset while a box is edited so they sit above it.
     pub(crate) text_toolbar_area: State<Area>,
-    /// Pen mask entries of this pane's overlays.
-    pub(crate) masks: ChromeMasks,
     /// What the ink chrome shows, synced by the redraw pump.
     pub(crate) ink: crate::ink::InkState,
-}
-
-/// Pen mask entries owned by one pane's chrome, so split panes do not
-/// overwrite each other's (see [`crate::ui_mask`]).
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct ChromeMasks {
-    pub(crate) left: MaskSlot,
-    pub(crate) palette: MaskSlot,
-    pub(crate) zoom: MaskSlot,
-    pub(crate) right: MaskSlot,
-    pub(crate) bookmark_card: MaskSlot,
-}
-
-impl ChromeMasks {
-    fn use_masks() -> Self {
-        Self {
-            left: use_mask_slot(),
-            palette: use_mask_slot(),
-            zoom: use_mask_slot(),
-            right: use_mask_slot(),
-            bookmark_card: use_mask_slot(),
-        }
-    }
 }
 
 /// Allocate the chrome signals. Call once per shell that hosts a chrome
@@ -526,7 +500,6 @@ pub(crate) fn use_chrome_state() -> ChromeState {
         asked_place: use_state(|| None),
         text_editor: crate::canvas_text::TextEditorSlot::use_slot(),
         text_toolbar_area: use_state(Area::default),
-        masks: ChromeMasks::use_masks(),
         ink: crate::ink::InkState::use_state(),
     }
 }
@@ -619,6 +592,7 @@ pub(crate) fn canvas_body(mount: CanvasMount, state: &ChromeState) -> impl IntoE
             // its view has already unmounted. An open text edit is kept.
             let mut guard = lock(&board);
             guard.end_text_session();
+            guard.press_abort();
             guard.cancel();
             drop(guard);
             // Pointer-equality guard: a newer mount may already have
@@ -858,10 +832,6 @@ pub(crate) fn canvas_chrome(
             board: Arc::clone(&board),
             item: *state.active_item.read(),
             state: state.ink,
-            dock_mask: state.masks.palette,
-            zoom_mask: state.masks.zoom,
-            bar_mask: state.masks.left,
-            place_mask: state.masks.bookmark_card,
             lift,
             slot,
         })

@@ -13,7 +13,7 @@ use super::{InkState, Tool, anchor, beside, color, divider, floating, named, rou
 use crate::canvas::{Board, lock};
 use crate::library::ItemId;
 use crate::settings::SettingsStore;
-use crate::ui_mask::MaskSlot;
+use crate::ui_mask::use_mask_slot;
 
 /// The bar of tools.
 #[derive(Clone)]
@@ -21,7 +21,6 @@ pub(super) struct Dock {
     pub(super) board: Arc<Mutex<Board>>,
     pub(super) item: Option<ItemId>,
     pub(super) state: InkState,
-    pub(super) mask: MaskSlot,
     pub(super) lift: f32,
     /// Fingers write: holding the hand makes them pan.
     pub(super) hand: bool,
@@ -233,7 +232,7 @@ impl Component for Dock {
         } else {
             self.wide_items(bar)
         });
-        let mask = self.mask;
+        let mask = use_mask_slot();
         rect()
             .position(Position::new_absolute().left(0.0).bottom(16.0 + self.lift))
             .width(Size::fill())

@@ -5,7 +5,7 @@ use crate::canvas::PlaceFace;
 use crate::place::{Frame, PLACE_COLORS};
 
 /// [`runner`] over the canvas of a document.
-fn stored(size: (f32, f32)) -> (TestingRunner, Arc<Mutex<Board>>, ItemId) {
+pub(super) fn stored(size: (f32, f32)) -> (TestingRunner, Arc<Mutex<Board>>, ItemId) {
     let item = ItemId::new_v4();
     ITEM.set(Some(item));
     let (runner, board) = runner(size);
@@ -27,7 +27,7 @@ fn figure(board: &Arc<Mutex<Board>>, from: (f32, f32), to: (f32, f32)) {
 }
 
 /// A diagram with a zone, a named point and one without a name.
-fn furnish(board: &Arc<Mutex<Board>>) {
+pub(super) fn furnish(board: &Arc<Mutex<Board>>) {
     figure(board, (120.0, 200.0), (260.0, 260.0));
     figure(board, (200.0, 340.0), (340.0, 400.0));
     let mut board = lock(board);

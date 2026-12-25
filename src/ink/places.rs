@@ -19,7 +19,7 @@ use crate::library::ItemId;
 use crate::persist::Persisted;
 use crate::place::PLACE_COLORS;
 use crate::plugins::builtin::canvas::KIND;
-use crate::ui_mask::MaskSlot;
+use crate::ui_mask::use_mask_slot;
 
 /// Between the picked place and its bar.
 const GAP: f32 = 10.0;
@@ -96,7 +96,6 @@ pub(super) struct PlaceBar {
     pub(super) board: Arc<Mutex<Board>>,
     pub(super) item: Option<ItemId>,
     pub(super) state: InkState,
-    pub(super) mask: MaskSlot,
 }
 
 impl PartialEq for PlaceBar {
@@ -107,7 +106,42 @@ impl PartialEq for PlaceBar {
     }
 }
 
-impl PlaceBar {
+impl Component for PlaceBar {
+    #[sismo::function("ink::place_bar_render")]
+    fn render(&self) -> impl IntoElement {
+        let read_only = *self.state.read_only.read();
+        let picked = *self.state.picked.read();
+        // Without a document there is nothing to cite, and reading leaves
+        // nothing else to do.
+        let useful = self.item.is_some() || !read_only;
+        rect().maybe_child(picked.filter(|_| useful).map(|picked| PickedBar {
+            board: Arc::clone(&self.board),
+            item: self.item,
+            picked,
+            read_only,
+        }))
+    }
+}
+
+/// The bar of one picked place, gone with it.
+#[derive(Clone)]
+struct PickedBar {
+    board: Arc<Mutex<Board>>,
+    item: Option<ItemId>,
+    picked: Picked,
+    read_only: bool,
+}
+
+impl PartialEq for PickedBar {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.board, &other.board)
+            && self.item == other.item
+            && self.picked == other.picked
+            && self.read_only == other.read_only
+    }
+}
+
+impl PickedBar {
     fn button(name: String, tint: Color, run: impl Fn() + 'static) -> Element {
         rect()
             .height(Size::px(40.0))
@@ -121,7 +155,8 @@ impl PlaceBar {
             .into_element()
     }
 
-    fn items(&self, id: BookmarkId, read_only: bool) -> Vec<Element> {
+    fn items(&self) -> Vec<Element> {
+        let (id, read_only) = (self.picked.id, self.read_only);
         let p = palette();
         let mut items = Vec::new();
         if let Some(item) = self.item {
@@ -151,43 +186,36 @@ impl PlaceBar {
     }
 }
 
-impl Component for PlaceBar {
-    #[sismo::function("ink::place_bar_render")]
+impl Component for PickedBar {
+    #[sismo::function("ink::picked_bar_render")]
     fn render(&self) -> impl IntoElement {
-        let picked = *self.state.picked.read();
-        let read_only = *self.state.read_only.read();
-        let mask = self.mask;
+        let mask = use_mask_slot();
         let pane = try_consume_context::<PaneArea>()
             .map(PaneArea::get)
             .unwrap_or_default();
-        rect().maybe_child(picked.and_then(|Picked { id, bounds }| {
-            let items = self.items(id, read_only);
-            if items.is_empty() {
-                return None;
-            }
-            let (x0, y0, x1, y1) = bounds;
-            let around = Area::new(
-                (pane.min_x() + x0, pane.min_y() + y0 - GAP).into(),
-                (x1 - x0, 2.0f32.mul_add(GAP, y1 - y0)).into(),
-            );
-            let bar = Floating::new(
-                around,
-                floating()
-                    .horizontal()
-                    .cross_align(Alignment::Center)
-                    .padding((2.0, 4.0))
-                    .corner_radius(tokens::radius::LG)
-                    .on_sized(move |e: Event<SizedEventData>| mask.publish(e.area))
-                    .children(items),
-            )
-            .above()
-            .centered();
-            Some(if pane.width() > 0.0 {
-                bar.bounds(pane)
-            } else {
-                bar
-            })
-        }))
+        let (x0, y0, x1, y1) = self.picked.bounds;
+        let around = Area::new(
+            (pane.min_x() + x0, pane.min_y() + y0 - GAP).into(),
+            (x1 - x0, 2.0f32.mul_add(GAP, y1 - y0)).into(),
+        );
+        let bar = Floating::new(
+            around,
+            floating()
+                .horizontal()
+                .cross_align(Alignment::Center)
+                .padding((2.0, 4.0))
+                .corner_radius(tokens::radius::LG)
+                .on_sized(move |e: Event<SizedEventData>| mask.publish(e.area))
+                .children(self.items()),
+        )
+        .above()
+        .centered()
+        .clipped();
+        if pane.width() > 0.0 {
+            bar.bounds(pane)
+        } else {
+            bar
+        }
     }
 }
 
