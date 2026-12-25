@@ -5,6 +5,7 @@ use freya::prelude::*;
 use freya_markdown_editor::document::{Block, BlockKind, Document, Inline};
 use freya_markdown_editor::markdown::Dialect;
 use notin_i18n::tr;
+use notin_plugin::Payload as _;
 use notin_plugin::bookmark::SourceRef;
 use notin_plugin::doc::DocMeta;
 use notin_plugin::kind::{ChipView, KindColor, Quote, QuoteOption, QuoteParts, SearchQuery};
@@ -12,6 +13,7 @@ use notin_ui_kit::theme::Palette;
 use notin_ui_kit::{Toast, ToastTone, Toasts};
 
 use crate::library::{ItemId, LibraryData, TabTarget};
+use crate::plugins::builtin::canvas::{self, Found};
 use crate::plugins::content::doc_id;
 use crate::space::OpenHint;
 
@@ -19,6 +21,8 @@ use crate::space::OpenHint;
 const SUGGESTIONS_PER_KIND: usize = 6;
 /// Most documents `/ref` offers by name.
 const SUGGESTED_DOCS: usize = 8;
+/// Most places listed under a canvas.
+const PLACES_PER_CANVAS: usize = 12;
 /// Places per kind offered with their content too.
 const QUOTED_PER_KIND: usize = 3;
 
@@ -60,6 +64,9 @@ pub struct ChipDisplay {
     pub icon: Bytes,
     pub color: ChipColor,
     pub broken: bool,
+    /// A place its canvas no longer has. Opening it still shows where it
+    /// was.
+    pub deleted: bool,
 }
 
 /// Resolve `src` against the library and the catalog.
@@ -75,19 +82,21 @@ pub fn display(src: &SourceRef, data: Option<&LibraryData>) -> ChipDisplay {
             icon: freya::icons::lucide::link_2(),
             color: ChipColor::Neutral,
             broken: false,
+            deleted: false,
         },
         SourceRef::Canvas { bookmark } => {
             let canvas = crate::plugins::builtin::canvas_kind();
-            let doc = canvas.doc_of_bookmark(bookmark.0);
-            let name = doc.and_then(|d| data?.item(ItemId(d.0)).map(|i| i.name.clone()));
+            if let Some(doc) = canvas.doc_of_bookmark(bookmark.0) {
+                // The same place, named by a link that does not say which
+                // canvas has it.
+                return display(&canvas_place(ItemId(doc.0), bookmark.0), data);
+            }
             ChipDisplay {
-                broken: name.is_none(),
-                label: name.map_or_else(
-                    || tr!("references-bookmark"),
-                    |n| tr!("references-bookmark-in", "name" => n),
-                ),
+                broken: true,
+                label: tr!("references-bookmark"),
                 icon: freya::icons::lucide::bookmark(),
                 color: ChipColor::Kind(KindColor::Canvas),
+                deleted: false,
             }
         }
         SourceRef::Plugin {
@@ -102,6 +111,7 @@ pub fn display(src: &SourceRef, data: Option<&LibraryData>) -> ChipDisplay {
                     icon: freya::icons::lucide::puzzle(),
                     color: ChipColor::Neutral,
                     broken: true,
+                    deleted: false,
                 };
             };
             let info = kind.info();
@@ -125,15 +135,69 @@ pub fn display(src: &SourceRef, data: Option<&LibraryData>) -> ChipDisplay {
             } else {
                 kind.chip(meta, anchor)
             };
-            let broken = chip.broken || (doc.is_none() && !info.shared_refs);
+            let lost = doc.is_none() && !info.shared_refs;
+            let place =
+                place_of(src).and_then(|id| crate::plugins::builtin::canvas_kind().find_place(id));
+            let (icon, color) = match &place {
+                Some(Found::Here(place)) => (
+                    place.icon(),
+                    ChipColor::Kind(KindColor::Custom(place.tint())),
+                ),
+                Some(Found::Gone(_)) => (freya::icons::lucide::eye_off(), ChipColor::Neutral),
+                None => (info.icon, ChipColor::Kind(info.color)),
+            };
             ChipDisplay {
                 label: chip.label,
-                icon: info.icon,
-                color: ChipColor::Kind(info.color),
-                broken,
+                icon,
+                color,
+                broken: chip.broken || lost,
+                deleted: !lost && matches!(place, Some(Found::Gone(_))),
             }
         }
     }
+}
+
+/// The link to point or zone `id` of canvas `item`.
+#[must_use]
+pub fn canvas_place(item: ItemId, id: [u8; 16]) -> SourceRef {
+    SourceRef::Plugin {
+        plugin_id: canvas::KIND.to_owned(),
+        item: item.0,
+        anchor: canvas::CanvasAnchor::place(id).to_bytes(),
+        selection: None,
+    }
+}
+
+/// The point or zone of a canvas `target` links to.
+#[must_use]
+pub fn place_of(target: &SourceRef) -> Option<[u8; 16]> {
+    match target {
+        SourceRef::Canvas { bookmark } => Some(bookmark.0),
+        SourceRef::Plugin {
+            plugin_id, anchor, ..
+        } if plugin_id == canvas::KIND => canvas::CanvasAnchor::from_bytes(anchor).ok()?.bookmark,
+        SourceRef::Plugin { .. } | SourceRef::External { .. } => None,
+    }
+}
+
+/// Whether a live quote of `target` shows a picture of it: its kind has no
+/// text to quote, but can draw its places.
+#[must_use]
+pub fn pictured(target: &SourceRef) -> bool {
+    matches!(target, SourceRef::Plugin { plugin_id, anchor, .. }
+    if !anchor.is_empty()
+        && crate::plugins::kind(plugin_id).is_some_and(|kind| {
+            !kind.quotes() && kind.snapshots() && kind.quotes_live()
+        }))
+}
+
+/// What the link alone in `markdown`, as "Copiar cita" writes it, points at.
+#[must_use]
+pub fn pasted_link(markdown: &str) -> Option<SourceRef> {
+    let (label, rest) = markdown.trim().strip_prefix('[')?.split_once("](")?;
+    let url = rest.strip_suffix(')')?;
+    let alone = !label.contains(['[', ']', '\n']) && !url.contains(['(', ')', ' ', '\n']);
+    (alone && url.starts_with(crate::deep_link::SCHEME)).then(|| SourceRef::from_link(url))
 }
 
 /// What picking a `/ref` suggestion puts in the document.
@@ -145,6 +209,8 @@ pub enum Insert {
     Text,
     /// The target as pictures (a PDF page).
     Image,
+    /// A place chosen on the canvas `target`.
+    Choose,
 }
 
 /// One `/ref` suggestion.
@@ -154,6 +220,21 @@ pub struct Suggestion {
     pub subtitle: String,
     pub target: SourceRef,
     pub insert: Insert,
+    /// It is inside the document listed above it.
+    pub nested: bool,
+}
+
+impl Suggestion {
+    /// A link to `target`.
+    fn link(label: String, subtitle: String, target: SourceRef) -> Self {
+        Self {
+            label,
+            subtitle,
+            target,
+            insert: Insert::Reference,
+            nested: false,
+        }
+    }
 }
 
 /// What `/ref query` offers: documents by name, then places inside them
@@ -167,30 +248,20 @@ pub fn suggestions(
     data: Option<&LibraryData>,
     near: Vec<SourceRef>,
 ) -> Vec<Suggestion> {
+    if let Some(target) = pasted_link(query) {
+        let shown = display(&target, data);
+        return vec![Suggestion::link(shown.label, String::new(), target)];
+    }
     let needle = notin_plugin::fold(query.trim());
-    let mut out: Vec<Suggestion> = data
-        .map(|data| {
-            data.live_items()
-                .filter(|i| needle.is_empty() || notin_plugin::fold(&i.name).contains(&needle))
-                .take(SUGGESTED_DOCS)
-                .map(|item| Suggestion {
-                    label: item.name.clone(),
-                    subtitle: crate::plugins::kind_info(&item.kind.plugin_id)
-                        .map_or_else(String::new, |k| k.label.into_owned()),
-                    target: SourceRef::Plugin {
-                        plugin_id: item.kind.plugin_id.clone(),
-                        item: item.id.0,
-                        anchor: Vec::new(),
-                        selection: None,
-                    },
-                    insert: Insert::Reference,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut out = named(&needle, data);
     if needle.is_empty() {
         return out;
     }
+    // Places of the canvases found by name come with them.
+    let listed: std::collections::HashSet<[u8; 16]> = out
+        .iter()
+        .filter_map(|found| place_of(&found.target))
+        .collect();
     let results =
         crate::plugins::catalog().search(&SearchQuery::new(query, SUGGESTIONS_PER_KIND).near(near));
     for found in results {
@@ -206,38 +277,101 @@ pub fn suggestions(
                 anchor: hit.anchor,
                 selection: None,
             };
-            if (quotes || snapshots) && rank < QUOTED_PER_KIND {
-                out.push(Suggestion {
-                    label: hit.title.clone(),
-                    subtitle: tr!("references-suggest-reference", "kind" => label.as_str()),
-                    target: target.clone(),
-                    insert: Insert::Reference,
-                });
+            let place = place_of(&target);
+            if place.is_some_and(|id| listed.contains(&id)) {
+                continue;
+            }
+            // A pictured place asks how it goes in once it is picked.
+            let several = (quotes || snapshots) && !pictured(&target);
+            if several && rank < QUOTED_PER_KIND {
+                out.push(Suggestion::link(
+                    hit.title.clone(),
+                    tr!("references-suggest-reference", "kind" => label.as_str()),
+                    target.clone(),
+                ));
                 if quotes {
                     out.push(Suggestion {
-                        label: hit.title.clone(),
-                        subtitle: tr!("references-suggest-insert-text", "kind" => label.as_str()),
-                        target: target.clone(),
                         insert: Insert::Text,
+                        ..Suggestion::link(
+                            hit.title.clone(),
+                            tr!("references-suggest-insert-text", "kind" => label.as_str()),
+                            target.clone(),
+                        )
                     });
                 }
                 if snapshots {
                     out.push(Suggestion {
-                        label: hit.title,
-                        subtitle: tr!("references-suggest-insert-image", "kind" => label.as_str()),
-                        target,
                         insert: Insert::Image,
+                        ..Suggestion::link(
+                            hit.title,
+                            tr!("references-suggest-insert-image", "kind" => label.as_str()),
+                            target,
+                        )
                     });
                 }
             } else {
-                out.push(Suggestion {
-                    label: hit.title,
-                    subtitle: format!("{label} · {}", hit.snippet),
-                    target,
-                    insert: Insert::Reference,
-                });
+                let subtitle = if place.is_some() {
+                    hit.snippet
+                } else {
+                    format!("{label} · {}", hit.snippet)
+                };
+                out.push(Suggestion::link(hit.title, subtitle, target));
             }
         }
+    }
+    // Last, a place the first canvas does not have yet.
+    let first = out
+        .iter()
+        .find(|found| {
+            matches!(&found.target, SourceRef::Plugin { plugin_id, anchor, .. }
+            if plugin_id == canvas::KIND && anchor.is_empty())
+        })
+        .map(|found| (found.label.clone(), found.target.clone()));
+    if let Some((name, target)) = first {
+        out.push(Suggestion {
+            insert: Insert::Choose,
+            ..Suggestion::link(tr!("references-choose-place"), name, target)
+        });
+    }
+    out
+}
+
+/// Documents called like `needle` (folded), each canvas followed by its
+/// points and zones. An empty one lists documents alone.
+fn named(needle: &str, data: Option<&LibraryData>) -> Vec<Suggestion> {
+    let Some(data) = data else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let found = data
+        .live_items()
+        .filter(|i| needle.is_empty() || notin_plugin::fold(&i.name).contains(needle))
+        .take(SUGGESTED_DOCS);
+    for item in found {
+        out.push(Suggestion::link(
+            item.name.clone(),
+            crate::plugins::kind_info(&item.kind.plugin_id)
+                .map_or_else(String::new, |k| k.label.into_owned()),
+            SourceRef::Plugin {
+                plugin_id: item.kind.plugin_id.clone(),
+                item: item.id.0,
+                anchor: Vec::new(),
+                selection: None,
+            },
+        ));
+        if needle.is_empty() || !item.kind.is(canvas::KIND) {
+            continue;
+        }
+        let places = crate::plugins::builtin::canvas_kind().places_of(doc_id(item.id));
+        out.extend(
+            places
+                .into_iter()
+                .take(PLACES_PER_CANVAS)
+                .map(|place| Suggestion {
+                    nested: true,
+                    ..Suggestion::link(place.title(), place.what(), canvas_place(item.id, place.id))
+                }),
+        );
     }
     out
 }

@@ -56,6 +56,19 @@ impl Decorator for LiveQuotes {
             |color| transclusion.theme.clone().tinted(color.into()),
         );
         let target = SourceRef::from_link(transclusion.url);
+        if references::pictured(&target) {
+            return Some(
+                rect()
+                    .key(transclusion.url.to_owned())
+                    .width(Size::fill())
+                    .child(super::crop::LiveCrop {
+                        target,
+                        label: transclusion.label.to_owned(),
+                        theme: transclusion.theme.clone(),
+                    })
+                    .into_element(),
+            );
+        }
         Some(
             LiveQuote {
                 options: references::quote_options(&target),

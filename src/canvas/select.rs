@@ -193,7 +193,7 @@ const fn corners(b: Bounds) -> [(f32, f32); 4] {
     [(b.0, b.1), (b.2, b.1), (b.2, b.3), (b.0, b.3)]
 }
 
-fn hull(points: impl IntoIterator<Item = (f32, f32)>) -> Option<Bounds> {
+pub(super) fn hull(points: impl IntoIterator<Item = (f32, f32)>) -> Option<Bounds> {
     points
         .into_iter()
         .fold(None, |acc, (x, y)| Some(union(acc, (x, y, x, y))))
@@ -330,7 +330,7 @@ impl Board {
     /// The select tool touched the surface point.
     #[sismo::function("select::down")]
     pub fn lasso_down(&mut self, sx: f32, sy: f32) {
-        let grip = if self.select.adding {
+        let grip = if self.select.adding || self.is_choosing() {
             None
         } else {
             self.grip_at(sx, sy)
@@ -428,6 +428,10 @@ impl Board {
             return;
         }
         let path = std::mem::take(&mut self.select.path);
+        if self.is_choosing() {
+            self.choose_around(&path);
+            return;
+        }
         let mut caught = if path.len() >= 3 {
             self.enclosed_by(&path)
         } else {
@@ -466,6 +470,10 @@ impl Board {
     /// writing, one alone takes it, or lets go on blank paper.
     #[sismo::function("select::tap")]
     pub fn select_tap(&mut self, sx: f32, sy: f32) {
+        if self.is_choosing() {
+            self.choose_at((sx, sy));
+            return;
+        }
         let world = self.screen_to_world(sx, sy);
         if !self.select.adding && self.is_second_tap(sx, sy) && self.write_at(world) {
             return;
@@ -835,6 +843,19 @@ impl Board {
             .chain(texts)
             .chain(images)
             .fold(None, |acc, b| Some(union(acc, b)))
+    }
+
+    /// The box of what the closed line `path` (world) holds.
+    pub(super) fn box_enclosed_by(&self, path: &[(f32, f32)]) -> Option<crate::place::Frame> {
+        let caught = self.enclosed_by(path);
+        self.bounds_of(&caught)
+            .map(|bounds| crate::place::Frame::from(bounds).grown(super::place::ZONE_ROOM))
+    }
+
+    /// The surface measures `width` by `height`: the paint that tells it may
+    /// not have happened yet.
+    pub const fn set_surface_size(&mut self, width: f32, height: f32) {
+        self.last_surface_size = (width, height);
     }
 
     /// Whether nothing visible is drawn, written or placed.

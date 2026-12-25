@@ -10,7 +10,7 @@ use notin_plugin::create::{Created, CreationEntry, CreationError, CreationFlow, 
 use notin_plugin::doc::{DocId, DocMeta};
 use notin_plugin::kind::{
     ChipView, DocumentKind, ExportError, ExportFile, ExportValues, Hit, IndexReport, KindColor,
-    KindInfo, Mark, OutlineIcon, OutlineNode, SearchQuery, SelectionSupport,
+    KindInfo, Mark, OutlineIcon, OutlineNode, SearchQuery, SelectionSupport, Snapshot,
 };
 use wincode::{SchemaRead, SchemaWrite};
 
@@ -29,7 +29,7 @@ pub const ENTRY_SCRATCH: &str = "scratch";
 /// Create entry of a notebook beside another document.
 pub const ENTRY_NOTEBOOK: &str = "notebook";
 /// Paper of covers and exports of a canvas the user did not tint.
-const UNTINTED_PAPER: [u8; 4] = [247, 245, 240, 255];
+pub(crate) const UNTINTED_PAPER: [u8; 4] = [247, 245, 240, 255];
 
 /// One layer, as the panel lists it.
 #[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
@@ -182,6 +182,36 @@ impl CanvasKind {
     }
 }
 
+/// Half the width and height pictured around a point.
+const AROUND_POINT: (f32, f32) = (220.0, 130.0);
+
+/// Point or zone `id` of the canvas `item` as it is saved.
+#[sismo::function("canvas_kind::picture_of")]
+fn picture_of(
+    item: crate::library::ItemId,
+    id: crate::ids::BookmarkId,
+    paper: ([u8; 4], notin_plugin::create::Paper),
+) -> Option<Snapshot> {
+    let doc = crate::library::bodies::read_doc(item)
+        .inspect_err(|err| tracing::warn!("picture of {item}: {err}"))
+        .ok()?;
+    let (area, name) = if let Some(zone) = doc.zone(id) {
+        (zone.frame.bounds(), zone.name.clone())
+    } else {
+        let at = doc.point_position(doc.bookmark(id)?);
+        let (w, h) = AROUND_POINT;
+        let name = doc.point_name(id).unwrap_or_default().to_owned();
+        ((at.x - w, at.y - h, at.x + w, at.y + h), name)
+    };
+    let page = crate::readable::canvas_crop(doc, item, area, paper)?;
+    Some(Snapshot {
+        png: crate::readable::encode_page(&page, crate::readable::ImageFormat::Png)?,
+        width: page.width_px,
+        height: page.height_px,
+        source: name,
+    })
+}
+
 /// Names, zones and traces the saved ink of `item` keeps.
 fn stored_places(item: crate::library::ItemId) -> Places {
     crate::library::bodies::read_doc_bytes(item)
@@ -329,6 +359,28 @@ impl DocumentKind for CanvasKind {
 
     fn selection(&self) -> SelectionSupport {
         SelectionSupport::NONE
+    }
+
+    fn snapshots(&self) -> bool {
+        true
+    }
+
+    /// The part a zone covers, or what surrounds a point, on its paper.
+    #[sismo::function("canvas_kind::snapshot")]
+    fn snapshot(
+        &self,
+        doc: DocMeta<'_>,
+        _content: &CanvasContent,
+        _attachment: Option<&[u8]>,
+        anchor: &CanvasAnchor,
+    ) -> Vec<Snapshot> {
+        let item = crate::library::ItemId(doc.id.0);
+        let paper = (doc.tint.unwrap_or(UNTINTED_PAPER), doc.paper);
+        anchor
+            .bookmark
+            .and_then(|id| picture_of(item, crate::ids::BookmarkId(id), paper))
+            .into_iter()
+            .collect()
     }
 
     fn creation_entries(&self) -> Vec<CreationEntry> {

@@ -5,13 +5,15 @@
 //! ([`super::CanvasContent`]): versions of the app that do not know about
 //! them write that summary too, and would drop them.
 
+use freya::icons::lucide;
+use freya::prelude::Bytes;
 use notin_i18n::tr;
 use notin_plugin::doc::DocId;
 
 use super::{CanvasContent, CanvasMark};
 use crate::doc::Places;
 use crate::ids::BookmarkId;
-use crate::place::{Frame, Trace, Zone};
+use crate::place::{Frame, PLACE_COLORS, Trace, Zone};
 
 /// A point or a zone, as other documents see it.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +36,23 @@ impl Place {
             .clone()
             .or_else(|| first_line(&self.note))
             .unwrap_or_else(|| self.what())
+    }
+
+    /// A drop, or the corners of a zone.
+    #[must_use]
+    pub fn icon(&self) -> Bytes {
+        if self.zone.is_some() {
+            lucide::scan()
+        } else {
+            lucide::map_pin()
+        }
+    }
+
+    /// Its colour, or the one places have before one is chosen.
+    #[must_use]
+    pub fn tint(&self) -> [u8; 3] {
+        let [r, g, b, _] = PLACE_COLORS[0];
+        self.color.unwrap_or([r, g, b])
     }
 
     /// "Punto" or "Zona".
@@ -154,7 +173,6 @@ pub(super) fn named_note(name: &str, note: &str) -> String {
     }
 }
 
-/// First line that says something, without heading marks.
 /// First line with something in it, without the marks of a heading.
 #[must_use]
 pub fn first_line(markdown: &str) -> Option<String> {

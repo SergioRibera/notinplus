@@ -115,6 +115,10 @@ impl Surface {
     /// there, pick the word of the page under it, or show the menu.
     #[sismo::function("canvas::surface_menu")]
     fn menu(&self, at: (f32, f32), window: (f32, f32)) {
+        let choosing = lock(&self.board).is_choosing();
+        if choosing {
+            return;
+        }
         let (on_point, world) = {
             let mut board = lock(&self.board);
             let world = board.viewport().screen_to_world(at.0, at.1);
@@ -219,12 +223,12 @@ impl Surface {
         if self.is_not_a_finger(at) {
             return;
         }
-        let several = {
+        let menuless = {
             let mut guard = lock(&self.board);
             guard.touch_down(e.finger_id, at.0, at.1);
-            guard.is_gesture_active()
+            guard.is_gesture_active() || guard.is_choosing()
         };
-        if several {
+        if menuless {
             self.stop_resting();
         } else {
             self.rest(at, point(e.global_location));

@@ -985,6 +985,29 @@ impl Doc {
         &self.places
     }
 
+    /// Where the tip of `point` is: with the stroke it is stuck to, if any.
+    #[must_use]
+    #[sismo::function("doc::point_position")]
+    pub fn point_position(&self, point: &Bookmark) -> crate::bookmark::WorldPoint {
+        let Some(anchor) = point.stuck_to else {
+            return point.anchor;
+        };
+        let Some(stroke) = self.find_stroke(anchor.stroke) else {
+            return point.anchor;
+        };
+        let points = stroke.display_points();
+        let Some(first) = points.first() else {
+            return point.anchor;
+        };
+        let (min_x, min_y) = points
+            .iter()
+            .fold((first.x, first.y), |(ax, ay), p| (ax.min(p.x), ay.min(p.y)));
+        crate::bookmark::WorldPoint::new(
+            min_x + anchor.offset_in_bbox.0,
+            min_y + anchor.offset_in_bbox.1,
+        )
+    }
+
     /// What point `id` is called, when it has a name.
     #[must_use]
     pub fn point_name(&self, id: BookmarkId) -> Option<&str> {

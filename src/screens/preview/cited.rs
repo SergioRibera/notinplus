@@ -1,0 +1,422 @@
+//! Points and zones of a canvas inside a note: written, pasted, chosen,
+//! and what becomes of them when the canvas changes.
+
+use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use freya::prelude::*;
+use freya_markdown_editor::prelude::{EditorController, use_editor_controller};
+use freya_testing::prelude::*;
+use notin_plugin::bookmark::SourceRef;
+
+use super::{out, shell_with};
+use crate::brush::{BrushPreset, InkPoint};
+use crate::canvas::{Board, HeldTool, PlaceFace, Pointer};
+use crate::doc::Doc;
+use crate::ids::BookmarkId;
+use crate::library::{BackgroundStyle, DocKind, ItemId, LibraryData, ROOT_FOLDER, scratch};
+use crate::place::{Frame, PLACE_COLORS};
+use crate::references;
+
+const DESKTOP: (f32, f32) = (900.0, 760.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+/// The canvas every test cites, and its places.
+#[derive(Clone, Copy)]
+struct Cited {
+    canvas: ItemId,
+    note: ItemId,
+    zone: BookmarkId,
+    point: BookmarkId,
+    gone: BookmarkId,
+}
+
+fn cited() -> &'static Cited {
+    static CITED: OnceLock<Cited> = OnceLock::new();
+    CITED.get_or_init(|| make("Ciclo Rankine"))
+}
+
+/// A canvas called `name` with everything in it, and a note.
+fn make(name: &str) -> Cited {
+    let handle = scratch::enter();
+    let mut lib = pollster::block_on(handle.lock());
+    let mut made = |kind: &str, name: &str| {
+        pollster::block_on(lib.create_item(
+            ROOT_FOLDER,
+            DocKind::plugin(kind),
+            name,
+            None,
+            Vec::new(),
+            BackgroundStyle::Grid,
+        ))
+        .expect("created")
+    };
+    let canvas = made(crate::plugins::builtin::canvas::KIND, name);
+    let note = made(notin_notes::kind::KIND, "Apuntes");
+    let (doc, [zone, point, gone]) = drawing();
+    pollster::block_on(lib.save_doc(canvas, &doc)).expect("saved");
+    drop(lib);
+    // As its autosave does.
+    crate::plugins::builtin::canvas::after_save(
+        canvas,
+        &crate::plugins::builtin::canvas::CanvasContent::of(&doc),
+        doc.places(),
+        &doc.snapshot_bytes().expect("exported"),
+    );
+    Cited {
+        canvas,
+        note,
+        zone,
+        point,
+        gone,
+    }
+}
+
+fn figure(board: &mut Board, from: (f32, f32), to: (f32, f32)) {
+    board.choose_preset(BrushPreset::shape(crate::brush::ShapeMode::Rect));
+    let at = |(x, y): (f32, f32)| InkPoint::new(x, y, 128, 0, 0);
+    board.press_down(Pointer::Mouse, HeldTool::Own, at(from));
+    board.press_move(Pointer::Mouse, at(to));
+    board.press_up(Pointer::Mouse, to);
+}
+
+/// Two figures with a zone around them, a point, and a point deleted.
+fn drawing() -> (Doc, [BookmarkId; 3]) {
+    let mut board = Board::default();
+    figure(&mut board, (120.0, 200.0), (260.0, 260.0));
+    figure(&mut board, (200.0, 340.0), (340.0, 400.0));
+    figure(&mut board, (520.0, 480.0), (640.0, 560.0));
+    let zone = board
+        .put_zone_around(Frame::between((100.0, 180.0), (360.0, 420.0)))
+        .expect("a zone");
+    let named = |name: &str, color| PlaceFace {
+        name: name.to_owned(),
+        color: Some(color),
+        ..PlaceFace::default()
+    };
+    board.describe_place(zone, named("Lado de alta presión", PLACE_COLORS[1]));
+    let mut drop = |at, name: &str, color| {
+        board.drop_point(at);
+        let id = board.picked_place().expect("dropped");
+        board.describe_place(id, named(name, color));
+        id
+    };
+    let point = drop((520.0, 480.0), "Entra la turbina", PLACE_COLORS[2]);
+    let gone = drop((700.0, 300.0), "Cae la presión", PLACE_COLORS[0]);
+    board.delete_place(gone);
+    (board.doc().clone(), [zone, point, gone])
+}
+
+fn link(id: BookmarkId) -> SourceRef {
+    references::canvas_place(cited().canvas, id.0)
+}
+
+thread_local! {
+    static TEXT: RefCell<String> = const { RefCell::new(String::new()) };
+    static NOTE: Cell<Option<(State<String>, EditorController, State<bool>)>> =
+        const { Cell::new(None) };
+}
+
+/// A note open until its last state says otherwise.
+fn note() -> Element {
+    let open = use_state(|| true);
+    rect()
+        .expanded()
+        .maybe_child(open.read().then(|| Page { open }))
+        .child(notin_ui_kit::ToastHost::new(0.0))
+        .into_element()
+}
+
+#[derive(PartialEq)]
+struct Page {
+    open: State<bool>,
+}
+
+impl Component for Page {
+    fn render(&self) -> impl IntoElement {
+        let controller = use_editor_controller();
+        let value = use_state(|| TEXT.with_borrow(Clone::clone));
+        let open = self.open;
+        use_hook(|| NOTE.set(Some((value, controller, open))));
+        rect().expanded().padding(24.0).child(
+            crate::editor::configure_for(
+                freya_markdown_editor::prelude::MarkdownEditor::new(value).controller(controller),
+                cited().note,
+            )
+            .slash_menu()
+            .width(Size::fill()),
+        )
+    }
+}
+
+fn library() -> LibraryData {
+    let handle = scratch::enter();
+    pollster::block_on(handle.lock()).snapshot()
+}
+
+struct Note {
+    runner: TestingRunner,
+    value: State<String>,
+    controller: EditorController,
+    open: State<bool>,
+}
+
+impl Note {
+    fn new(size: (f32, f32), text: &str) -> Self {
+        cited();
+        scratch::enter();
+        TEXT.set(text.to_owned());
+        let app = shell_with(library, note, size, notin_ui_kit::Gutters::default());
+        let (mut runner, ()) = TestingRunner::new(app, size.into(), |_| (), 1.0);
+        runner.run_in(|| {
+            GlobalContexts::get().insert_context(freya::clipboard::Clipboard::create(None));
+        });
+        runner.poll_n(Duration::from_millis(20), 6);
+        let (value, controller, open) = NOTE.get().expect("mounted");
+        let mut note = Self {
+            runner,
+            value,
+            controller,
+            open,
+        };
+        note.settle();
+        note
+    }
+
+    fn settle(&mut self) {
+        self.runner.poll_n(Duration::from_millis(20), 8);
+        self.runner.sync_and_update();
+    }
+
+    fn at(&self, text: &str) -> Option<(f64, f64)> {
+        self.runner
+            .find(|node, element| {
+                Label::try_downcast(element)
+                    .filter(|label| label.text.contains(text))
+                    .map(|_| node.layout().area)
+            })
+            .map(|area| (f64::from(area.center().x), f64::from(area.center().y)))
+    }
+
+    /// Pictures shown in the note.
+    fn pictures(&self) -> usize {
+        self.runner
+            .find_many(|node, element| {
+                let area = node.layout().area;
+                (element as &dyn std::any::Any)
+                    .is::<freya_core::elements::image::ImageElement>()
+                    .then_some(())
+                    .filter(|()| area.height() > 20.0)
+            })
+            .len()
+    }
+
+    /// Wait for what background work brings.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let since = Instant::now();
+        while !done(self) {
+            assert!(since.elapsed() < Duration::from_secs(20), "waiting: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+            self.settle();
+        }
+    }
+
+    fn key(&mut self, key: Key) {
+        for name in [KeyboardEventName::KeyDown, KeyboardEventName::KeyUp] {
+            self.runner.send_event(PlatformEvent::Keyboard {
+                name,
+                key: key.clone(),
+                code: Code::Unidentified,
+                modifiers: Modifiers::empty(),
+            });
+            self.runner.sync_and_update();
+        }
+        self.settle();
+    }
+
+    fn write(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.key(Key::Character(letter.to_string()));
+        }
+    }
+
+    /// Put the caret at the end of the first block.
+    fn focus(&mut self) {
+        let controller = self.controller;
+        self.runner.run_in(|| {
+            let first = controller.document().blocks()[0].id;
+            controller.focus(freya_markdown_editor::document::TextTarget::from(first), 4);
+        });
+        self.settle();
+    }
+
+    fn click(&mut self, text: &str) {
+        let at = self.at(text).unwrap_or_else(|| panic!("no «{text}»"));
+        self.runner.click_cursor(at);
+        self.settle();
+    }
+
+    fn text(&self) -> String {
+        self.value.peek().clone()
+    }
+
+    fn shot(&mut self, name: &str) {
+        self.runner.render_to_file(out(name));
+    }
+}
+
+fn chip(id: BookmarkId, name: &str) -> String {
+    references::chip_markdown(name, &link(id))
+}
+
+#[test]
+fn a_note_shows_places_live_named_and_deleted() {
+    let c = *cited();
+    let live = crate::cite::CiteForm::Live;
+    for (size, name) in [(DESKTOP, "desktop"), (PHONE, "phone")] {
+        let note = Note::new(size, "x");
+        let zone = note.runner.run_in(|| live.markdown(&link(c.zone)));
+        let text = format!(
+            "La bomba sube la presión en el {} y luego {}.\n\n{}\n\nDespués {}.",
+            chip(c.zone, "antes"),
+            chip(c.point, "antes"),
+            zone.expect("a live crop"),
+            chip(c.gone, "antes"),
+        );
+        let mut note = Note::new(size, &text);
+        note.until("the crop", |note| note.pictures() == 1);
+        note.shot(&format!("cited-{name}"));
+        for shown in ["Lado de alta presión", "Entra la turbina", "Cae la presión"] {
+            assert!(note.at(shown).is_some(), "{shown}");
+        }
+        assert!(note.at("antes").is_none(), "names are the current ones");
+    }
+}
+
+#[test]
+fn closing_the_note_while_it_draws_a_crop_is_fine() {
+    let c = *cited();
+    let probe = Note::new(DESKTOP, "x");
+    let live = probe
+        .runner
+        .run_in(|| crate::cite::CiteForm::Live.markdown(&link(c.point)))
+        .expect("a live crop");
+    let mut note = Note::new(DESKTOP, &live);
+    crate::plugins::content::changes().beat();
+    let mut open = note.open;
+    note.runner.run_in(|| open.set(false));
+    note.settle();
+    std::thread::sleep(Duration::from_millis(200));
+    crate::plugins::content::changes().beat();
+    note.settle();
+    assert_eq!(note.pictures(), 0);
+}
+
+#[test]
+fn pasting_a_place_asks_how_and_enter_takes_the_live_crop() {
+    let c = *cited();
+    let mut note = Note::new(DESKTOP, "Mira");
+    note.focus();
+    note.key(Key::Character(chip(c.zone, "Lado")));
+    note.until("the forms", |note| {
+        note.at("Imagen fija").is_some() || note.at("Still picture").is_some()
+    });
+    note.shot("cited-forms");
+    note.key(Key::Named(NamedKey::Enter));
+    note.until("the crop", |note| note.pictures() == 1);
+    let text = note.text();
+    assert!(text.starts_with("Mira"), "{text}");
+    assert!(text.contains("[!notein:live"), "{text}");
+    note.shot("cited-forms-live");
+}
+
+#[test]
+fn leaving_the_forms_keeps_the_reference() {
+    let c = *cited();
+    let mut note = Note::new(PHONE, "Mira ");
+    note.focus();
+    note.key(Key::Character(chip(c.point, "viejo")));
+    note.shot("cited-forms-phone");
+    note.key(Key::Named(NamedKey::Escape));
+    let text = note.text();
+    assert!(text.contains(&chip(c.point, "Entra la turbina")), "{text}");
+    assert!(!text.contains("notein:live"), "{text}");
+}
+
+#[test]
+fn ref_lists_the_places_under_their_canvas() {
+    cited();
+    let mut note = Note::new(DESKTOP, "");
+    note.focus();
+    note.write("/ref ciclo ran");
+    note.until("the list", |note| note.at("Lado de alta presión").is_some());
+    note.shot("cited-ref");
+    assert!(note.at("Entra la turbina").is_some());
+    assert!(
+        note.at("Cae la presión").is_none(),
+        "deleted ones are not offered"
+    );
+}
+
+#[test]
+fn a_zone_is_chosen_on_the_canvas_and_cited() {
+    let c = make("Compresor");
+    for (size, name) in [(DESKTOP, "desktop"), (PHONE, "phone")] {
+        let mut note = Note::new(size, "Mira");
+        let got = std::rc::Rc::new(RefCell::new(None));
+        let then = std::rc::Rc::clone(&got);
+        note.runner.run_in(|| {
+            crate::ink::choose::open(c.canvas, move |target| *then.borrow_mut() = Some(target));
+        });
+        note.settle();
+        note.shot(&format!("cited-choose-{name}"));
+        let (w, h) = (f64::from(size.0), f64::from(size.1));
+        // A loop around the middle of the paper.
+        let corner = |x: f64, y: f64| (w * 0.5 + x * 90.0, h * 0.5 + y * 70.0);
+        note.runner.press_cursor(corner(-1.0, -1.0));
+        for at in [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -0.8)] {
+            note.runner.move_cursor(corner(at.0, at.1));
+        }
+        note.shot(&format!("cited-choose-{name}-loop"));
+        note.runner.release_cursor(corner(-1.0, -0.8));
+        note.settle();
+        note.shot(&format!("cited-choose-{name}-zone"));
+        let button = if note.at("Cite zone").is_some() {
+            "Cite zone"
+        } else {
+            "Citar zona"
+        };
+        note.click(button);
+        note.until("the link", |_| got.borrow().is_some());
+        let target = got.borrow().clone().expect("a link");
+        let id = references::place_of(&target).expect("a place");
+        let saved = crate::library::bodies::read_doc(c.canvas).expect("saved");
+        assert!(saved.zone(BookmarkId(id)).is_some(), "the canvas has it");
+        let shown = note
+            .runner
+            .run_in(|| references::display(&target, Some(&library())));
+        assert!(!shown.broken && !shown.deleted);
+    }
+}
+
+#[test]
+fn leaving_the_choice_changes_nothing() {
+    let c = make("Condensador");
+    let mut note = Note::new(DESKTOP, "Mira");
+    note.runner.run_in(|| {
+        crate::ink::choose::open(c.canvas, |_| panic!("nothing was chosen"));
+    });
+    note.settle();
+    let before = crate::library::bodies::read_doc_bytes(c.canvas);
+    note.runner.press_cursor((450.0, 380.0));
+    // Closing in the middle of the gesture.
+    note.runner.move_cursor((520.0, 430.0));
+    note.key(Key::Named(NamedKey::Escape));
+    note.runner.release_cursor((520.0, 430.0));
+    note.settle();
+    assert!(
+        crate::library::bodies::read_doc_bytes(c.canvas) == before,
+        "the canvas was written"
+    );
+}

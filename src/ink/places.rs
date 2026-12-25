@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use freya::prelude::*;
 use notin_i18n::tr;
 use notin_plugin::bookmark::SourceRef;
-use notin_plugin::payload::Payload as _;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
     Button, Floating, ModalController, PaneArea, Popover, PopoverAlign, PopoverSide, TapExt, Text,
@@ -19,7 +18,7 @@ use crate::ids::BookmarkId;
 use crate::library::ItemId;
 use crate::persist::Persisted;
 use crate::place::PLACE_COLORS;
-use crate::plugins::builtin::canvas::{CanvasAnchor, KIND};
+use crate::plugins::builtin::canvas::KIND;
 use crate::ui_mask::MaskSlot;
 
 /// Between the picked place and its bar.
@@ -64,12 +63,7 @@ pub fn remember_hidden(item: ItemId, hidden: bool) {
 /// The link to place `id` of canvas `item`.
 #[must_use]
 pub fn link(item: ItemId, id: BookmarkId) -> SourceRef {
-    SourceRef::Plugin {
-        plugin_id: KIND.to_owned(),
-        item: item.0,
-        anchor: CanvasAnchor::place(id.0).to_bytes(),
-        selection: None,
-    }
+    crate::references::canvas_place(item, id.0)
 }
 
 /// "Punto" or "Zona".

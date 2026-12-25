@@ -15,3 +15,5 @@ editor-image-failed = No se pudo cargar la imagen
 editor-image-remote = Imagen de { $host }
 editor-image-remote-load = Cargar
 editor-image-remote-always = Siempre desde { $host }
+editor-paste-as = Pegar como
+editor-crop-missing = No se pudo dibujar este lugar

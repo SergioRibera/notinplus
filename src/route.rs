@@ -101,13 +101,17 @@ pub(crate) fn init_canvas_mount(mount: CanvasMount, board: &Arc<Mutex<Board>>) {
             let Some((color, bg)) = found else {
                 return;
             };
-            let surface: SkColor = color.map_or(DEFAULT_PAPER, |c| {
-                SkColor::from_argb(c[3], c[0], c[1], c[2])
-            });
-            apply_canvas_background(&board, bg, surface);
+            apply_canvas_background(&board, bg, paper(color));
         }));
     }
     load_doc_into_board(mount, Arc::clone(board));
+}
+
+/// The paper of a document tinted `color`.
+pub(crate) fn paper(color: Option<[u8; 4]>) -> SkColor {
+    color.map_or(DEFAULT_PAPER, |c| {
+        SkColor::from_argb(c[3], c[0], c[1], c[2])
+    })
 }
 
 /// Queue a background for the next mount of `target`.

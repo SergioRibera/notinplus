@@ -17,3 +17,5 @@ editor-image-failed = Couldn't load the image
 editor-image-remote = Image from { $host }
 editor-image-remote-load = Load
 editor-image-remote-always = Always from { $host }
+editor-paste-as = Paste as
+editor-crop-missing = This place could not be drawn

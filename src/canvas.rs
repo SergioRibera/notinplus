@@ -50,6 +50,7 @@ use crate::undo::UndoStack;
 use notin_beautify::Pt;
 
 mod beautify;
+mod choose;
 mod ink_cache;
 mod picture;
 mod place;
@@ -61,6 +62,7 @@ mod surface;
 mod tools;
 mod touch;
 
+pub use choose::Chosen;
 pub use place::{Ask, Picked, PlaceFace};
 pub use press::{HeldTool, OwnTool, Pointer, Refusal, RefusedBy};
 pub use select::{Bounds, Clip, Selection};
@@ -218,6 +220,8 @@ pub struct Board {
     recorder: Option<record::Recorder>,
     select: select::SelectState,
     places: place::Places,
+    /// Only choosing a place, when it is a copy made for it.
+    choosing: Option<choose::Choosing>,
     last_used: tools::LastUsed,
     /// Undo depth right after a tap left a dot on a text.
     dotted: Option<usize>,
@@ -494,6 +498,7 @@ impl Default for Board {
             recorder: record::Recorder::from_env(),
             select: select::SelectState::default(),
             places: place::Places::default(),
+            choosing: None,
             last_used: tools::LastUsed::default(),
             dotted: None,
             wheel_zooms: false,
@@ -1665,23 +1670,7 @@ impl Board {
     /// at the render layer).
     #[must_use]
     pub fn bookmark_world_position(&self, bm: &Bookmark) -> WorldPoint {
-        let Some(anchor) = bm.stuck_to else {
-            return bm.anchor;
-        };
-        let Some(stroke) = self.doc.find_stroke(anchor.stroke) else {
-            return bm.anchor;
-        };
-        let points = stroke.display_points();
-        let Some(first) = points.first() else {
-            return bm.anchor;
-        };
-        let (min_x, min_y) = points
-            .iter()
-            .fold((first.x, first.y), |(ax, ay), p| (ax.min(p.x), ay.min(p.y)));
-        WorldPoint::new(
-            min_x + anchor.offset_in_bbox.0,
-            min_y + anchor.offset_in_bbox.1,
-        )
+        self.doc.point_position(bm)
     }
 
     /// Center the viewport on world-space point `(wx, wy)`. Returns

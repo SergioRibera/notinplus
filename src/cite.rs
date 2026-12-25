@@ -23,6 +23,8 @@ pub enum CiteForm {
     Reference,
     /// The place's text as it is now, to edit freely.
     Copy,
+    /// A picture of the place as it is now.
+    Picture,
 }
 
 impl CiteForm {
@@ -34,6 +36,8 @@ impl CiteForm {
             SourceRef::Canvas { .. } | SourceRef::External { .. } => None,
         };
         match kind {
+            // A picture needs a document to keep it: only pasting offers it.
+            Some(_) if references::pictured(target) => vec![Self::Live, Self::Reference],
             Some(kind) if kind.quotes() && kind.quotes_live() => {
                 vec![Self::Live, Self::Reference, Self::Copy]
             }
@@ -53,6 +57,12 @@ impl CiteForm {
                 let shown = references::display(target, data.as_deref());
                 Some(references::chip_markdown(&shown.label, target))
             }
+            Self::Live if references::pictured(target) => {
+                let shown = references::display(target, data.as_deref());
+                let name = notin_plugin::kind::Quote::new(shown.label.clone(), shown.label);
+                (!shown.broken).then(|| references::live_quote_markdown(&name, target))
+            }
+            Self::Picture => None,
             Self::Live => references::quote(target, data.as_deref())
                 .map(|quote| references::live_quote_markdown(&quote, target)),
             Self::Copy => references::quote(target, data.as_deref())
@@ -60,25 +70,35 @@ impl CiteForm {
         }
     }
 
-    fn label(self) -> String {
+    /// What it is called; `pictured` places show a drawing, not a text.
+    pub(crate) fn label(self, pictured: bool) -> String {
         match self {
+            Self::Live if pictured => tr!("cite-crop"),
             Self::Live => tr!("cite-live"),
+            Self::Picture => tr!("cite-picture"),
+            Self::Reference if pictured => tr!("cite-name"),
             Self::Reference => tr!("cite-reference"),
             Self::Copy => tr!("cite-copy"),
         }
     }
 
-    fn hint(self) -> String {
+    pub(crate) fn hint(self, pictured: bool) -> String {
         match self {
+            Self::Live if pictured => tr!("cite-crop-hint"),
             Self::Live => tr!("cite-live-hint"),
+            Self::Picture => tr!("cite-picture-hint"),
+            Self::Reference if pictured => tr!("cite-name-hint"),
             Self::Reference => tr!("cite-reference-hint"),
             Self::Copy => tr!("cite-copy-hint"),
         }
     }
 
-    fn icon(self) -> Bytes {
+    pub(crate) fn icon(self, pictured: bool) -> Bytes {
         use freya::icons::lucide;
         match self {
+            Self::Live if pictured => lucide::scan(),
+            Self::Picture => lucide::image(),
+            Self::Reference if pictured => lucide::quote(),
             Self::Live => lucide::quote(),
             Self::Reference => lucide::link(),
             Self::Copy => lucide::icon_type(),
@@ -135,13 +155,14 @@ impl Component for CiteMenu {
         let forms = CiteForm::offered(&self.target);
         let first = forms.first().copied().unwrap_or(CiteForm::Reference);
         let picked = use_state(|| first);
+        let pictured = references::pictured(&self.target);
         let rows: Vec<Element> = forms
             .into_iter()
             .map(|form| {
                 let mut picked = picked;
-                ListRow::new(form.label())
-                    .subtitle(form.hint())
-                    .icon(form.icon())
+                ListRow::new(form.label(pictured))
+                    .subtitle(form.hint(pictured))
+                    .icon(form.icon(pictured))
                     .selected(*picked.read() == form)
                     .on_press(move |_| picked.set(form))
                     .into_element()

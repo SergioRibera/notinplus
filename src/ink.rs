@@ -15,6 +15,7 @@ use crate::library::ItemId;
 use crate::ui_mask::MaskSlot;
 
 mod brush;
+pub(crate) mod choose;
 pub(crate) mod clipboard;
 mod dock;
 mod keys;

@@ -6,6 +6,8 @@
 //! through the shell, the theme of the active palette and the user's
 //! markdown-marks setting.
 
+pub(crate) mod crop;
+mod forms;
 pub(crate) mod images;
 pub(crate) mod interlinear;
 mod live;
@@ -168,17 +170,32 @@ pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEdi
                 .into_element()
         })
         .decorator(SchemeEmbed::new(deep_link::SCHEME, |embed| {
-            Chip {
+            let chip = Chip {
                 target: SourceRef::from_link(embed.url),
                 written: embed.label.to_owned(),
                 ink: embed.theme.colors.text,
                 zoom: embed.theme.zoom,
+            };
+            if references::place_of(&chip.target).is_some() {
+                PlaceChip(chip).into_element()
+            } else {
+                chip.into_element()
             }
-            .into_element()
         }))
         .decorator(live::LiveQuotes)
         .on_link(|url| {
             crate::plugins::navigate::open(&SourceRef::from_link(url), Placement::Preferred);
+        })
+        .on_paste({
+            let sink = sink.clone();
+            move |text, controller| {
+                let place = references::pasted_link(text).filter(references::pictured);
+                let Some(target) = place else {
+                    return false;
+                };
+                forms::offer(target, controller, sink.clone());
+                true
+            }
         })
         .on_input_context(crate::soft_keyboard::input_context)
         .on_request_keyboard(crate::soft_keyboard::show_soon)
@@ -216,7 +233,11 @@ pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEdi
 #[sismo::function("editor::suggestion")]
 fn suggestion(found: references::Suggestion, sink: &SnapshotSink) -> Suggestion {
     match found.insert {
+        Insert::Reference if references::pictured(&found.target) => {
+            return place_suggestion(found, sink.clone());
+        }
         Insert::Reference => {}
+        Insert::Choose => return choose_suggestion(found, sink.clone()),
         Insert::Text => return quote_suggestion(found),
         Insert::Image => return snapshot_suggestion(found, sink.clone()),
     }
@@ -252,6 +273,39 @@ fn suggestion(found: references::Suggestion, sink: &SnapshotSink) -> Suggestion 
         },
     };
     Suggestion::new(found.label, action).detail(found.subtitle)
+}
+
+/// Entry for a place that is drawn: picking it asks how it goes in.
+fn place_suggestion(found: references::Suggestion, sink: SnapshotSink) -> Suggestion {
+    let data = LibraryView::get().peek_data();
+    let shown = references::display(&found.target, data.as_deref());
+    let target = found.target;
+    let run = SuggestionRun::new(move |controller| {
+        forms::offer(target.clone(), controller, sink.clone());
+    });
+    let entry = Suggestion::new(found.label, SuggestionAction::Run(run))
+        .detail(found.subtitle)
+        .picture(shown.icon, shown.color.resolve(&palette()));
+    if found.nested { entry.nested() } else { entry }
+}
+
+/// Entry that opens the canvas `found` to choose a place on it.
+fn choose_suggestion(found: references::Suggestion, sink: SnapshotSink) -> Suggestion {
+    let canvas = crate::collections::live::document_of(&found.target);
+    let run = SuggestionRun::new(move |controller| {
+        let Some(canvas) = canvas else {
+            return;
+        };
+        let sink = sink.clone();
+        crate::ink::choose::open(canvas, move |target| {
+            if controller.is_mounted() {
+                forms::offer(target, controller, sink);
+            }
+        });
+    });
+    Suggestion::new(found.label, SuggestionAction::Run(run))
+        .detail(found.subtitle)
+        .picture(freya::icons::lucide::crosshair(), palette().accent_text)
 }
 
 /// Entry that inserts what `found` points at as a block quote.
@@ -327,6 +381,19 @@ impl std::fmt::Debug for CloseOnNavigate {
     }
 }
 
+/// A [`Chip`] of a point or a zone: its name and colour change on the
+/// canvas while the note is open.
+#[derive(Clone, Debug, PartialEq)]
+struct PlaceChip(Chip);
+
+impl Component for PlaceChip {
+    #[sismo::function("editor::place_chip")]
+    fn render(&self) -> impl IntoElement {
+        crate::pulse::use_pulse(crate::plugins::content::changes());
+        self.0.draw()
+    }
+}
+
 /// Inline chip for a `notein://` reference.
 #[derive(Clone, Debug, PartialEq)]
 struct Chip {
@@ -341,6 +408,12 @@ struct Chip {
 impl Component for Chip {
     #[sismo::function("editor::chip")]
     fn render(&self) -> impl IntoElement {
+        self.draw()
+    }
+}
+
+impl Chip {
+    fn draw(&self) -> Rect {
         let p = palette();
         let data = LibraryView::get().data();
         let mut shown = references::display(&self.target, data.as_deref());
@@ -369,6 +442,7 @@ impl Component for Chip {
             .child(
                 RefChip::new(shown.label, shown.icon, shown.color.resolve(&p))
                     .broken(shown.broken)
+                    .faded(shown.deleted)
                     .ink(self.ink)
                     .zoom(self.zoom),
             )

@@ -57,6 +57,8 @@ pub use self::model::{
     WORKSPACE_INDEX_VERSION, Workspace, WorkspaceId, WorkspaceIndex,
 };
 pub use self::refs::{RefEntry, RefOrigin};
+#[cfg(test)]
+pub(crate) use self::shared::scratch;
 pub use self::shared::{LibHandle, changes, shared, shared_blocking};
 pub use self::trash::{
     NotebookFate, TrashEntry, TrashReceipt, TrashedRecord, days_left, retention_millis,

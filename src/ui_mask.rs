@@ -49,6 +49,8 @@ pub struct MaskSlot(u64);
 
 /// First id handed to [`MaskSlot`]s; ids below belong to [`UiRegion`]s.
 const FIRST_SLOT: u64 = 1024;
+/// Marks the entries that are openings.
+const OPENING: u64 = 1 << 63;
 static NEXT_SLOT: AtomicU64 = AtomicU64::new(FIRST_SLOT);
 
 impl MaskSlot {
@@ -62,7 +64,15 @@ impl MaskSlot {
         write(self.0, rect_of(area));
     }
 
+    /// Let presses through in `area` (window coordinates) whatever covers
+    /// it: a canvas that is itself on top. An empty area clears the slot.
+    #[sismo::function("ui_mask::slot_open")]
+    pub fn open(self, area: Area) {
+        write(self.0 | OPENING, rect_of(area));
+    }
+
     pub fn clear(self) {
+        write(self.0 | OPENING, None);
         write(self.0, None);
     }
 }
@@ -145,8 +155,15 @@ pub fn set(region: UiRegion, rect: Option<Rect>) {
 #[sismo::function("ui_mask::contains")]
 pub fn contains(x: f32, y: f32) -> bool {
     mask().read().is_ok_and(|slots| {
-        slots.values().any(|(min_x, min_y, max_x, max_y)| {
-            x >= *min_x && x <= *max_x && y >= *min_y && y <= *max_y
-        })
+        let mut covered = false;
+        for (key, (min_x, min_y, max_x, max_y)) in slots.iter() {
+            if x >= *min_x && x <= *max_x && y >= *min_y && y <= *max_y {
+                if key & OPENING != 0 {
+                    return false;
+                }
+                covered = true;
+            }
+        }
+        covered
     })
 }

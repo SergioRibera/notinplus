@@ -16,6 +16,7 @@ use crate::library::{
 };
 use crate::plugins::builtin::{canvas, pdf};
 
+mod cited;
 mod collections;
 mod dialogs;
 mod map;

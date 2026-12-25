@@ -16,6 +16,7 @@ pub struct RefChip {
     icon: Bytes,
     color: Color,
     broken: bool,
+    faded: bool,
     /// Label colour; the palette's primary text when unset.
     ink: Option<Color>,
     /// Factor applied to every length, so a zoomed host lays the chip out
@@ -41,6 +42,7 @@ impl RefChip {
             icon,
             color,
             broken: false,
+            faded: false,
             ink: None,
             zoom: 1.0,
             on_press: None,
@@ -51,6 +53,13 @@ impl RefChip {
     #[must_use]
     pub const fn broken(mut self, broken: bool) -> Self {
         self.broken = broken;
+        self
+    }
+
+    /// The place it named is gone, and it still opens what held it.
+    #[must_use]
+    pub const fn faded(mut self, faded: bool) -> Self {
+        self.faded = faded;
         self
     }
 
@@ -81,7 +90,9 @@ impl Component for RefChip {
     fn render(&self) -> impl IntoElement {
         let p = palette();
         let ink = self.ink.unwrap_or(p.t1);
-        let (bg, fg, icon, icon_color) = if self.broken {
+        let (bg, fg, icon, icon_color) = if self.faded {
+            (Color::TRANSPARENT, p.t3, self.icon.clone(), p.t3)
+        } else if self.broken {
             (p.s3, p.t2, freya::icons::lucide::triangle_alert(), p.warn)
         } else {
             (self.color.with_a(41), ink, self.icon.clone(), self.color)
@@ -93,10 +104,10 @@ impl Component for RefChip {
             .padding((0.0, px(8.0)))
             .corner_radius(px(radius::SM))
             .background(bg)
-            .maybe(self.broken, |r| {
+            .maybe(self.broken || self.faded, |r| {
                 r.border(
                     Border::new()
-                        .fill(p.warn)
+                        .fill(if self.faded { p.line_strong } else { p.warn })
                         .width(px(1.0))
                         .alignment(BorderAlignment::Inner),
                 )

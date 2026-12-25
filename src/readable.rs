@@ -278,6 +278,68 @@ pub(crate) fn flattened_pdf(item: ItemId, bytes: &[u8]) -> Option<Vec<u8>> {
     image_pdf(&pages).ok().or_else(|| Some(bytes.to_vec()))
 }
 
+/// Longest side of [`canvas_crop`], in pixels.
+const CROP_MAX_PX: f32 = 1600.0;
+/// Ink this far outside a crop may still reach into it (world units).
+const CROP_REACH: f32 = 40.0;
+
+/// The part `(min_x, min_y, max_x, max_y)` of `doc`, the canvas `item`, on
+/// its `paper`. Points and zones are not drawn.
+#[sismo::function("readable::canvas_crop")]
+pub(crate) fn canvas_crop(
+    mut doc: Doc,
+    item: ItemId,
+    (x0, y0, x1, y1): (f32, f32, f32, f32),
+    (paper, pattern): ([u8; 4], Paper),
+) -> Option<PageImage> {
+    let (width, height) = (x1 - x0, y1 - y0);
+    if !(width > 0.0 && height > 0.0) {
+        return None;
+    }
+    let reaches = |min: (f32, f32), max: (f32, f32)| {
+        max.0 >= x0 - CROP_REACH
+            && min.0 <= x1 + CROP_REACH
+            && max.1 >= y0 - CROP_REACH
+            && min.1 <= y1 + CROP_REACH
+    };
+    for layer in &mut doc.layers {
+        layer.strokes.retain(|stroke| {
+            let points = stroke.display_points();
+            let far = (f32::INFINITY, f32::NEG_INFINITY);
+            let (x, y) = points.iter().fold((far, far), |(x, y), p| {
+                ((x.0.min(p.x), x.1.max(p.x)), (y.0.min(p.y), y.1.max(p.y)))
+            });
+            reaches((x.0, y.0), (x.1, y.1))
+        });
+        layer.images.retain(|image| {
+            let (a, b, c, d) = image.frame.bounds(image.height);
+            reaches((a, b), (c, d))
+        });
+    }
+    let scale = PAGE_SCALE.min(CROP_MAX_PX / width.max(height));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "positive and capped above"
+    )]
+    let (w, h) = (
+        (width * scale).round().max(1.0) as u32,
+        (height * scale).round().max(1.0) as u32,
+    );
+    let mut rgba: Vec<u8> = std::iter::repeat_n(paper, (w * h) as usize)
+        .flatten()
+        .collect();
+    let area = (x0, y0, width, height);
+    composite(&doc, item, area, &mut rgba, (w, h), Some(pattern), paper);
+    Some(PageImage {
+        rgba,
+        width_px: w,
+        height_px: h,
+        width_pt: w,
+        height_pt: h,
+    })
+}
+
 /// Canvas `item` as pixels, cropped to its ink and images with a margin.
 /// `None` when it holds nothing drawable.
 #[sismo::function("readable::canvas_pixels")]

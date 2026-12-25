@@ -25,7 +25,7 @@ const TAP_RADIUS: f32 = 20.0;
 /// World distance at which a new point sticks to a stroke and follows it.
 const STICKY_RADIUS: f32 = 40.0;
 /// Room a zone leaves around what it was made for (world).
-const ZONE_ROOM: f32 = 14.0;
+pub(super) const ZONE_ROOM: f32 = 14.0;
 /// How near a press has to land to hold a corner or the border of the
 /// picked zone (surface pixels).
 const GRIP_REACH: f32 = 16.0;
@@ -341,7 +341,10 @@ impl Board {
 
     /// Where a press at the surface point holds the picked place.
     fn place_grip_at(&self, (x, y): (f32, f32)) -> Option<(BookmarkId, Grip)> {
-        let id = self.places.picked.filter(|_| !self.is_read_only())?;
+        let id = self
+            .places
+            .picked
+            .filter(|_| !self.is_read_only() && self.may_hold_place())?;
         if let Some(point) = self.doc.bookmark(id) {
             let (px, py) = self.point_on_screen(point);
             return (paint::from_drop((x - px, y - py)) <= TAP_RADIUS).then_some((id, Grip::Whole));
@@ -471,6 +474,24 @@ impl Board {
         } else {
             Ask::Note(id)
         });
+        self.set_places_hidden(false);
+        self.notify();
+    }
+
+    /// Put a point with its tip at `at`, stuck to the stroke under it.
+    pub(super) fn put_point(&mut self, at: WorldPoint) -> Option<BookmarkId> {
+        (!self.is_read_only()).then(|| {
+            self.add_bookmark_with_refs(at, STICKY_RADIUS, crate::format::now(), Vec::new())
+        })
+    }
+
+    /// Add a place made on a copy of this canvas.
+    #[sismo::function("place::add")]
+    pub fn add_place(&mut self, op: DocOp) {
+        if self.is_read_only() {
+            return;
+        }
+        self.apply_ops_as_one(vec![op]);
         self.set_places_hidden(false);
         self.notify();
     }

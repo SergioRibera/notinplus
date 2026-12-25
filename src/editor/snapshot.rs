@@ -67,55 +67,84 @@ impl SnapshotSink {
     }
 }
 
+/// Why there is no picture of a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unpictured {
+    /// Its document left the library.
+    Gone,
+    /// It has nothing to draw, or its kind draws nothing.
+    Empty,
+}
+
+/// `target` as pictures, drawn off the UI thread.
+#[expect(clippy::future_not_send, reason = "runs on the UI executor")]
+#[sismo::function("editor::pictures")]
+pub(super) async fn pictures(target: &SourceRef) -> Result<Vec<Snapshot>, Unpictured> {
+    let SourceRef::Plugin {
+        plugin_id,
+        item,
+        anchor,
+        ..
+    } = target
+    else {
+        return Err(Unpictured::Empty);
+    };
+    let source = ItemId(*item);
+    let handle = crate::library::shared()
+        .await
+        .map_err(|_| Unpictured::Gone)?;
+    let found = handle
+        .lock()
+        .await
+        .item(source)
+        .cloned()
+        .ok_or(Unpictured::Gone)?;
+    let kind = crate::plugins::kind(plugin_id)
+        .filter(|kind| kind.snapshots())
+        .ok_or(Unpictured::Empty)?;
+    kind.cited(DocId(*item), anchor);
+    let (plugin, anchor) = (plugin_id.clone(), anchor.clone());
+    let pictures = off_thread(move || {
+        let bytes = content::read(source, &plugin).unwrap_or_default();
+        let attachment = kind
+            .info()
+            .attachment
+            .and_then(|_| bodies::read_pdf(source).ok());
+        kind.snapshot(
+            content::meta(&found),
+            &bytes,
+            attachment.as_deref(),
+            &anchor,
+        )
+    })
+    .await;
+    if pictures.is_empty() {
+        return Err(Unpictured::Empty);
+    }
+    Ok(pictures)
+}
+
 /// Picture `target` and put the pictures where `sink` says. Rendering and
 /// storing happen off the UI thread; the editor behind `controller` gets
 /// the result when it is ready.
 #[sismo::function("editor::insert_snapshot")]
 pub(super) fn insert(target: SourceRef, sink: &SnapshotSink, controller: EditorController) {
-    let SourceRef::Plugin {
-        plugin_id,
-        item: source_item,
-        anchor,
-        ..
-    } = target.clone()
-    else {
-        return;
-    };
     let Some(destination) = sink.item() else {
         return;
     };
     let sink = sink.clone();
     spawn_in_window(traced!("task::editor::snapshot", async move {
-        let Ok(handle) = crate::library::shared().await else {
-            return;
+        let pictures = match pictures(&target).await {
+            Ok(pictures) => pictures,
+            Err(Unpictured::Gone) => {
+                Toasts::get().show(Toast::new(tr!("editor-snapshot-gone")).tone(ToastTone::Error));
+                return;
+            }
+            Err(Unpictured::Empty) => {
+                Toasts::get().show(Toast::new(tr!("editor-snapshot-empty")));
+                return;
+            }
         };
-        let source = ItemId(source_item);
-        let Some(found) = handle.lock().await.item(source).cloned() else {
-            Toasts::get().show(Toast::new(tr!("editor-snapshot-gone")).tone(ToastTone::Error));
-            return;
-        };
-        let Some(kind) = crate::plugins::kind(&plugin_id).filter(|kind| kind.snapshots()) else {
-            return;
-        };
-        kind.cited(DocId(source_item), &anchor);
-        let bytes = content::read(source, &plugin_id).unwrap_or_default();
-        let attachment = kind
-            .info()
-            .attachment
-            .and_then(|_| bodies::read_pdf(source).ok());
-        let pictures = off_thread(move || {
-            kind.snapshot(
-                content::meta(&found),
-                &bytes,
-                attachment.as_deref(),
-                &anchor,
-            )
-        })
-        .await;
-        if pictures.is_empty() {
-            Toasts::get().show(Toast::new(tr!("editor-snapshot-empty")));
-            return;
-        }
         sismo::counter!("editor.snapshot_pictures", pictures.len());
         let images = ItemImages::new(destination);
         let mut stored = Vec::with_capacity(pictures.len());
