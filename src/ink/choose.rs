@@ -254,7 +254,6 @@ impl Footer {
 
 /// Write `chosen` in the canvas `item`, open or not, and in the index, so
 /// that its link has a name right away.
-#[expect(clippy::future_not_send, reason = "runs on the UI executor")]
 #[sismo::function("ink::choose_keep")]
 async fn keep(item: ItemId, chosen: Chosen) -> Result<(), LibraryError> {
     let Some(op) = chosen.into_op() else {

@@ -641,9 +641,10 @@ impl DocStore {
                 ValueOrContainer::Container(Container::Map(map)) => read_zone(id, &map),
                 _ => None,
             });
-            match zone {
-                Some(zone) => places.zones.push(zone),
-                None => tracing::debug!("zone {key} is not one this version reads"),
+            if let Some(zone) = zone {
+                places.zones.push(zone);
+            } else {
+                tracing::debug!("zone {key} is not one this version reads");
             }
         });
         places

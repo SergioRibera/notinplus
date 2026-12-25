@@ -280,7 +280,7 @@ impl Board {
         }
     }
 
-    pub(super) fn forget_picked(&mut self) {
+    pub(super) const fn forget_picked(&mut self) {
         self.places.picked = None;
         self.places.drag = None;
         self.places.arrival = None;

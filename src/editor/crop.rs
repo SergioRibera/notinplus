@@ -94,7 +94,6 @@ fn keep(target: &SourceRef, stamp: Stamp, picture: &Rc<Picture>) {
 }
 
 /// Take the picture of `target`.
-#[expect(clippy::future_not_send, reason = "runs on the UI executor")]
 async fn take(target: &SourceRef) -> Result<Rc<Picture>, Unpictured> {
     let taken = snapshot::pictures(target)
         .await?
@@ -133,13 +132,10 @@ fn use_crop(target: &SourceRef) -> State<Crop> {
             loop {
                 let stamp = Stamp::of(item);
                 if taken != Some(stamp) {
-                    let now = match take(&target).await {
-                        Ok(picture) => {
-                            keep(&target, stamp, &picture);
-                            Crop::Shown(picture)
-                        }
-                        Err(_) => Crop::Missing,
-                    };
+                    let now = take(&target).await.map_or(Crop::Missing, |picture| {
+                        keep(&target, stamp, &picture);
+                        Crop::Shown(picture)
+                    });
                     taken = Some(stamp);
                     crop.set_if_modified(now);
                     async_io::Timer::after(PAUSE).await;

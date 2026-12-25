@@ -118,7 +118,7 @@ impl Component for Forms {
                 (!width_class().is_compact())
                     .then(|| Text::new(tr!("editor-paste-as")).role(TextRole::Meta)),
             )
-            .child(Group::default().children(rows.collect::<Vec<_>>()))
+            .child(Group::default().children(rows))
             .on_key_down(move |event: Event<KeyboardEventData>| {
                 let last = forms.len().saturating_sub(1);
                 let at = *lit.peek();

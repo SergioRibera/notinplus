@@ -135,9 +135,10 @@ impl Board {
         let frame = self
             .box_enclosed_by(path)
             .or_else(|| hull(path.iter().copied()).map(Frame::from));
-        let before: Vec<BookmarkId> = self.doc.zones().iter().map(|zone| zone.id).collect();
+        let before = self.doc.zones().len();
         if let Some(id) = frame.and_then(|frame| self.put_zone_around(frame))
-            && !before.contains(&id)
+            // One already there is only picked.
+            && self.doc.zones().len() > before
         {
             self.choosing = Some(Choosing { made: Some(id) });
         }

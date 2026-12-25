@@ -226,7 +226,7 @@ pub struct Suggestion {
 
 impl Suggestion {
     /// A link to `target`.
-    fn link(label: String, subtitle: String, target: SourceRef) -> Self {
+    const fn link(label: String, subtitle: String, target: SourceRef) -> Self {
         Self {
             label,
             subtitle,

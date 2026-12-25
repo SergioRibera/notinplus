@@ -77,7 +77,6 @@ pub(super) enum Unpictured {
 }
 
 /// `target` as pictures, drawn off the UI thread.
-#[expect(clippy::future_not_send, reason = "runs on the UI executor")]
 #[sismo::function("editor::pictures")]
 pub(super) async fn pictures(target: &SourceRef) -> Result<Vec<Snapshot>, Unpictured> {
     let SourceRef::Plugin {
