@@ -49,7 +49,6 @@ ink-layer-name = Name
 ink-layer-up = Move layer up
 ink-layer-down = Move layer down
 ink-layer-hint = The selected layer gets what you write.
-ink-bookmark = Point
 
 ## An edit on a layer that takes none (src/app.rs).
 # What a layer is called; new ones are "Layer 1".
@@ -88,3 +87,15 @@ ink-zoom-real = Real size, 100%
 ink-key-ctrl = Ctrl { $key }
 # $key: the key pressed with Shift, as "1".
 ink-key-shift = Shift { $key }
+
+## Points and zones.
+ink-cite = Cite
+ink-cite-zone = Cite this zone
+ink-cite-point = Cite this point
+ink-cite-copy = Copy citation
+ink-cite-paste = Paste it in any note, board or collection.
+ink-place-name = Name
+ink-place-name-hint = No name
+ink-place-note = Note
+ink-places-hide = Hide points and zones
+ink-places-show = Show points and zones

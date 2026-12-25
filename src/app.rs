@@ -479,7 +479,8 @@ pub(crate) struct ChromeState {
     /// at a `WorkspaceView` when panes are nested inside one, so its
     /// `canvas_item()` would always be `None` for those mounts.
     pub(crate) active_item: State<Option<ItemId>>,
-    pub(crate) selected_bookmark: State<Option<crate::ids::BookmarkId>>,
+    /// The point or zone whose card or note has to open.
+    pub(crate) asked_place: State<Option<crate::canvas::Ask>>,
     /// Editor of the canvas text box under edit, shared by the boxes and
     /// the formatting bar the chrome docks.
     pub(crate) text_editor: crate::canvas_text::TextEditorSlot,
@@ -522,7 +523,7 @@ pub(crate) fn use_chrome_state() -> ChromeState {
     ChromeState {
         active_board: use_state(|| Option::<Arc<Mutex<Board>>>::None),
         active_item: use_state(|| Option::<ItemId>::None),
-        selected_bookmark: use_state(|| Option::<crate::ids::BookmarkId>::None),
+        asked_place: use_state(|| None),
         text_editor: crate::canvas_text::TextEditorSlot::use_slot(),
         text_toolbar_area: use_state(Area::default),
         masks: ChromeMasks::use_masks(),
@@ -669,7 +670,7 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
     let mut active_setter = state.active_board;
     let mut active_item_setter = state.active_item;
     let ink = state.ink;
-    let mut selected = state.selected_bookmark;
+    let mut asking = state.asked_place;
 
     let board = Arc::new(Mutex::new(Board::default()));
     let window = Platform::get().current_window();
@@ -697,6 +698,9 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
         // from before it travelled.
         g.set_style_profile(crate::settings::stored::handwriting().unwrap_or(saved.style));
         g.set_prefs_sink(prefs_tx);
+        if let Some(item) = mount.item() {
+            g.set_places_hidden(crate::ink::hidden_in(item));
+        }
     }
     spawn_idle_timer(
         &board,
@@ -729,12 +733,17 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
                 (
                     crate::ink::InkSnapshot::of(&board),
                     board.take_refusal(),
-                    board.take_asked_point(),
+                    board.take_asked(),
                 )
             };
+            if let Some(hidden) = ink.hides_otherwise(&seen)
+                && let Some(item) = mount.item()
+            {
+                crate::ink::remember_hidden(item, hidden);
+            }
             ink.show(seen);
             if asked.is_some() {
-                selected.set(asked);
+                asking.set(asked);
             }
             if let Some(refusal) = refusal {
                 warning = Some(explain_refusal(&sync_board, &refusal, warning));
@@ -852,12 +861,13 @@ pub(crate) fn canvas_chrome(
             dock_mask: state.masks.palette,
             zoom_mask: state.masks.zoom,
             bar_mask: state.masks.left,
+            place_mask: state.masks.bookmark_card,
             lift,
             slot,
         })
-        .child(crate::ink::PinNotes {
+        .child(crate::ink::AskedPlace {
             board: Arc::clone(&board),
-            selected: state.selected_bookmark,
+            asked: state.asked_place,
             origin: {
                 let area = *pane_area_signal.read();
                 (area.min_x(), area.min_y())

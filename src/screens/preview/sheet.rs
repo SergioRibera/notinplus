@@ -12,7 +12,9 @@ use super::{demo, out, sandbox, shell_with};
 use crate::app::{CanvasMount, CanvasPane};
 use crate::brush::{BrushPreset, InkPoint};
 use crate::canvas::{Board, HeldTool, Pointer, lock};
-use crate::library::ScratchId;
+use crate::library::{ItemId, ScratchId};
+
+mod places;
 
 const DESKTOP: (f32, f32) = (1440.0, 860.0);
 const TABLET: (f32, f32) = (820.0, 1180.0);
@@ -20,6 +22,8 @@ const PHONE: (f32, f32) = (390.0, 844.0);
 
 thread_local! {
     static MOUNT: Cell<Option<CanvasMount>> = const { Cell::new(None) };
+    /// Document the next canvas belongs to; scratch without one.
+    static ITEM: Cell<Option<ItemId>> = const { Cell::new(None) };
     static OPEN: Cell<Option<State<bool>>> = const { Cell::new(None) };
 }
 
@@ -27,7 +31,10 @@ thread_local! {
 fn pane() -> Element {
     let open = use_state(|| true);
     let mount = use_hook(|| {
-        let mount = CanvasMount::Ephemeral(ScratchId::fresh());
+        let mount = ITEM.get().map_or_else(
+            || CanvasMount::Ephemeral(ScratchId::fresh()),
+            |id| CanvasMount::Item { id, slot: None },
+        );
         MOUNT.set(Some(mount));
         OPEN.set(Some(open));
         mount
@@ -335,7 +342,7 @@ fn copies_go_through_the_clipboard_to_another_canvas() {
     assert_eq!(lock(&board).doc().layers[0].texts[0].markdown, "Caldera");
     // And a text copied here is one for other apps.
     letter(&mut runner, "x", Modifiers::CONTROL);
-    assert!(lock(&board).doc().layers[0].texts.is_empty());
+    assert_eq!(lock(&board).doc().layers[0].texts.len(), 0);
     assert_eq!(
         crate::ink::clipboard::system::text().as_deref(),
         Some("Caldera")

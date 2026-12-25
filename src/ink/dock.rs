@@ -316,9 +316,14 @@ impl Component for MoreTools {
     fn render(&self) -> impl IntoElement {
         use freya::icons::lucide;
         let beautify = SettingsStore::get().read().pen.beautify_writing;
-        let (current, can_redo) = {
+        let (current, can_redo, places, hidden) = {
             let board = lock(&self.board);
-            (Tool::of(&board), board.redo_depth() > 0)
+            (
+                Tool::of(&board),
+                board.redo_depth() > 0,
+                board.has_places(),
+                board.places_hidden(),
+            )
         };
         let tools = [Tool::Shape, Tool::Text, Tool::Image, Tool::Point]
             .into_iter()
@@ -365,6 +370,14 @@ impl Component for MoreTools {
                             Arc::clone(&layers),
                             Area::new((size.width / 2.0, size.height).into(), (1.0, 1.0).into()),
                         );
+                    }))
+                    .maybe_child(places.then(|| {
+                        let board = Arc::clone(&self.board);
+                        Self::row(
+                            super::menus::hide_icon(hidden),
+                            super::menus::hide_label(hidden),
+                            move || lock(&board).set_places_hidden(!hidden),
+                        )
                     }))
                     .child(
                         ListRow::new(tr!("ink-beautify"))

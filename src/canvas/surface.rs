@@ -118,7 +118,7 @@ impl Surface {
         let (on_point, world) = {
             let mut board = lock(&self.board);
             let world = board.viewport().screen_to_world(at.0, at.1);
-            (board.ask_for_point_at(at), world)
+            (board.pick_place_at(at), world)
         };
         if on_point {
             return;

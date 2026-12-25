@@ -6,8 +6,8 @@ use freya::prelude::*;
 use notin_i18n::tr;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Action, ActionEntry, ActionList, Floating, ModalController, PaneArea, Popover, PopoverAlign,
-    PopoverSide, TapExt, tokens,
+    Action, ActionEntry, ActionList, Floating, Icon, ModalController, PaneArea, Popover,
+    PopoverAlign, PopoverSide, TapExt, Text, TextRole, tokens,
 };
 
 use super::{
@@ -46,15 +46,43 @@ impl Component for Actions {
         let bounds = *self.state.selection.read();
         let ink = *self.state.selection_color.read();
         let read_only = *self.state.read_only.read();
+        let cites = !*self.state.pdf.read();
         rect().maybe_child(bounds.map(|bounds| Bar {
             board: Arc::clone(&self.board),
             item: self.item,
             bounds,
             ink,
             read_only,
+            cites,
             mask: self.mask,
         }))
     }
+}
+
+/// Makes a zone of what is selected, to cite it.
+fn cite_button(run: impl Fn() + 'static) -> Element {
+    let p = palette();
+    rect()
+        .horizontal()
+        .height(Size::px(40.0))
+        .padding((0.0, 10.0))
+        .spacing(8.0)
+        .cross_align(Alignment::Center)
+        .corner_radius(tokens::radius::MD)
+        .a11y_role(AccessibilityRole::Button)
+        .a11y_alt(tr!("ink-cite"))
+        .on_tap(move |_| run())
+        .child(
+            Icon::new(freya::icons::lucide::quote())
+                .size(18.0)
+                .color(p.accent_text),
+        )
+        .child(
+            Text::new(tr!("ink-cite"))
+                .role(TextRole::Strong)
+                .color(p.accent_text),
+        )
+        .into_element()
 }
 
 #[derive(Clone)]
@@ -66,6 +94,8 @@ struct Bar {
     /// The colour all of it shares.
     ink: Option<[u8; 4]>,
     read_only: bool,
+    /// What is selected can be cited.
+    cites: bool,
     mask: MaskSlot,
 }
 
@@ -76,6 +106,7 @@ impl PartialEq for Bar {
             && self.ink == other.ink
             && self.item == other.item
             && self.read_only == other.read_only
+            && self.cites == other.cites
     }
 }
 
@@ -102,7 +133,18 @@ impl Bar {
         }
         let (inks, more) = (Arc::clone(&self.board), Arc::clone(&self.board));
         let ink = self.ink.map_or_else(|| palette().t3, color);
-        vec![
+        let mut items = Vec::new();
+        if self.item.is_some() && self.cites {
+            let board = Arc::clone(&self.board);
+            items.push(cite_button(move || {
+                let mut board = lock(&board);
+                if let Some(zone) = board.zone_from_selection() {
+                    board.ask(crate::canvas::Ask::Card(zone));
+                }
+            }));
+            items.push(divider());
+        }
+        items.extend([
             named(
                 rect()
                     .width(Size::px(40.0))
@@ -134,7 +176,8 @@ impl Bar {
                 ),
                 tr!("ink-more"),
             ),
-        ]
+        ]);
+        items
     }
 }
 

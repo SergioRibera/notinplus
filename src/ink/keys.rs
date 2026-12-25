@@ -168,7 +168,13 @@ impl Keys {
         };
         match &e.key {
             Key::Named(NamedKey::Delete | NamedKey::Backspace) => {
-                lock(&self.board).selection_delete();
+                let mut board = lock(&self.board);
+                match board.picked_place() {
+                    Some(place) => {
+                        board.delete_place(place);
+                    }
+                    None => board.selection_delete(),
+                }
             }
             Key::Named(NamedKey::Escape) => return self.escape(),
             Key::Named(NamedKey::ArrowLeft) => lock(&self.board).nudge_selection(-step, 0.0),
@@ -191,7 +197,7 @@ impl Keys {
         let mut board = lock(&self.board);
         if board.press_pointer().is_some() {
             board.press_abort();
-        } else if board.selection().is_some() {
+        } else if board.selection().is_some() || board.picked_place().is_some() {
             board.clear_selection();
         } else if board.input_mode() != InputMode::Lasso && !board.is_read_only() {
             board.set_input_mode(InputMode::Lasso);

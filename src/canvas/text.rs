@@ -577,7 +577,7 @@ impl Board {
         let Some(at) = self.end_tap(sx, sy) else {
             return;
         };
-        if self.input_mode != InputMode::Select && self.ask_for_point_at(at) {
+        if self.input_mode != InputMode::Select && self.pick_place_at(at) {
             return;
         }
         match self.input_mode {

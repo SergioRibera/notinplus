@@ -282,9 +282,15 @@ impl Apply for CanvasTarget {
         if let Some(layer) = anchor.layer {
             guard.set_active_layer(layer);
         }
-        let view = anchor
-            .bookmark
-            .and_then(|bookmark| guard.view_on_bookmark(crate::ids::BookmarkId(bookmark)));
+        let place = anchor.bookmark.map(crate::ids::BookmarkId);
+        if place.is_some() && guard.world_center().is_none() {
+            // Not laid out yet.
+            return false;
+        }
+        let view = place.and_then(|place| guard.view_on_place(place));
+        if let Some(place) = place {
+            guard.arrive_at(place);
+        }
         drop(guard);
         if let Some(view) = view {
             crate::canvas::glide(&board, view);

@@ -248,6 +248,6 @@ mod tests {
         to.set_read_only(true);
         assert!(!to.paste_clip(&clip, (0.0, 0.0), &HashMap::new()));
         assert!(!to.paste_text("hola", (0.0, 0.0)));
-        assert!(to.doc().brushes.is_empty());
+        assert_eq!(to.doc().brushes.len(), 0);
     }
 }

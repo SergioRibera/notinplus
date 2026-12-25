@@ -155,7 +155,9 @@ pub(super) fn named_note(name: &str, note: &str) -> String {
 }
 
 /// First line that says something, without heading marks.
-pub(super) fn first_line(markdown: &str) -> Option<String> {
+/// First line with something in it, without the marks of a heading.
+#[must_use]
+pub fn first_line(markdown: &str) -> Option<String> {
     markdown
         .lines()
         .map(|line| line.trim_start_matches('#').trim())

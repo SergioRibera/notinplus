@@ -26,17 +26,18 @@ thread_local! {
 }
 
 #[cfg(not(test))]
-mod system {
+pub(crate) mod system {
     use freya::clipboard::Clipboard;
 
-    pub(super) fn text() -> Option<String> {
+    pub(crate) fn text() -> Option<String> {
         Clipboard::get().ok()
     }
 
-    pub(super) fn set_text(text: String) {
-        if let Err(err) = Clipboard::set(text) {
-            tracing::warn!("copying to the system clipboard: {err:?}");
-        }
+    /// `false` when the system did not take it.
+    pub(crate) fn set_text(text: String) -> bool {
+        Clipboard::set(text)
+            .inspect_err(|err| tracing::warn!("copying to the system clipboard: {err:?}"))
+            .is_ok()
     }
 }
 
@@ -53,8 +54,9 @@ pub(crate) mod system {
         TEXT.with_borrow(Clone::clone)
     }
 
-    pub(crate) fn set_text(text: String) {
+    pub(crate) fn set_text(text: String) -> bool {
         TEXT.set(Some(text));
+        true
     }
 }
 

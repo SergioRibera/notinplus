@@ -7,7 +7,6 @@
 //! mouse press or a touch, and whichever of the two arrived first must not
 //! leave a second stroke behind.
 
-use super::point::TAP_RADIUS;
 use super::{Board, InputMode};
 use crate::brush::{BrushKind, BrushPreset, InkPoint};
 use crate::pen_pump::PEN_TOUCH_FILTER_RADIUS;
@@ -42,6 +41,8 @@ enum Action {
     /// A tap of the text and point tools.
     Tap,
     Lasso,
+    /// Holds the picked point or zone.
+    Place,
     /// Someone else handles it: a point to open, the PDF text overlay.
     Nothing,
 }
@@ -124,6 +125,7 @@ impl Board {
             Action::Pan => self.pan_begin(point.x, point.y),
             Action::Tap => self.text_press_down(point.x, point.y),
             Action::Lasso => self.lasso_down(point.x, point.y),
+            Action::Place => self.place_down((point.x, point.y)),
             Action::Nothing => {}
         }
     }
@@ -143,6 +145,7 @@ impl Board {
             Action::Pan => self.pan_move(point.x, point.y),
             Action::Tap => self.text_press_move(point.x, point.y),
             Action::Lasso => self.lasso_move(point.x, point.y),
+            Action::Place => self.place_move((point.x, point.y)),
             Action::Nothing => {}
         }
     }
@@ -189,6 +192,7 @@ impl Board {
             Action::Pan => self.pan_end(),
             Action::Tap => self.text_press_cancel(),
             Action::Lasso => self.lasso_cancel(),
+            Action::Place => self.place_cancel(),
             Action::Nothing => {}
         }
         self.put_back(press.own);
@@ -227,6 +231,7 @@ impl Board {
             Action::Pan => self.pan_end(),
             Action::Tap => self.text_press_cancel(),
             Action::Lasso => self.lasso_up(),
+            Action::Place => self.place_up(),
             Action::Nothing => {}
         }
         self.put_back(press.own);
@@ -236,9 +241,10 @@ impl Board {
         if self.touch.pans_on_hold() && !matches!(pointer, Pointer::Finger(_)) {
             return Action::Pan;
         }
-        let on_point = self.bookmark_near_screen(x, y, TAP_RADIUS).is_some();
+        if self.input_mode != InputMode::Select && self.holds_place((x, y)) {
+            return Action::Place;
+        }
         match self.input_mode {
-            InputMode::Lasso if on_point && !self.selection_hit(x, y) => Action::Tap,
             InputMode::Lasso => Action::Lasso,
             InputMode::Text | InputMode::Point => Action::Tap,
             InputMode::Select if matches!(pointer, Pointer::Finger(_)) => Action::Ink,
@@ -247,7 +253,9 @@ impl Board {
             InputMode::Draw | InputMode::Pan => {
                 if self.selection_hit(x, y) {
                     Action::Lasso
-                } else if on_point || (pointer != Pointer::Pen && self.text_at_screen(x, y)) {
+                } else if self.place_at((x, y)).is_some()
+                    || (pointer != Pointer::Pen && self.text_at_screen(x, y))
+                {
                     Action::InkOrTap
                 } else {
                     Action::Ink
@@ -263,7 +271,7 @@ impl Board {
         let Some(at) = self.end_tap(x, y) else {
             return false;
         };
-        if self.ask_for_point_at(at) {
+        if self.pick_place_at(at) {
             self.cancel();
             return true;
         }

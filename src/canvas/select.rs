@@ -12,16 +12,16 @@ use std::time::{Duration, Instant};
 use freya_engine::prelude::{Canvas, Color as SkColor, Paint, PaintStyle, PathBuilder, PathEffect};
 use notin_beautify::ShapeGeom;
 
-use self::reshape::Reshape;
+pub(super) use self::reshape::Reshape;
 use super::{Board, InputMode, stroke_touches};
 use crate::brush::Stroke;
 use crate::doc_op::DocOp;
-use crate::ids::StrokeId;
+use crate::ids::{BookmarkId, StrokeId};
 use crate::image_box::ImageBoxId;
 use crate::text_box::TextBoxId;
 
 /// Movement (surface pixels) past which a press is a drag.
-const DRAG_SLOP: f32 = 6.0;
+pub(super) const DRAG_SLOP: f32 = 6.0;
 /// How far from ink a tap still takes it, in surface pixels.
 const TAP_REACH: f32 = 10.0;
 /// Two taps this close in time and place are a double tap.
@@ -71,6 +71,8 @@ pub struct Selection {
     pub bounds: Bounds,
     /// What a drag in progress does to it.
     drag: Option<Reshape>,
+    /// Zones the drag in progress takes along.
+    pub(super) zones: Vec<BookmarkId>,
 }
 
 impl Selection {
@@ -92,7 +94,7 @@ impl Selection {
         self.strokes.len() + self.texts.len() + self.images.len()
     }
 
-    fn holds(&self, item: Item) -> bool {
+    pub(super) fn holds(&self, item: Item) -> bool {
         match item {
             Item::Stroke(id) => self.strokes.contains(&id),
             Item::Text(id) => self.texts.contains(&id),
@@ -266,6 +268,7 @@ impl Board {
     /// Let go of what is selected.
     #[sismo::function("select::clear")]
     pub fn clear_selection(&mut self) {
+        self.unpick();
         let held = self.select.selection.take();
         let looping = !std::mem::take(&mut self.select.path).is_empty();
         self.select.press = None;
@@ -356,9 +359,18 @@ impl Board {
         let from = self.screen_to_world(press.start.0, press.start.1);
         let to = self.screen_to_world(sx, sy);
         if let Some(grip) = press.grip {
+            let zones = self
+                .select
+                .selection
+                .as_ref()
+                .filter(|_| first)
+                .map(|selection| self.zones_carried(selection));
             let Some(selection) = self.select.selection.as_mut() else {
                 return;
             };
+            if let Some(zones) = zones {
+                selection.zones = zones;
+            }
             selection.drag = Some(reshape(grip, selection.bounds, from, to));
             if !selection.texts.is_empty() {
                 // Text boxes are laid out by the UI from the scene.
@@ -372,6 +384,7 @@ impl Board {
             return;
         }
         if first {
+            self.unpick();
             if !self.select.adding {
                 self.select.selection = None;
             }
@@ -443,6 +456,7 @@ impl Board {
 
     /// Hold `selection` from now on; an empty one holds nothing.
     pub(super) fn set_selection(&mut self, selection: Selection) {
+        self.unpick();
         self.select.selection = (!selection.is_empty()).then_some(selection);
         self.settle_selection();
         self.notify();
@@ -454,6 +468,9 @@ impl Board {
     pub fn select_tap(&mut self, sx: f32, sy: f32) {
         let world = self.screen_to_world(sx, sy);
         if !self.select.adding && self.is_second_tap(sx, sy) && self.write_at(world) {
+            return;
+        }
+        if !self.select.adding && self.pick_place_at((sx, sy)) {
             return;
         }
         let hit = self.item_at(world.0, world.1);
@@ -656,17 +673,62 @@ impl Board {
             at.elapsed() <= NUDGE_RUN && depth == self.undo_depth() && self.redo_depth() == 0
         });
         if run {
-            let mut inverse = Vec::with_capacity(ops.len());
-            for op in &ops {
-                inverse.splice(0..0, self.doc.inverse_before_apply(op));
-                self.apply_op_untracked(op.clone());
-            }
-            self.undo.amend_top(ops, inverse);
-            self.notify_commit();
+            self.amend_with(ops);
         } else {
             self.apply_ops_as_one(ops);
         }
         self.select.nudged = Some((Instant::now(), self.undo_depth()));
+    }
+
+    /// Apply `ops` as part of the last change: both undo together.
+    pub(super) fn amend_with(&mut self, ops: Vec<DocOp>) {
+        let mut inverse = Vec::with_capacity(ops.len());
+        for op in &ops {
+            inverse.splice(0..0, self.doc.inverse_before_apply(op));
+            self.apply_op_untracked(op.clone());
+        }
+        self.undo.amend_top(ops, inverse);
+        self.notify_commit();
+    }
+
+    /// What is on the visible layers with its middle inside `b` (world).
+    pub(super) fn items_centered_in(&self, b: Bounds) -> impl Iterator<Item = Item> {
+        let near = self.spatial.query_rect(b.0, b.1, b.2, b.3);
+        let has = move |(x, y): (f32, f32)| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3;
+        let strokes = near.into_iter().filter(move |id| {
+            let bounds = self
+                .stroke(*id)
+                .and_then(|s| hull(s.display_points().iter().map(|p| (p.x, p.y))));
+            bounds.is_some_and(|b| has((f32::midpoint(b.0, b.2), f32::midpoint(b.1, b.3))))
+        });
+        let shown = || self.doc.layers.iter().filter(|l| l.visible);
+        strokes
+            .map(Item::Stroke)
+            .chain(
+                shown()
+                    .flat_map(|l| &l.texts)
+                    .filter(move |t| has(t.frame.center(self.text_height(t.id))))
+                    .map(|t| Item::Text(t.id)),
+            )
+            .chain(
+                shown()
+                    .flat_map(|l| &l.images)
+                    .filter(move |i| has(i.frame.center(i.height)))
+                    .map(|i| Item::Image(i.id)),
+            )
+    }
+
+    /// Whether a text or a picture of `selection` is at the world point.
+    pub(super) fn selected_box_at(&self, selection: &Selection, (x, y): (f32, f32)) -> bool {
+        selection.texts.iter().any(|id| {
+            self.doc
+                .text(*id)
+                .is_some_and(|t| t.frame.contains(self.text_height(*id), x, y, 0.0))
+        }) || selection.images.iter().any(|id| {
+            self.doc
+                .image(*id)
+                .is_some_and(|i| i.frame.contains(i.height, x, y, 0.0))
+        })
     }
 
     /// Changes that put `by` on everything selected.
@@ -705,6 +767,8 @@ impl Board {
                 height,
             })
         }));
+        // Worked out before anything moves.
+        ops.extend(self.carry_places(&selection, by));
         ops
     }
 

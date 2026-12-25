@@ -10,24 +10,21 @@ use notin_ui_kit::theme::palette;
 use notin_ui_kit::{Icon, tokens};
 
 use crate::brush::{BrushKind, BrushPreset};
-use crate::canvas::{Board, Bounds, InputMode, lock};
+use crate::canvas::{Board, Bounds, InputMode, Picked, lock};
 use crate::library::ItemId;
 use crate::ui_mask::MaskSlot;
 
 mod brush;
-#[cfg(not(test))]
-mod clipboard;
-#[cfg(test)]
 pub(crate) mod clipboard;
 mod dock;
 mod keys;
 mod layers;
 mod menus;
-mod points;
+mod places;
 mod selection;
 
 pub use menus::sheet_menu;
-pub use points::PinNotes;
+pub use places::{AskedPlace, hidden_in, link, remember_hidden};
 
 /// Ink colours one tap away, as the design sets them.
 const INKS: [[u8; 4]; 6] = [
@@ -205,6 +202,8 @@ pub struct InkSnapshot {
     read_only: bool,
     selection: Option<Bounds>,
     selection_color: Option<[u8; 4]>,
+    picked: Option<Picked>,
+    places_hidden: bool,
     pdf: bool,
 }
 
@@ -226,7 +225,9 @@ impl InkSnapshot {
             read_only: board.is_read_only(),
             selection,
             selection_color: selection.and_then(|_| board.selection_color()),
-            pdf: board.background().attribution_mode() == freya_canvas_bg::AttributionMode::PerPage,
+            picked: board.picked_on_screen(),
+            places_hidden: board.places_hidden(),
+            pdf: !board.cites_places(),
         }
     }
 }
@@ -247,6 +248,9 @@ pub struct InkState {
     selection: State<Option<Bounds>>,
     /// The colour all of it shares.
     selection_color: State<Option<[u8; 4]>>,
+    /// The point or zone picked, while nothing drags it.
+    picked: State<Option<Picked>>,
+    places_hidden: State<bool>,
     /// The canvas is over a PDF: text can be selected.
     pdf: State<bool>,
 }
@@ -271,6 +275,8 @@ impl InkState {
             read_only: use_state(|| false),
             selection: use_state(|| None),
             selection_color: use_state(|| None),
+            picked: use_state(|| None),
+            places_hidden: use_state(|| false),
             pdf: use_state(|| false),
         }
     }
@@ -290,7 +296,16 @@ impl InkState {
         self.read_only.set_if_modified(seen.read_only);
         self.selection.set_if_modified(seen.selection);
         self.selection_color.set_if_modified(seen.selection_color);
+        self.picked.set_if_modified(seen.picked);
+        self.places_hidden.set_if_modified(seen.places_hidden);
         self.pdf.set_if_modified(seen.pdf);
+    }
+
+    /// Whether `seen` hides points and zones and what shows does not, or
+    /// the other way round.
+    #[must_use]
+    pub fn hides_otherwise(self, seen: &InkSnapshot) -> Option<bool> {
+        (*self.places_hidden.peek() != seen.places_hidden).then_some(seen.places_hidden)
     }
 }
 
@@ -304,6 +319,7 @@ pub struct Chrome {
     pub dock_mask: MaskSlot,
     pub zoom_mask: MaskSlot,
     pub bar_mask: MaskSlot,
+    pub place_mask: MaskSlot,
     /// Extra bottom offset (text toolbar while editing).
     pub lift: f32,
     /// The pane showing this canvas, when it sits in a mesa: the dock
@@ -365,6 +381,12 @@ impl Component for Chrome {
                 item: self.item,
                 state: self.state,
                 mask: self.bar_mask,
+            })
+            .child(places::PlaceBar {
+                board: Arc::clone(&self.board),
+                item: self.item,
+                state: self.state,
+                mask: self.place_mask,
             })
             .child(menus::Zoom {
                 board: Arc::clone(&self.board),

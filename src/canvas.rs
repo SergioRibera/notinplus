@@ -52,7 +52,7 @@ use notin_beautify::Pt;
 mod beautify;
 mod ink_cache;
 mod picture;
-mod point;
+mod place;
 mod press;
 mod record;
 mod select;
@@ -61,6 +61,7 @@ mod surface;
 mod tools;
 mod touch;
 
+pub use place::{Ask, Picked, PlaceFace};
 pub use press::{HeldTool, OwnTool, Pointer, Refusal, RefusedBy};
 pub use select::{Bounds, Clip, Selection};
 mod image;
@@ -216,7 +217,7 @@ pub struct Board {
     /// Debug recording of the ink drawn (`NOTIN_RECORD_INK`).
     recorder: Option<record::Recorder>,
     select: select::SelectState,
-    points: point::Points,
+    places: place::Places,
     last_used: tools::LastUsed,
     /// Undo depth right after a tap left a dot on a text.
     dotted: Option<usize>,
@@ -492,7 +493,7 @@ impl Default for Board {
             snap: snap::Snap::default(),
             recorder: record::Recorder::from_env(),
             select: select::SelectState::default(),
-            points: point::Points::default(),
+            places: place::Places::default(),
             last_used: tools::LastUsed::default(),
             dotted: None,
             wheel_zooms: false,
@@ -673,6 +674,7 @@ impl Board {
     #[sismo::function("canvas::notify_commit")]
     fn notify_commit(&mut self) {
         self.settle_selection();
+        self.settle_places();
         self.notify();
         self.ping_commit();
     }
@@ -1040,6 +1042,7 @@ impl Board {
         self.remote.clear();
         self.press_abort();
         self.select.selection = None;
+        self.forget_picked();
         self.text_session = None;
         self.text_heights.clear();
         self.touch_text_scene();
@@ -1061,6 +1064,7 @@ impl Board {
         self.touch_text_scene();
         self.rebuild_derived();
         self.settle_selection();
+        self.settle_places();
         Ok(())
     }
 
@@ -1680,53 +1684,6 @@ impl Board {
         )
     }
 
-    /// Topmost bookmark whose live screen position lies within
-    /// `radius_px` of `(screen_x, screen_y)`. Hit-tested in screen
-    /// space so the tap target stays constant across zoom levels.
-    /// `None` when no pin is within range.
-    #[must_use]
-    pub fn bookmark_near_screen(
-        &self,
-        screen_x: f32,
-        screen_y: f32,
-        radius_px: f32,
-    ) -> Option<BookmarkId> {
-        let mut best: Option<(f32, BookmarkId)> = None;
-        sismo::scope!("canvas::paint_bookmark_pins");
-        for bm in self.doc.bookmarks() {
-            let world = self.bookmark_world_position(bm);
-            let (sx, sy) = self.viewport.world_to_screen(world.x, world.y);
-            let dist = (screen_x - sx).hypot(screen_y - sy);
-            if dist > radius_px {
-                continue;
-            }
-            if best.is_none_or(|(d, _)| dist < d) {
-                best = Some((dist, bm.id));
-            }
-        }
-        best.map(|(_, id)| id)
-    }
-
-    /// Center the viewport on `id`'s live world position. Pure
-    /// translation — scale is untouched so the user keeps their zoom
-    /// level. Returns `true` iff `id` resolves and the surface size
-    /// is known (post first-frame); otherwise the viewport is left
-    /// alone and the caller can retry on the next paint.
-    pub fn center_on_bookmark(&mut self, id: BookmarkId) -> bool {
-        self.view_on_bookmark(id).is_some_and(|view| {
-            self.set_viewport(view);
-            true
-        })
-    }
-
-    /// The view [`Self::center_on_bookmark`] moves to, without moving.
-    #[must_use]
-    pub fn view_on_bookmark(&self, id: BookmarkId) -> Option<Viewport> {
-        let bm = self.doc.bookmark(id)?;
-        let world = self.bookmark_world_position(bm);
-        self.view_centered_on(world.x, world.y)
-    }
-
     /// Center the viewport on world-space point `(wx, wy)`. Returns
     /// `false` when the surface size is still unknown (pre first-frame).
     pub fn center_on_world(&mut self, wx: f32, wy: f32) -> bool {
@@ -1828,6 +1785,7 @@ impl Board {
         if self.doc.preset(stroke.brush).is_none() {
             return;
         }
+        self.note_ink();
         if self.doc.layer(layer_id).is_none() {
             return;
         }
@@ -2781,26 +2739,7 @@ impl Board {
             }
         }
 
-        // Bookmark pins. Rendered after the overlay so pins sit on
-        // top of the in-flight pointer disc; drawn in screen space so
-        // the tap target stays a constant 16 px regardless of zoom.
-        // Stuck pins track their stroke's current AABB — see
-        // `bookmark_world_position` for the fallback / broken-anchor
-        // rules.
-        //
-        // Pins are collected first so the immutable borrow of
-        // `self.doc.bookmarks()` is released before the (immutable
-        // again, but adjacent) viewport projection — keeps the
-        // iteration ergonomic without needing a `.collect()` on the
-        // whole bookmark list.
-        for bm in self.doc.bookmarks() {
-            let world = self.bookmark_world_position(bm);
-            let (sx, sy) = self.viewport.world_to_screen(world.x, world.y);
-            let broken = bm
-                .stuck_to
-                .is_some_and(|a| self.doc.find_stroke(a.stroke).is_none());
-            draw_bookmark_pin(canvas, sx, sy, bm.color, broken);
-        }
+        self.paint_places(canvas);
     }
 
     /// Compute the visible stroke set for the current viewport. Returns
@@ -3227,62 +3166,6 @@ struct Fragment {
 struct SplitOutcome {
     touched: bool,
     fragments: Vec<Fragment>,
-}
-
-/// Default pin tint when a bookmark carries no custom color.
-/// Warm amber reads as "attention mark" on both light and dark
-/// canvases without clashing with the usual stroke palette.
-const PIN_DEFAULT_COLOR: [u8; 4] = [245, 158, 11, 255];
-/// Pin outer radius in surface pixels. Matches the `SOURCES_PLAN` §7
-/// spec (16 px disc). Independent of zoom so the tap target stays
-/// constant.
-const PIN_RADIUS_PX: f32 = 8.0;
-
-/// Draw one bookmark pin at the given surface-pixel position. White
-/// halo keeps the disc legible on busy backgrounds; a dashed ring is
-/// overlaid when `broken` is true to signal a stale sticky anchor.
-fn draw_bookmark_pin(
-    canvas: &freya_engine::prelude::Canvas,
-    cx: f32,
-    cy: f32,
-    color: Option<[u8; 4]>,
-    broken: bool,
-) {
-    let rgba = color.unwrap_or(PIN_DEFAULT_COLOR);
-    let fill_color = SkColor::from_argb(rgba[3], rgba[0], rgba[1], rgba[2]);
-
-    // White halo under the pin for contrast against dark strokes.
-    let mut halo = Paint::default();
-    halo.set_color(SkColor::from_argb(220, 255, 255, 255));
-    halo.set_style(PaintStyle::Fill);
-    halo.set_anti_alias(true);
-    canvas.draw_circle((cx, cy), PIN_RADIUS_PX + 2.0, &halo);
-
-    // Tinted fill.
-    let mut fill = Paint::default();
-    fill.set_color(fill_color);
-    fill.set_style(PaintStyle::Fill);
-    fill.set_anti_alias(true);
-    canvas.draw_circle((cx, cy), PIN_RADIUS_PX, &fill);
-
-    // Thin dark border — reads cleanly on light pin colors too.
-    let mut border = Paint::default();
-    border.set_color(SkColor::from_argb(180, 30, 30, 30));
-    border.set_style(PaintStyle::Stroke);
-    border.set_stroke_width(1.5);
-    border.set_anti_alias(true);
-    canvas.draw_circle((cx, cy), PIN_RADIUS_PX, &border);
-
-    if broken {
-        // Dashed red outer ring = sticky-anchor target disappeared.
-        // Matches the "⚠ ancla rota" chip language in SOURCES_PLAN §7.
-        let mut warn = Paint::default();
-        warn.set_color(SkColor::from_argb(255, 220, 38, 38));
-        warn.set_style(PaintStyle::Stroke);
-        warn.set_stroke_width(2.0);
-        warn.set_anti_alias(true);
-        canvas.draw_circle((cx, cy), PIN_RADIUS_PX + 4.0, &warn);
-    }
 }
 
 /// Pointer indicator (hover disc). Projects a brush's world-unit

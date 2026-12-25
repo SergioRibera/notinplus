@@ -53,6 +53,23 @@ pub fn sheet_menu(
     .show_at(Area::new(window.into(), (1.0, 1.0).into()));
 }
 
+/// What hiding or showing the points and zones is called.
+pub(super) fn hide_label(hidden: bool) -> String {
+    if hidden {
+        tr!("ink-places-show")
+    } else {
+        tr!("ink-places-hide")
+    }
+}
+
+pub(super) fn hide_icon(hidden: bool) -> Bytes {
+    if hidden {
+        freya::icons::lucide::eye()
+    } else {
+        freya::icons::lucide::eye_off()
+    }
+}
+
 /// How far the sheet goes for a zoom command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fit {
@@ -98,12 +115,19 @@ impl PartialEq for Zoom {
 impl Zoom {
     fn open(board: &Arc<Mutex<Board>>, at: Area) {
         use freya::icons::lucide;
-        let selected = lock(board).selection().is_some();
+        let (selected, places, hidden) = {
+            let board = lock(board);
+            (
+                board.selection().is_some(),
+                board.has_places(),
+                board.places_hidden(),
+            )
+        };
         let fit = |fit: Fit| {
             let board = Arc::clone(board);
             move || fit.run(&board)
         };
-        ActionList::new([
+        let mut entries = vec![
             ActionEntry::Item(
                 Action::closing(tr!("ink-zoom-all"), fit(Fit::All))
                     .icon(lucide::maximize())
@@ -120,8 +144,18 @@ impl Zoom {
                     .icon(lucide::search())
                     .shortcut(ctrl("0")),
             ),
-        ])
-        .show_at(at);
+        ];
+        if places {
+            let board = Arc::clone(board);
+            entries.push(ActionEntry::Divider);
+            entries.push(ActionEntry::Item(
+                Action::closing(hide_label(hidden), move || {
+                    lock(&board).set_places_hidden(!hidden);
+                })
+                .icon(hide_icon(hidden)),
+            ));
+        }
+        ActionList::new(entries).show_at(at);
     }
 }
 

@@ -18,7 +18,7 @@ use crate::doc::Places;
 
 mod places;
 
-pub use places::{CanvasPlaces, Found, Place};
+pub use places::{CanvasPlaces, Found, Place, first_line};
 
 /// Kind id stored with every canvas.
 pub const KIND: &str = "io.notein.canvas";
@@ -308,9 +308,12 @@ impl DocumentKind for CanvasKind {
                 place
                     .name
                     .or_else(|| places::first_line(&place.note))
-                    .unwrap_or_else(|| match place.zone {
-                        Some(_) => tr!("plugins-canvas-chip-zone", "name" => doc.name),
-                        None => tr!("plugins-canvas-chip-bookmark", "name" => doc.name),
+                    .unwrap_or_else(|| {
+                        if place.zone.is_some() {
+                            tr!("plugins-canvas-chip-zone", "name" => doc.name)
+                        } else {
+                            tr!("plugins-canvas-chip-bookmark", "name" => doc.name)
+                        }
                     }),
             ),
             Some(Found::Gone(trace)) if trace.name.is_empty() => {

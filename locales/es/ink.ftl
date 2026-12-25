@@ -48,7 +48,6 @@ ink-layer-name = Nombre
 ink-layer-up = Subir capa
 ink-layer-down = Bajar capa
 ink-layer-hint = La capa elegida recibe lo que escribes.
-ink-bookmark = Punto
 
 ## An edit on a layer that takes none (src/app.rs).
 # What a layer is called; new ones are "Capa 1".
@@ -87,3 +86,15 @@ ink-zoom-real = Tamaño real, 100 %
 ink-key-ctrl = Ctrl { $key }
 # $key: the key pressed with Shift, as "1".
 ink-key-shift = Mayús { $key }
+
+## Points and zones.
+ink-cite = Citar
+ink-cite-zone = Citar esta zona
+ink-cite-point = Citar este punto
+ink-cite-copy = Copiar cita
+ink-cite-paste = Pégala en cualquier nota, tablero o colección.
+ink-place-name = Nombre
+ink-place-name-hint = Sin nombre
+ink-place-note = Nota
+ink-places-hide = Ocultar puntos y zonas
+ink-places-show = Mostrar puntos y zonas

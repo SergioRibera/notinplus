@@ -107,18 +107,21 @@ pub fn copy(target: &SourceRef, form: CiteForm) -> bool {
         Toasts::get().show(Toast::new(tr!("cite-gone")).tone(ToastTone::Error));
         return false;
     };
+    copy_markdown(target, markdown)
+}
+
+/// Copy `markdown`, which cites `target`, and say so.
+#[sismo::function("cite::copy_markdown")]
+pub fn copy_markdown(target: &SourceRef, markdown: String) -> bool {
     crate::references::pin(target);
-    match freya::clipboard::Clipboard::set(markdown) {
-        Ok(()) => {
-            Toasts::get().show(Toast::new(tr!("cite-copied")).tone(ToastTone::Done));
-            true
-        }
-        Err(err) => {
-            tracing::warn!("cite: clipboard: {err:?}");
-            Toasts::get().show(Toast::new(tr!("cite-copy-failed")).tone(ToastTone::Error));
-            false
-        }
-    }
+    let copied = crate::ink::clipboard::system::set_text(markdown);
+    let toast = if copied {
+        Toast::new(tr!("cite-copied")).tone(ToastTone::Done)
+    } else {
+        Toast::new(tr!("cite-copy-failed")).tone(ToastTone::Error)
+    };
+    Toasts::get().show(toast);
+    copied
 }
 
 #[derive(Clone, PartialEq)]
