@@ -15,8 +15,8 @@ use crate::library::places::{self, MapId};
 pub(super) struct Placing {
     map: MapId,
     nav: Navigator,
-    /// Bumped when cards are put somewhere else.
-    arranged: State<u64>,
+    /// The [`places::revision`] the map shows.
+    shown: State<u64>,
 }
 
 impl std::fmt::Debug for Placing {
@@ -29,17 +29,30 @@ impl std::fmt::Debug for Placing {
 
 /// The places of `map`, seen through `nav`.
 pub(super) fn use_placing(map: MapId, nav: &Navigator) -> Placing {
+    let shown = use_state(places::revision);
+    use_hook(move || {
+        let mut shown = shown;
+        let changes = places::changes().listen();
+        spawn(async move {
+            // Something may have been put somewhere since the first read.
+            shown.set_if_modified(places::revision());
+            while changes.recv_async().await.is_ok() {
+                changes.drain().for_each(drop);
+                shown.set_if_modified(places::revision());
+            }
+        });
+    });
     Placing {
         map,
         nav: nav.clone(),
-        arranged: use_state(|| 0),
+        shown,
     }
 }
 
 impl Placing {
     /// Run the caller again when cards are put somewhere else.
     pub(super) fn watch(&self) {
-        self.arranged.read();
+        self.shown.read();
     }
 
     /// Keep a card where it was dropped, and with the first one all the
@@ -62,9 +75,12 @@ impl Placing {
             tracing::error!("map places: {err}");
             Toasts::get().show(Toast::new(tr!("map-places-failed")).tone(ToastTone::Error));
         }
-        let mut arranged = self.arranged;
-        let next = arranged.peek().wrapping_add(1);
-        arranged.set(next);
+        // At once, so a dropped card is not seen where it was before. The
+        // map may be gone: a toast can put cards back after it closed.
+        let mut shown = self.shown;
+        if let Some(mut shown) = shown.try_write() {
+            *shown = places::revision();
+        }
     }
 
     /// Let the app set the map out again; the toast brings back what

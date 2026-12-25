@@ -11,10 +11,12 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::bodies;
 use super::model::ItemId;
+use crate::pulse::Pulse;
 
 const FILE: &str = "map.bin";
 
@@ -152,6 +154,28 @@ fn places() -> MutexGuard<'static, Places> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+static CHANGES: Pulse = Pulse::new();
+static REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Beats when something is put somewhere else, here or on another
+/// device.
+#[must_use]
+pub fn changes() -> &'static Pulse {
+    &CHANGES
+}
+
+/// Another number after each change.
+#[must_use]
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
+fn changed() {
+    REVISION.fetch_add(1, Ordering::AcqRel);
+    CHANGES.beat();
+    super::shared::notify();
+}
+
 /// Every place the user chose on `map`.
 #[must_use]
 #[sismo::function("library::places::of")]
@@ -182,7 +206,7 @@ pub fn put(
     }
     let saved = guard.save();
     drop(guard);
-    super::shared::notify();
+    changed();
     saved
 }
 
@@ -215,7 +239,7 @@ pub(super) fn apply_remote(bytes: &[u8]) -> io::Result<bool> {
     guard.save()?;
     drop(guard);
     if moved {
-        super::shared::notify();
+        changed();
     }
     Ok(moved)
 }
