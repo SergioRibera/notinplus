@@ -10,6 +10,9 @@ use super::scroll_content::TapExt;
 use crate::theme::palette;
 use crate::tokens::{radius, text};
 
+/// How tall a pill is, and how wide one that only shows a colour.
+const HEIGHT: f32 = 28.0;
+
 /// Pill used for filters, tags and small status labels.
 #[derive(Clone, PartialEq)]
 pub struct Tag {
@@ -17,6 +20,8 @@ pub struct Tag {
     active: bool,
     icon: Option<Bytes>,
     dot: Option<Color>,
+    /// The label is only for screen readers.
+    bare: bool,
     count: Option<u32>,
     closable: bool,
     on_press: Option<EventHandler<Event<PressEventData>>>,
@@ -46,11 +51,23 @@ impl Tag {
             active: false,
             icon: None,
             dot: None,
+            bare: false,
             count: None,
             closable: false,
             on_press: None,
             on_close: None,
             key: DiffKey::None,
+        }
+    }
+
+    /// A round pill with nothing but the dot of `color`, called `name` for
+    /// screen readers.
+    #[must_use]
+    pub fn swatch(color: Color, name: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            dot: Some(color),
+            bare: true,
+            ..Self::new(name)
         }
     }
 
@@ -106,9 +123,13 @@ impl Component for Tag {
         };
         let on_press = self.on_press.clone();
         let on_close = self.on_close.clone();
+        let dot = if self.bare { 10.0 } else { 8.0 };
         rect()
-            .height(Size::px(28.0))
-            .padding((0.0, 10.0))
+            .height(Size::px(HEIGHT))
+            .map(self.bare.then_some(HEIGHT), |r, width| {
+                r.width(Size::px(width)).main_align(Alignment::Center)
+            })
+            .maybe(!self.bare, |r| r.padding((0.0, 10.0)))
             .corner_radius(radius::FULL)
             .background(bg)
             .horizontal()
@@ -122,21 +143,21 @@ impl Component for Tag {
                     .clone()
                     .map(|icon| Icon::new(icon).size(13.0).color(fg)),
             )
-            .maybe_child(self.dot.map(|dot| {
+            .maybe_child(self.dot.map(|color| {
                 rect()
-                    .width(Size::px(8.0))
-                    .height(Size::px(8.0))
+                    .width(Size::px(dot))
+                    .height(Size::px(dot))
                     .corner_radius(radius::FULL)
-                    .background(dot)
+                    .background(color)
             }))
-            .child(
+            .maybe_child((!self.bare).then(|| {
                 label()
                     .text(self.label.clone())
                     .font_size(text::LABEL)
                     .font_weight(FontWeight::MEDIUM)
                     .color(fg)
-                    .max_lines(1),
-            )
+                    .max_lines(1)
+            }))
             .maybe_child(self.count.map(|count| {
                 label()
                     .text(count.to_string())

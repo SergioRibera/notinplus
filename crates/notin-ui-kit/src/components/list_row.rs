@@ -99,9 +99,10 @@ impl ListRow {
         }
     }
 
+    /// A second line under the title; an empty one takes no room.
     #[must_use]
     pub fn subtitle(mut self, subtitle: impl Into<Cow<'static, str>>) -> Self {
-        self.subtitle = Some(subtitle.into());
+        self.subtitle = Some(subtitle.into()).filter(|text| !text.trim().is_empty());
         self
     }
 

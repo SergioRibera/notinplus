@@ -73,6 +73,8 @@ mesa-panel-links = Vínculos
 mesa-panel-search-contents = Buscar en el contenido
 mesa-panel-search-bookmarks = Buscar marcadores
 mesa-panel-bookmarks-all = Todos
+# $n: cuál de los colores, desde el primero.
+mesa-panel-bookmarks-color = Color { $n }
 mesa-panel-bookmarks-empty = Sin marcadores. Mantén pulsado sobre el texto o la hoja para marcar.
 mesa-panel-none-title = Elige un documento
 mesa-panel-none-body = El panel muestra el documento del panel enfocado.

@@ -21,11 +21,11 @@ const LEFT_AT: Viewport = Viewport {
 };
 
 /// A note and an empty pane beside it, on the real screens.
-struct Desk {
-    runner: TestingRunner,
+pub(super) struct Desk {
+    pub(super) runner: TestingRunner,
     mesa: WorkspaceId,
     note: PaneId,
-    beside: PaneId,
+    pub(super) beside: PaneId,
     _alone: MutexGuard<'static, ()>,
 }
 
@@ -41,7 +41,7 @@ fn body() -> Element {
 }
 
 impl Desk {
-    fn new(size: (f32, f32), text: &str) -> Self {
+    pub(super) fn new(size: (f32, f32), text: &str) -> Self {
         let alone = DESK.lock().unwrap_or_else(PoisonError::into_inner);
         cited();
         let handle = scratch::enter();
@@ -102,13 +102,13 @@ impl Desk {
         desk
     }
 
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         self.runner.poll_n(Duration::from_millis(20), 8);
         self.runner.sync_and_update();
         self.runner.render_to_surface();
     }
 
-    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let since = Instant::now();
         while !done(self) {
             assert!(since.elapsed() < Duration::from_secs(20), "waiting: {what}");
@@ -143,7 +143,7 @@ impl Desk {
         .expect("saved");
     }
 
-    fn find(&self, text: &str) -> Option<(f64, f64)> {
+    pub(super) fn find(&self, text: &str) -> Option<(f64, f64)> {
         self.runner
             .find(|node, element| {
                 Label::try_downcast(element)
@@ -153,7 +153,7 @@ impl Desk {
             .map(|at| (f64::from(at.x), f64::from(at.y)))
     }
 
-    fn press(&mut self, text: &str) {
+    pub(super) fn press(&mut self, text: &str) {
         self.until(text, |desk| desk.find(text).is_some());
         let at = self.find(text).expect("shown");
         self.runner.click_cursor(at);
@@ -207,7 +207,7 @@ fn written() -> String {
     )
 }
 
-const SIZES: [(f32, f32); 3] = [(1440.0, 860.0), (820.0, 1180.0), PHONE];
+pub(super) const SIZES: [(f32, f32); 3] = [(1440.0, 860.0), (820.0, 1180.0), PHONE];
 
 #[test]
 fn a_chip_opens_its_canvas_at_the_place() {

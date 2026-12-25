@@ -212,9 +212,9 @@ fn bookmarks(
                         .active(chosen.is_none())
                         .on_press(move |_| color.set(None)),
                 )
-                .children(colors.into_iter().map(|c| {
-                    Tag::new("")
-                        .dot(Color::from_rgb(c[0], c[1], c[2]))
+                .children(colors.into_iter().zip(1..).map(|(c, n)| {
+                    let name = tr!("mesa-panel-bookmarks-color", "n" => n);
+                    Tag::swatch(Color::from_rgb(c[0], c[1], c[2]), name)
                         .active(chosen == Some(c))
                         .on_press(move |_| color.set(Some(c)))
                         .into_element()

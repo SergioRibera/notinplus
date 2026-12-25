@@ -73,6 +73,8 @@ mesa-panel-links = Links
 mesa-panel-search-contents = Search the contents
 mesa-panel-search-bookmarks = Search bookmarks
 mesa-panel-bookmarks-all = All
+# $n: which of the colours, from the first one.
+mesa-panel-bookmarks-color = Color { $n }
 mesa-panel-bookmarks-empty = No bookmarks. Press and hold on the text or the page to add one.
 mesa-panel-none-title = Choose a document
 mesa-panel-none-body = The panel shows the document in the focused pane.

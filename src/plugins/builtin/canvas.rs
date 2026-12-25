@@ -320,7 +320,14 @@ impl DocumentKind for CanvasKind {
             .map(|mark| Mark {
                 anchor: CanvasAnchor::place(mark.bookmark),
                 title: mark.title(),
-                snippet: mark.body.lines().skip(1).collect::<Vec<_>>().join(" "),
+                snippet: mark
+                    .body
+                    .lines()
+                    .skip(1)
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 color: mark.color,
                 updated_at: mark.updated_at,
             })
