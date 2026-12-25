@@ -292,7 +292,6 @@
           packages = with pkgs; [
             just
             gcc
-            claude-code-bin
             dioxus-cli
             pkg-config
             libGL
