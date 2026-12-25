@@ -626,7 +626,7 @@ impl DocStore {
 
     /// Points' names, zones and what deleted ones left. What does not read
     /// was written by a newer version, and stays in the document.
-    fn places(&self) -> Places {
+    pub(super) fn places(&self) -> Places {
         let mut places = Places::default();
         self.doc.get_map(POINT_NAMES).for_each(|key, value| {
             if let Some(id) = place_id(key)

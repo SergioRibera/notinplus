@@ -110,13 +110,24 @@ impl notin_plugin::UserMessage for DocError {
 
 /// What a drawing keeps of its places besides the bookmarks themselves.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Places {
+pub struct Places {
     /// Names of the points that have one.
-    names: BTreeMap<BookmarkId, String>,
+    pub names: BTreeMap<BookmarkId, String>,
     /// Oldest first.
-    zones: Vec<Zone>,
+    pub zones: Vec<Zone>,
     /// Of deleted points and zones.
-    traces: BTreeMap<BookmarkId, Trace>,
+    pub traces: BTreeMap<BookmarkId, Trace>,
+}
+
+impl Places {
+    /// The places in a saved document, without reading its ink.
+    ///
+    /// # Errors
+    /// Corrupt bytes.
+    #[sismo::function("doc::read_places")]
+    pub fn read(snapshot: &[u8]) -> Result<Self, DocError> {
+        Ok(DocStore::from_snapshot(snapshot)?.places())
+    }
 }
 
 /// A drawing. Brush presets are interned into `brushes`; strokes carry
@@ -968,6 +979,12 @@ impl Doc {
         &self.bookmarks
     }
 
+    /// Names of points, zones, and what deleted ones left.
+    #[must_use]
+    pub const fn places(&self) -> &Places {
+        &self.places
+    }
+
     /// What point `id` is called, when it has a name.
     #[must_use]
     pub fn point_name(&self, id: BookmarkId) -> Option<&str> {
@@ -1327,6 +1344,30 @@ mod tests {
         );
         assert_eq!(read, include_str!("doc/fixtures/canvas_v1.txt"));
         assert_eq!(doc.places, Places::default());
+    }
+
+    /// [`BEFORE_PLACES`] with a named point, a zone and a trace, after a
+    /// version that knows none of them drew a stroke on it, deleted its
+    /// other point and saved.
+    const EDITED_BEFORE_PLACES: &[u8] =
+        include_bytes!("doc/fixtures/canvas_places_edited_by_v1.bin");
+
+    #[test]
+    fn a_version_without_places_keeps_them() {
+        let before = Doc::from_snapshot(BEFORE_PLACES).expect("open");
+        let doc = Doc::from_snapshot(EDITED_BEFORE_PLACES).expect("open");
+        assert_eq!(doc.stroke_count(), before.stroke_count() + 1);
+        assert_eq!(doc.bookmarks, before.bookmarks[..1]);
+        assert_eq!(doc.point_name(doc.bookmarks[0].id), Some("Cae la presión"));
+        let zone = doc.zone(BookmarkId([7; 16])).expect("zone");
+        assert_eq!(
+            (zone.name.as_str(), zone.note.as_str(), zone.color),
+            ("Ciclo del agua", "nota", Some([46, 138, 87, 255]))
+        );
+        assert_eq!(zone.frame, (1.0, 2.0, 30.0, 40.0).into());
+        assert_eq!(doc.trace(BookmarkId([9; 16])).expect("trace").name, "Nube");
+        let read = Places::read(EDITED_BEFORE_PLACES).expect("read");
+        assert_eq!(read, doc.places);
     }
 
     #[test]

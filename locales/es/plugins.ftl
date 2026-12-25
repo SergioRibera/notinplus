@@ -16,14 +16,17 @@ plugins-canvas-label = Lienzo
 plugins-canvas-plural = Lienzos
 plugins-canvas-search-group = Puntos
 plugins-canvas-bookmark = Punto
+plugins-canvas-zone = Zona
 plugins-canvas-hit-snippet = Lienzo · { $name }
 plugins-canvas-layer-hidden = oculta
 plugins-canvas-outline-layers = Capas
 plugins-canvas-summary = { $count ->
-    [one] { $count } punto
-   *[other] { $count } puntos
+    [one] { $count } sitio
+   *[other] { $count } sitios
 }
 plugins-canvas-chip-bookmark = { $name }, punto
+plugins-canvas-chip-zone = { $name }, zona
+plugins-canvas-chip-gone = { $name }, borrado del lienzo
 plugins-canvas-entry-canvas = Escribir a mano
 plugins-canvas-scratch = Borrador
 plugins-canvas-entry-scratch = Se descarta al cerrar si no lo guardas

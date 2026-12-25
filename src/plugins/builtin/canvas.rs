@@ -14,6 +14,12 @@ use notin_plugin::kind::{
 };
 use wincode::{SchemaRead, SchemaWrite};
 
+use crate::doc::Places;
+
+mod places;
+
+pub use places::{CanvasPlaces, Found, Place};
+
 /// Kind id stored with every canvas.
 pub const KIND: &str = "io.notein.canvas";
 /// Create entry of a canvas.
@@ -32,7 +38,7 @@ pub struct LayerSummary {
     pub visible: bool,
 }
 
-/// A bookmark pinned on the canvas.
+/// A point or a zone of the canvas. `body` is its name over its note.
 #[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
 pub struct CanvasMark {
     pub bookmark: [u8; 16],
@@ -45,11 +51,7 @@ impl CanvasMark {
     /// First line of the body, or a generic title.
     #[must_use]
     pub fn title(&self) -> String {
-        self.body
-            .lines()
-            .map(|line| line.trim_start_matches('#').trim())
-            .find(|line| !line.is_empty())
-            .map_or_else(|| tr!("plugins-canvas-bookmark"), str::to_owned)
+        places::first_line(&self.body).unwrap_or_else(|| tr!("plugins-canvas-bookmark"))
     }
 }
 
@@ -68,23 +70,18 @@ pub struct CanvasAnchor {
     pub layer: Option<u32>,
 }
 
-#[derive(Debug, Default)]
-struct MarkIndex {
-    docs: Vec<(DocId, String, Vec<CanvasMark>)>,
-}
-
-/// The canvas kind. Indexes bookmark bodies so search finds them.
+/// The canvas kind. Indexes points and zones so search finds them.
 #[derive(Debug, Default)]
 pub struct CanvasKind {
-    index: RwLock<MarkIndex>,
+    index: RwLock<Vec<CanvasPlaces>>,
 }
 
-/// Bookmarks matching a query, read straight from the locked index.
+/// Points and zones matching a query, read straight from the locked index.
 pub struct MarkHits<'a> {
-    index: RwLockReadGuard<'a, MarkIndex>,
+    index: RwLockReadGuard<'a, Vec<CanvasPlaces>>,
     needle: String,
     doc: usize,
-    mark: usize,
+    place: usize,
 }
 
 impl std::fmt::Debug for MarkHits<'_> {
@@ -100,56 +97,100 @@ impl Iterator for MarkHits<'_> {
 
     #[sismo::function("canvas_kind::mark_hits_next")]
     fn next(&mut self) -> Option<Self::Item> {
-        while let Some((doc, name, marks)) = self.index.docs.get(self.doc) {
-            while let Some(mark) = marks.get(self.mark) {
-                self.mark += 1;
-                if notin_plugin::fold(&mark.body).contains(&self.needle) {
+        while let Some(canvas) = self.index.get(self.doc) {
+            while let Some(place) = canvas.places.get(self.place) {
+                self.place += 1;
+                if notin_plugin::fold(&place.text()).contains(&self.needle) {
                     return Some(Hit {
-                        doc: Some(*doc),
-                        anchor: CanvasAnchor {
-                            bookmark: Some(mark.bookmark),
-                            layer: None,
-                        },
-                        title: mark.title(),
-                        snippet: tr!("plugins-canvas-hit-snippet", "name" => name.as_str()),
+                        doc: Some(canvas.doc),
+                        anchor: CanvasAnchor::place(place.id),
+                        title: place.title(),
+                        snippet: tr!("plugins-canvas-hit-snippet", "name" => canvas.name.as_str()),
                         score: 1.0,
                     });
                 }
             }
             self.doc += 1;
-            self.mark = 0;
+            self.place = 0;
         }
         None
     }
 }
 
-impl CanvasKind {
-    /// The canvas holding bookmark `bookmark`, if indexed.
+impl CanvasAnchor {
+    /// The point or zone `id`.
     #[must_use]
-    #[sismo::function("canvas_kind::doc_of_bookmark")]
-    pub fn doc_of_bookmark(&self, bookmark: [u8; 16]) -> Option<DocId> {
-        self.index
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .docs
-            .iter()
-            .find(|(_, _, marks)| marks.iter().any(|m| m.bookmark == bookmark))
-            .map(|(doc, _, _)| *doc)
+    pub const fn place(id: [u8; 16]) -> Self {
+        Self {
+            bookmark: Some(id),
+            layer: None,
+        }
+    }
+}
+
+impl CanvasKind {
+    fn read(&self) -> RwLockReadGuard<'_, Vec<CanvasPlaces>> {
+        self.index.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What bookmark `bookmark` says, if indexed.
+    /// The canvas holding point or zone `id`, or that held it, if indexed.
+    #[must_use]
+    #[sismo::function("canvas_kind::doc_of_bookmark")]
+    pub fn doc_of_bookmark(&self, id: [u8; 16]) -> Option<DocId> {
+        self.read()
+            .iter()
+            .find(|canvas| canvas.find(id).is_some())
+            .map(|canvas| canvas.doc)
+    }
+
+    /// What point or zone `id` is called and says, if it is there.
     #[must_use]
     #[sismo::function("canvas_kind::body_of_bookmark")]
-    pub fn body_of_bookmark(&self, bookmark: [u8; 16]) -> Option<String> {
-        self.index
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .docs
+    pub fn body_of_bookmark(&self, id: [u8; 16]) -> Option<String> {
+        self.read()
             .iter()
-            .flat_map(|(_, _, marks)| marks)
-            .find(|m| m.bookmark == bookmark)
-            .map(|m| m.body.clone())
+            .find_map(|canvas| canvas.get(id))
+            .map(Place::text)
     }
+
+    /// What is known of point or zone `id`.
+    #[must_use]
+    #[sismo::function("canvas_kind::find_place")]
+    pub fn find_place(&self, id: [u8; 16]) -> Option<Found> {
+        self.read().iter().find_map(|canvas| canvas.find(id))
+    }
+
+    /// Points and zones of canvas `doc`.
+    #[must_use]
+    pub fn places_of(&self, doc: DocId) -> Vec<Place> {
+        self.read()
+            .iter()
+            .find(|canvas| canvas.doc == doc)
+            .map(|canvas| canvas.places.clone())
+            .unwrap_or_default()
+    }
+
+    /// Index `content` with the names and zones the ink document keeps.
+    #[sismo::function("canvas_kind::index_places")]
+    pub fn index_places(&self, doc: DocMeta<'_>, content: &CanvasContent, stored: &Places) {
+        let canvas = CanvasPlaces::new(doc.id, doc.name, content, stored);
+        let mut index = self.index.write().unwrap_or_else(PoisonError::into_inner);
+        index.retain(|held| held.doc != doc.id);
+        if !canvas.is_empty() {
+            index.push(canvas);
+        }
+    }
+}
+
+/// Names, zones and traces the saved ink of `item` keeps.
+fn stored_places(item: crate::library::ItemId) -> Places {
+    crate::library::bodies::read_doc_bytes(item)
+        .and_then(|bytes| {
+            Places::read(&bytes)
+                .inspect_err(|err| tracing::warn!("places of {item}: {err}"))
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 impl DocumentKind for CanvasKind {
@@ -179,10 +220,10 @@ impl DocumentKind for CanvasKind {
     #[sismo::function("canvas_kind::search")]
     fn search<'a>(&'a self, query: &'a SearchQuery) -> MarkHits<'a> {
         MarkHits {
-            index: self.index.read().unwrap_or_else(PoisonError::into_inner),
+            index: self.read(),
             needle: query.folded(),
             doc: 0,
-            mark: 0,
+            place: 0,
         }
     }
 
@@ -193,14 +234,8 @@ impl DocumentKind for CanvasKind {
         content: &CanvasContent,
         _attachment: Option<&[u8]>,
     ) -> IndexReport {
-        let mut index = self.index.write().unwrap_or_else(PoisonError::into_inner);
-        index.docs.retain(|(id, _, _)| *id != doc.id);
-        if !content.marks.is_empty() {
-            index
-                .docs
-                .push((doc.id, doc.name.to_owned(), content.marks.clone()));
-            drop(index);
-        }
+        let stored = stored_places(crate::library::ItemId(doc.id.0));
+        self.index_places(doc, content, &stored);
         IndexReport::complete(1)
     }
 
@@ -209,8 +244,7 @@ impl DocumentKind for CanvasKind {
         self.index
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .docs
-            .retain(|(id, _, _)| *id != doc);
+            .retain(|canvas| canvas.doc != doc);
     }
 
     #[sismo::function("canvas_kind::outline")]
@@ -247,10 +281,7 @@ impl DocumentKind for CanvasKind {
             .marks
             .iter()
             .map(|mark| Mark {
-                anchor: CanvasAnchor {
-                    bookmark: Some(mark.bookmark),
-                    layer: None,
-                },
+                anchor: CanvasAnchor::place(mark.bookmark),
                 title: mark.title(),
                 snippet: mark.body.lines().skip(1).collect::<Vec<_>>().join(" "),
                 color: mark.color,
@@ -269,9 +300,27 @@ impl DocumentKind for CanvasKind {
 
     #[sismo::function("canvas_kind::chip")]
     fn chip(&self, doc: DocMeta<'_>, anchor: &CanvasAnchor) -> ChipView {
-        match anchor.bookmark {
-            Some(_) => ChipView::new(tr!("plugins-canvas-chip-bookmark", "name" => doc.name)),
-            None => ChipView::new(doc.name),
+        let Some(id) = anchor.bookmark else {
+            return ChipView::new(doc.name);
+        };
+        match self.find_place(id) {
+            Some(Found::Here(place)) => ChipView::new(
+                place
+                    .name
+                    .or_else(|| places::first_line(&place.note))
+                    .unwrap_or_else(|| match place.zone {
+                        Some(_) => tr!("plugins-canvas-chip-zone", "name" => doc.name),
+                        None => tr!("plugins-canvas-chip-bookmark", "name" => doc.name),
+                    }),
+            ),
+            Some(Found::Gone(trace)) if trace.name.is_empty() => {
+                ChipView::broken(tr!("plugins-canvas-chip-gone", "name" => doc.name))
+            }
+            Some(Found::Gone(trace)) => {
+                ChipView::broken(tr!("plugins-canvas-chip-gone", "name" => trace.name))
+            }
+            // Not indexed yet, or written by a version that left no trace.
+            None => ChipView::new(tr!("plugins-canvas-chip-bookmark", "name" => doc.name)),
         }
     }
 
@@ -488,10 +537,19 @@ impl CanvasContent {
                 .iter()
                 .map(|bookmark| CanvasMark {
                     bookmark: bookmark.id.0,
-                    body: bookmark.body.clone(),
+                    body: places::named_note(
+                        doc.point_name(bookmark.id).unwrap_or_default(),
+                        &bookmark.body,
+                    ),
                     color: bookmark.color.map(|[r, g, b, _]| [r, g, b]),
                     updated_at: bookmark.updated_at,
                 })
+                .chain(doc.zones().iter().map(|zone| CanvasMark {
+                    bookmark: zone.id.0,
+                    body: places::named_note(&zone.name, &zone.note),
+                    color: zone.color.map(|[r, g, b, _]| [r, g, b]),
+                    updated_at: zone.updated_at,
+                }))
                 .collect(),
         }
     }
@@ -504,11 +562,16 @@ static LAST_COVER: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<crate::library::ItemId, std::time::Instant>>,
 > = std::sync::LazyLock::new(Default::default);
 
-/// After a canvas was saved: refresh its summary (layers, bookmarks),
+/// After a canvas was saved: refresh its summary (layers, points, zones),
 /// search index and, at most every few seconds, its cover. Runs on the
 /// thread that saved it.
 #[sismo::function("canvas_kind::after_save")]
-pub fn after_save(item: crate::library::ItemId, content: &CanvasContent, snapshot: &[u8]) {
+pub fn after_save(
+    item: crate::library::ItemId,
+    content: &CanvasContent,
+    places: &Places,
+    snapshot: &[u8],
+) {
     let due = {
         let mut last = LAST_COVER.lock().unwrap_or_else(PoisonError::into_inner);
         let now = std::time::Instant::now();
@@ -520,24 +583,34 @@ pub fn after_save(item: crate::library::ItemId, content: &CanvasContent, snapsho
         }
         due
     };
+    let Ok(handle) = crate::library::shared_blocking() else {
+        return;
+    };
+    let found = pollster::block_on(handle.lock()).item(item).cloned();
+    // Ink over another kind (PDF pages) saves through here too, but the
+    // index and the cover belong to that kind: only a canvas has its own
+    // places and is drawn from its strokes.
+    let canvas = found.filter(|found| found.kind.is(KIND));
+    if let Some(found) = canvas.as_ref().filter(|found| found.trashed.is_none()) {
+        crate::plugins::builtin::canvas_kind().index_places(
+            crate::plugins::content::meta(found),
+            content,
+            places,
+        );
+    }
     crate::plugins::content::write(
         item,
         KIND,
         &notin_plugin::payload::Payload::to_bytes(content),
     );
-    crate::plugins::content::index_blocking(item);
+    let Some(found) = canvas else {
+        crate::plugins::content::index_blocking(item);
+        return;
+    };
     if !due {
         return;
     }
-    let Ok(handle) = crate::library::shared_blocking() else {
-        return;
-    };
-    // Ink over another kind (PDF pages) saves through here too, but the
-    // cover belongs to that kind: only a canvas is drawn from its strokes.
-    let paper = match pollster::block_on(handle.lock()).item(item) {
-        Some(found) if found.kind.is(KIND) => found.color.unwrap_or(UNTINTED_PAPER),
-        _ => return,
-    };
+    let paper = found.color.unwrap_or(UNTINTED_PAPER);
     let Ok(doc) = crate::doc::Doc::from_snapshot(snapshot) else {
         return;
     };
@@ -551,6 +624,8 @@ pub fn after_save(item: crate::library::ItemId, content: &CanvasContent, snapsho
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::BookmarkId;
+    use crate::place::{Frame, Trace, Zone};
 
     fn mark(body: &str) -> CanvasMark {
         CanvasMark {
@@ -582,5 +657,84 @@ mod tests {
         assert_eq!(hits[0].title, "Adopción");
         kind.forget(DocId([2; 16]));
         assert_eq!(kind.search(&query).count(), 0);
+    }
+
+    const META: DocMeta<'static> = DocMeta {
+        id: DocId([3; 16]),
+        name: "Agua",
+        updated_at: 0,
+        tint: None,
+        paper: notin_plugin::create::Paper::Blank,
+    };
+
+    fn places() -> Places {
+        Places {
+            names: [(BookmarkId([1; 16]), "Cae la presión".to_owned())].into(),
+            zones: vec![Zone {
+                id: BookmarkId([4; 16]),
+                frame: Frame::between((0.0, 0.0), (50.0, 40.0)),
+                name: "Ciclo".to_owned(),
+                note: String::new(),
+                color: Some([1, 2, 3, 255]),
+                created_at: 0,
+                updated_at: 0,
+            }],
+            traces: [(
+                BookmarkId([5; 16]),
+                Trace {
+                    name: "Nube".to_owned(),
+                    frame: Frame::default(),
+                },
+            )]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn a_name_is_the_title_and_the_note_keeps_its_own_text() {
+        let kind = CanvasKind::default();
+        let content = CanvasContent {
+            layers: Vec::new(),
+            marks: vec![mark("Cae la presión\n\nSube el aire")],
+        };
+        kind.index_places(META, &content, &places());
+        let Some(Found::Here(point)) = kind.find_place([1; 16]) else {
+            panic!("the point is there");
+        };
+        assert_eq!(point.title(), "Cae la presión");
+        assert_eq!(point.note, "Sube el aire");
+        let label = |id| kind.chip(META, &CanvasAnchor::place(id));
+        assert_eq!(label([1; 16]).label, "Cae la presión");
+        assert_eq!(label([4; 16]).label, "Ciclo");
+        assert!(label([5; 16]).broken && label([5; 16]).label.contains("Nube"));
+        assert_eq!(kind.doc_of_bookmark([5; 16]), Some(META.id));
+        assert_eq!(kind.places_of(META.id).len(), 2);
+    }
+
+    #[test]
+    fn a_summary_an_older_version_wrote_loses_no_zone() {
+        // It lists the point without its name, and no zone.
+        let content = CanvasContent {
+            layers: Vec::new(),
+            marks: vec![mark("Sube el aire")],
+        };
+        let kind = CanvasKind::default();
+        kind.index_places(META, &content, &places());
+        let titles: Vec<_> = kind.places_of(META.id).iter().map(Place::title).collect();
+        assert_eq!(titles, ["Cae la presión", "Ciclo"]);
+        let query = SearchQuery::new("ciclo", 10);
+        assert_eq!(kind.search(&query).count(), 1);
+    }
+
+    #[test]
+    fn the_summary_reads_the_same_in_a_version_without_zones() {
+        let mut doc = crate::doc::Doc::default();
+        doc.emit(crate::doc_op::DocOp::PutZone {
+            zone: places().zones.remove(0),
+        });
+        let content = CanvasContent::of(&doc);
+        assert_eq!(content.marks.len(), 1);
+        assert_eq!(content.marks[0].title(), "Ciclo");
+        assert_eq!(content.marks[0].bookmark, [4; 16]);
     }
 }

@@ -18,16 +18,19 @@ plugins-canvas-label = Canvas
 plugins-canvas-plural = Canvases
 plugins-canvas-search-group = Points
 plugins-canvas-bookmark = Point
+plugins-canvas-zone = Zone
 # $name: the canvas a bookmark search hit is on.
 plugins-canvas-hit-snippet = Canvas · { $name }
 plugins-canvas-layer-hidden = hidden
 plugins-canvas-outline-layers = Layers
 plugins-canvas-summary = { $count ->
-    [one] { $count } point
-   *[other] { $count } points
+    [one] { $count } place
+   *[other] { $count } places
 }
 # $name: the canvas the bookmark is on.
 plugins-canvas-chip-bookmark = { $name }, point
+plugins-canvas-chip-zone = { $name }, zone
+plugins-canvas-chip-gone = { $name }, deleted from the canvas
 plugins-canvas-entry-canvas = Write by hand
 plugins-canvas-scratch = Draft
 plugins-canvas-entry-scratch = Discarded on close unless you save it

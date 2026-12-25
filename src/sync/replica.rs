@@ -270,6 +270,7 @@ impl Replica for LibraryReplica {
             if collection {
                 crate::collections::arrived(item, &merged);
             }
+            crate::plugins::content::ink_arrived(item);
         }
         self.versions().remove(&item);
         Ok(())

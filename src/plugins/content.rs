@@ -112,7 +112,7 @@ pub fn read_cached(item: ItemId, kind: &str) -> Option<Arc<[u8]>> {
 
 static CHANGES: crate::pulse::Pulse = crate::pulse::Pulse::new();
 
-/// Beats when the content of any document changes.
+/// Beats when the content of any document changes, and once it is indexed.
 #[must_use]
 pub fn changes() -> &'static crate::pulse::Pulse {
     &CHANGES
@@ -271,6 +271,7 @@ pub fn reindex(item: ItemId) {
                     for item in batch {
                         index_blocking(item);
                     }
+                    CHANGES.beat();
                 }
             })
             .map_err(|err| tracing::error!("reindex thread: {err}"))
@@ -280,6 +281,13 @@ pub fn reindex(item: ItemId) {
     if let Some(tx) = queue {
         let _ = tx.send(item);
     }
+}
+
+/// The ink of `item` changed elsewhere, and maybe its points and zones
+/// with it.
+#[sismo::function("plugins::content_ink_arrived")]
+pub fn ink_arrived(item: ItemId) {
+    reindex(item);
 }
 
 /// Index `item` on this thread, if it is still in the library.
