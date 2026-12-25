@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 use flume::{Receiver, Sender};
 use freya::prelude::*;
 use freya_canvas_bg::{
-    AttributionMode, BgPaintCtx, CanvasBackground, PageAttachment, Rect as BgRect, RedrawHandle,
-    SolidColorBackground, clamp_translation,
+    BgPaintCtx, CanvasBackground, Rect as BgRect, RedrawHandle, SolidColorBackground,
+    clamp_translation,
 };
 use freya_engine::prelude::{
     BlendMode, Color as SkColor, Paint, PaintStyle, Path, PathBuilder, SaveLayerRec,
@@ -52,23 +52,29 @@ use notin_beautify::Pt;
 mod beautify;
 mod ink_cache;
 mod picture;
+mod point;
 mod press;
 mod record;
 mod select;
 mod snap;
+mod surface;
 mod tools;
 mod touch;
 
 pub use press::{HeldTool, OwnTool, Pointer, Refusal, RefusedBy};
-pub use select::Selection;
+pub use select::{Bounds, Clip, Selection};
 mod image;
 mod text;
 
 pub use beautify::{Options as BeautifyOptions, WORD_IDLE};
 pub use ink_cache::InkCache;
 pub use snap::HOLD_STILL;
+pub use surface::{AnchorSourceRef, TextPressRef, drawing_surface};
 
 pub use text::{SceneText, TextLayerView, TextScene};
+
+/// How much a pixel of wheel zooms (natural logarithm).
+const WHEEL_ZOOM: f32 = 0.0015;
 
 pub const SIZE_SCALE_MIN: f32 = 0.25;
 pub const SIZE_SCALE_MAX: f32 = 4.0;
@@ -172,6 +178,7 @@ pub struct LayerSnapshot {
 /// `size_scales` remembers each tool's last-set thickness across
 /// palette switches, matching Procreate's per-brush size memory.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts")]
 pub struct Board {
     doc: Doc,
     /// In-flight stroke. Its Skia path is rebuilt from scratch every
@@ -209,6 +216,12 @@ pub struct Board {
     /// Debug recording of the ink drawn (`NOTIN_RECORD_INK`).
     recorder: Option<record::Recorder>,
     select: select::SelectState,
+    points: point::Points,
+    last_used: tools::LastUsed,
+    /// Undo depth right after a tap left a dot on a text.
+    dotted: Option<usize>,
+    /// Ctrl is down: the wheel zooms.
+    wheel_zooms: bool,
     touch: touch::TouchState,
     previous_preset: Option<BrushPreset>,
     before_shortcut: Option<tools::BeforeShortcut>,
@@ -314,13 +327,10 @@ pub struct Board {
     last_surface_size: (f32, f32),
     /// Text box under edit. See [`text`].
     text_session: Option<text::TextSession>,
-    /// Image selected for moving, resizing or rotating. See [`image`].
-    image_session: Option<image::ImageSession>,
     /// Laid-out height of every text box the UI has measured, in world
     /// units.
     text_heights: HashMap<TextBoxId, f32>,
-    /// Press that may become a tap while in [`InputMode::Text`] or
-    /// [`InputMode::Image`].
+    /// Press that may become a tap while of the tool in hand.
     tap: Option<text::TapTrack>,
     /// Mode [`Board::toggle_text_mode`] returns to.
     mode_before_text: InputMode,
@@ -448,9 +458,8 @@ pub enum InputMode {
     /// Taps (pen, finger or mouse) create text boxes or open existing
     /// ones for editing; a finger drag still pans.
     Text,
-    /// Taps select images to move, resize or rotate them; a finger drag
-    /// still pans.
-    Image,
+    /// A tap drops a point; a finger drag still pans.
+    Point,
     /// The pen circles ink to select it; dragging the selection moves it.
     Lasso,
 }
@@ -483,6 +492,10 @@ impl Default for Board {
             snap: snap::Snap::default(),
             recorder: record::Recorder::from_env(),
             select: select::SelectState::default(),
+            points: point::Points::default(),
+            last_used: tools::LastUsed::default(),
+            dotted: None,
+            wheel_zooms: false,
             touch: touch::TouchState::default(),
             previous_preset: None,
             before_shortcut: None,
@@ -512,7 +525,6 @@ impl Default for Board {
             }),
             last_surface_size: (0.0, 0.0),
             text_session: None,
-            image_session: None,
             text_heights: HashMap::new(),
             tap: None,
             mode_before_text: InputMode::Draw,
@@ -681,9 +693,6 @@ impl Board {
         if self.input_mode == InputMode::Text {
             self.end_text_session();
         }
-        if self.input_mode == InputMode::Image {
-            self.end_image_session();
-        }
         self.press_abort();
         self.clear_selection();
         self.input_mode = mode;
@@ -707,6 +716,7 @@ impl Board {
         }
         self.current_color = self.tool_color(preset.kind).unwrap_or(preset.color);
         self.current_preset = preset;
+        self.remember_brush(preset);
         self.ping_prefs();
     }
 
@@ -902,6 +912,29 @@ impl Board {
         self.ping_view();
     }
 
+    /// Whether Ctrl and Shift are down, which change what the wheel, a tap
+    /// and a selection do.
+    pub const fn hold_keys(&mut self, ctrl: bool, shift: bool) {
+        self.wheel_zooms = ctrl;
+        self.set_select_adds(shift);
+    }
+
+    /// The wheel turned by `(dx, dy)` with the pointer at the surface point.
+    /// The sheet stays put under a stroke in progress.
+    #[sismo::function("canvas::wheel")]
+    pub fn wheel(&mut self, (x, y): (f32, f32), (dx, dy): (f32, f32)) {
+        if self.press.is_some() {
+            return;
+        }
+        if self.wheel_zooms {
+            self.viewport_zoom_at(x, y, (dy * WHEEL_ZOOM).exp());
+        } else if self.select_adds() && dx == 0.0 {
+            self.viewport_pan(dy, 0.0);
+        } else {
+            self.viewport_pan(dx, dy);
+        }
+    }
+
     /// Multiply the current zoom by `factor`, keeping the world point
     /// currently under the surface-pixel cursor `(cx, cy)` pinned.
     /// Scale clamps to `[VIEWPORT_SCALE_MIN, VIEWPORT_SCALE_MAX]`; a
@@ -1008,7 +1041,6 @@ impl Board {
         self.press_abort();
         self.select.selection = None;
         self.text_session = None;
-        self.image_session = None;
         self.text_heights.clear();
         self.touch_text_scene();
         self.undo.clear();
@@ -1288,7 +1320,6 @@ impl Board {
             return false;
         }
         self.end_text_session();
-        self.end_image_session();
         self.forget_word();
         let Some(entry) = self.undo.pop_undo() else {
             return false;
@@ -1324,7 +1355,6 @@ impl Board {
             return false;
         }
         self.end_text_session();
-        self.end_image_session();
         self.forget_word();
         let Some(entry) = self.undo.pop_redo() else {
             return false;
@@ -2550,13 +2580,9 @@ impl Board {
             // Below the eraser's layer: rubbing ink off never cuts images.
             self.pictures.paint(
                 canvas,
-                layer
-                    .images
-                    .iter()
-                    .filter(|image| {
-                        dragged.is_none_or(|(selection, _)| !selection.images.contains(&image.id))
-                    })
-                    .map(|image| self.session_image(image)),
+                layer.images.iter().filter(|image| {
+                    dragged.is_none_or(|(selection, _)| !selection.images.contains(&image.id))
+                }),
                 world,
                 opacity,
                 &self.redraw_handle,
@@ -2728,7 +2754,7 @@ impl Board {
             && !self.is_panning()
             && !matches!(
                 self.input_mode,
-                InputMode::Text | InputMode::Image | InputMode::Lasso
+                InputMode::Text | InputMode::Point | InputMode::Lasso
             )
         {
             sismo::scope!("canvas::paint_pointer");
@@ -2844,494 +2870,6 @@ pub struct SurfaceBounds {
     pub max_y: f32,
 }
 
-/// Freya canvas element wired to a shared [`Board`].
-///
-/// The outer rect owns viewport gestures (wheel zoom + middle-button
-/// drag pan). Pen and stylus input still land on the [`Board`] through
-/// [`crate::pen_pump`] — the freya handlers here operate on the
-/// [`Viewport`] only, so simultaneous pen strokes are untouched.
-/// Long-press dwell before the gesture promotes to "create bookmark".
-/// Matches the home-page long-press feel so touch users get consistent
-/// timing across routes.
-const PIN_LONG_PRESS: std::time::Duration = std::time::Duration::from_millis(550);
-/// Movement slack (surface pixels) before a pending long-press
-/// cancels. Finger / stylus holds emit sub-pixel jitter even when the
-/// user intends a static hold; a strict "any move cancels" rule
-/// would make the pin never land.
-const PIN_LONG_PRESS_SLOP_PX: f32 = 12.0;
-/// Tap radius used to decide whether an initial `pointer_down` lands
-/// on an existing pin — matches `PIN_RADIUS_PX` plus a small comfort
-/// margin so slightly imprecise taps still select the pin.
-pub(crate) const PIN_TAP_RADIUS_PX: f32 = 20.0;
-/// World-space sticky radius used when a new pin is dropped — the
-/// `Board::add_bookmark` resolver snaps to a stroke within this
-/// radius. 40 world units ≈ a thick stroke's half-width at default
-/// zoom; keeps the sticky link forgiving but not grabby.
-const PIN_STICKY_WORLD_RADIUS: f32 = 40.0;
-
-/// Builder for the per-page anchor ref emitted when a long-press pin
-/// lands over an attribution-aware background.
-///
-/// Takes the surface-level page attachment reported by
-/// [`CanvasBackground::locate`] and returns the typed [`SourceRef`] the pin
-/// should carry.
-pub type AnchorSourceRef = Arc<dyn Fn(PageAttachment) -> SourceRef + Send + Sync + 'static>;
-
-/// A long press on the page, as `(world, window)` points: `true` when the
-/// face handled it (a word got selected) and no bookmark should drop.
-pub type TextPressRef = Arc<dyn Fn((f32, f32), (f32, f32)) -> bool + Send + Sync + 'static>;
-
-/// What pressing without moving may turn into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Hold {
-    /// Only a tap: the pen (held still it turns a stroke into a figure) and
-    /// the mouse, which has a second button.
-    Never,
-    /// A finger: held long enough it drops a bookmark.
-    Drops,
-}
-
-/// Press on the canvas that may open or drop a bookmark.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PinPress {
-    x: f32,
-    y: f32,
-    /// The same point in window coordinates.
-    window: (f32, f32),
-    at: std::time::Instant,
-}
-
-/// Long press that drops a bookmark, and tap that opens an existing one.
-///
-/// A press only counts while it stays put: moving past the slop, a second
-/// finger, a pan or a cancel ends it. Opening an existing pin waits for the
-/// lift, so a drag that happens to start on a pin pans the canvas instead
-/// of opening its card.
-#[derive(Clone, Copy)]
-struct PinGesture {
-    press: freya::prelude::State<Option<PinPress>>,
-    selected: freya::prelude::State<Option<crate::ids::BookmarkId>>,
-    body: freya::prelude::State<String>,
-}
-
-impl PinGesture {
-    fn use_gesture(
-        selected: freya::prelude::State<Option<crate::ids::BookmarkId>>,
-        body: freya::prelude::State<String>,
-    ) -> Self {
-        Self {
-            press: freya::prelude::use_state(|| None),
-            selected,
-            body,
-        }
-    }
-
-    /// Start a press at `(x, y)` (surface pixels). With [`Hold::Drops`] the
-    /// pin drops after [`PIN_LONG_PRESS`] unless the press ends first.
-    #[sismo::function("canvas::pin_down")]
-    fn down(
-        mut self,
-        board: &Arc<Mutex<Board>>,
-        (x, y): (f32, f32),
-        window: (f32, f32),
-        hold: Hold,
-        anchor: Option<AnchorSourceRef>,
-        text_press: Option<TextPressRef>,
-    ) {
-        let press = PinPress {
-            x,
-            y,
-            window,
-            at: std::time::Instant::now(),
-        };
-        self.press.set(Some(press));
-        if hold == Hold::Never {
-            return;
-        }
-        let board = Arc::clone(board);
-        freya::prelude::spawn(async move {
-            async_io::Timer::after(PIN_LONG_PRESS).await;
-            // Copied out first: a guard alive across `set` would panic.
-            let current = *self.press.peek();
-            if current == Some(press) {
-                self.press.set(None);
-                // A finger that writes started a dot under the hold.
-                lock(&board).press_abort();
-                self.hold(&board, press, anchor.as_ref(), text_press.as_ref());
-            }
-        });
-    }
-
-    /// The pointer moved to `(x, y)`: past the slop the press is a drag.
-    fn moved(self, x: f32, y: f32) {
-        let current = *self.press.peek();
-        if let Some(press) = current
-            && (x - press.x).hypot(y - press.y) >= PIN_LONG_PRESS_SLOP_PX
-        {
-            self.cancel();
-        }
-    }
-
-    /// Forget the press: second finger, pan, cancelled touch.
-    fn cancel(mut self) {
-        if self.press.peek().is_some() {
-            self.press.set(None);
-        }
-    }
-
-    /// The pointer lifted. A still, short press on a pin opens it.
-    #[sismo::function("canvas::pin_lift")]
-    fn lift(mut self, board: &Arc<Mutex<Board>>) {
-        let Some(press) = *self.press.peek() else {
-            return;
-        };
-        self.press.set(None);
-        let hit = lock(board).bookmark_near_screen(press.x, press.y, PIN_TAP_RADIUS_PX);
-        if let Some(id) = hit {
-            self.open(board, id);
-        }
-    }
-
-    #[sismo::function("canvas::pin_open")]
-    fn open(mut self, board: &Arc<Mutex<Board>>, id: crate::ids::BookmarkId) {
-        let body = lock(board)
-            .doc()
-            .bookmark(id)
-            .map(|bm| bm.body.clone())
-            .unwrap_or_default();
-        self.body.set(body);
-        self.selected.set(Some(id));
-    }
-
-    /// The press was held long enough: open the pin under it, or drop one.
-    #[sismo::function("canvas::pin_hold")]
-    fn hold(
-        mut self,
-        board: &Arc<Mutex<Board>>,
-        press: PinPress,
-        anchor: Option<&AnchorSourceRef>,
-        text_press: Option<&TextPressRef>,
-    ) {
-        let hit = lock(board).bookmark_near_screen(press.x, press.y, PIN_TAP_RADIUS_PX);
-        if let Some(id) = hit {
-            self.open(board, id);
-            return;
-        }
-        if let Some(on_text) = text_press {
-            let world = lock(board).viewport().screen_to_world(press.x, press.y);
-            if on_text(world, press.window) {
-                return;
-            }
-        }
-        let (world, refs) = {
-            let guard = lock(board);
-            let (wx, wy) = guard.viewport().screen_to_world(press.x, press.y);
-            let refs = match anchor {
-                Some(builder)
-                    if guard.background().attribution_mode() == AttributionMode::PerPage =>
-                {
-                    guard
-                        .background()
-                        .locate(wx, wy)
-                        .map(|att| vec![builder(att)])
-                        .unwrap_or_default()
-                }
-                _ => Vec::new(),
-            };
-            drop(guard);
-            (crate::bookmark::WorldPoint::new(wx, wy), refs)
-        };
-        let created_at = crate::format::now();
-        let id =
-            lock(board).add_bookmark_with_refs(world, PIN_STICKY_WORLD_RADIUS, created_at, refs);
-        self.body.set(String::new());
-        self.selected.set(Some(id));
-    }
-}
-
-/// A window or element point as `f32`, the space the board works in.
-#[allow(clippy::cast_possible_truncation)] // window coordinates
-const fn point(at: freya::prelude::CursorPoint) -> (f32, f32) {
-    (at.x as f32, at.y as f32)
-}
-
-/// Pressure a mouse draws with.
-const MOUSE_PRESSURE: u8 = 140;
-
-/// The mouse at a surface point, as an ink sample.
-const fn mouse_sample((x, y): (f32, f32)) -> InkPoint {
-    InkPoint::new(x, y, MOUSE_PRESSURE, 0, 8_000)
-}
-
-/// The input handlers of one drawing surface.
-#[derive(Clone)]
-struct Surface {
-    board: Arc<Mutex<Board>>,
-    /// Window coordinates of the surface's top-left, to compare touches
-    /// with pen samples (which come in window space).
-    origin: freya::prelude::State<(f32, f32)>,
-    id: crate::pen_pump::CanvasSurfaceId,
-    pin: PinGesture,
-    anchor_source: Option<AnchorSourceRef>,
-    text_press: Option<TextPressRef>,
-}
-
-impl Surface {
-    /// The surface was laid out: tell the pen pump where it is.
-    #[sismo::function("canvas::surface_sized")]
-    fn sized(&self, area: Area) {
-        let rect = crate::pen_pump::SurfaceRect {
-            min_x: area.min_x(),
-            min_y: area.min_y(),
-            max_x: area.max_x(),
-            max_y: area.max_y(),
-        };
-        crate::pen_pump::register_canvas_surface(self.id, &self.board, rect);
-        let mut origin = self.origin;
-        origin.set_if_modified((rect.min_x, rect.min_y));
-    }
-
-    /// Scrolling up zooms in around the pointer.
-    #[sismo::function("canvas::surface_wheel")]
-    fn wheel(&self, e: &WheelEventData) {
-        let (x, y) = point(e.element_location);
-        #[allow(clippy::cast_possible_truncation)] // a wheel delta
-        let factor = (-(e.delta_y as f32) * 0.0015).exp();
-        lock(&self.board).viewport_zoom_at(x, y, factor);
-    }
-
-    /// Left uses the tool, middle pans, right drops a bookmark. Not when
-    /// they echo the pen's own contact or button (libinput does so for
-    /// tablets), nor over what floats on the canvas.
-    #[sismo::function("canvas::surface_mouse_down")]
-    fn mouse_down(&self, e: &MouseEventData) {
-        let (gx, gy) = point(e.global_location);
-        if crate::pen_pump::is_pen_near(gx, gy, crate::pen_pump::PEN_TOUCH_FILTER_RADIUS)
-            || crate::ui_mask::contains(gx, gy)
-        {
-            return;
-        }
-        let at = point(e.element_location);
-        match e.button {
-            Some(MouseButton::Left) => {
-                lock(&self.board).press_down(Pointer::Mouse, HeldTool::Own, mouse_sample(at));
-            }
-            Some(MouseButton::Middle) => lock(&self.board).pan_begin(gx, gy),
-            Some(MouseButton::Right) => self.pin.hold(
-                &self.board,
-                PinPress {
-                    x: at.0,
-                    y: at.1,
-                    window: (gx, gy),
-                    at: std::time::Instant::now(),
-                },
-                self.anchor_source.as_ref(),
-                self.text_press.as_ref(),
-            ),
-            _ => {}
-        }
-    }
-
-    /// A touch that is not a finger pointing at something: the pen seen as
-    /// a touch, or the palm resting while the pen is in use.
-    fn is_not_a_finger(&self, (x, y): (f32, f32)) -> bool {
-        let (ox, oy) = *self.origin.peek();
-        if crate::pen_pump::is_pen_near(x + ox, y + oy, crate::pen_pump::PEN_TOUCH_FILTER_RADIUS) {
-            return true;
-        }
-        let palm =
-            crate::settings::SettingsStore::try_get().is_some_and(|s| s.peek().pen.palm_rejection);
-        palm && crate::pen_pump::pen_in_use()
-    }
-
-    /// Touches arrive as global pointer events too; they are handled by
-    /// the touch handlers in element space, so skip them here.
-    #[sismo::function("canvas::surface_global_move")]
-    fn global_move(&self, e: &PointerEventData) {
-        if matches!(e, PointerEventData::Touch(_)) {
-            return;
-        }
-        let (x, y) = point(e.global_location());
-        let mut guard = lock(&self.board);
-        if guard.is_panning() {
-            guard.pan_move(x, y);
-        } else {
-            let (ox, oy) = *self.origin.peek();
-            guard.press_move(Pointer::Mouse, mouse_sample((x - ox, y - oy)));
-        }
-    }
-
-    #[sismo::function("canvas::surface_global_up")]
-    fn global_up(&self, e: &PointerEventData) {
-        if matches!(e, PointerEventData::Touch(_)) {
-            return;
-        }
-        self.pin.lift(&self.board);
-        let (x, y) = point(e.global_location());
-        let (ox, oy) = *self.origin.peek();
-        let mut guard = lock(&self.board);
-        // The mouse's own pan; a finger's ends with the finger.
-        if e.button().is_none_or(|b| b == MouseButton::Middle) {
-            guard.pan_end();
-        }
-        guard.press_up(Pointer::Mouse, (x - ox, y - oy));
-    }
-
-    /// A finger: ignored when it is the pen seen as touch, or the palm
-    /// resting while the pen is in use.
-    #[sismo::function("canvas::surface_touch_start")]
-    fn touch_start(&self, e: &TouchEventData) {
-        let (x, y) = point(e.element_location);
-        if self.is_not_a_finger((x, y)) {
-            return;
-        }
-        let pinching = {
-            let mut guard = lock(&self.board);
-            guard.touch_down(e.finger_id, x, y);
-            guard.is_gesture_active()
-        };
-        if pinching {
-            self.pin.cancel();
-        }
-    }
-
-    #[sismo::function("canvas::surface_touch_move")]
-    fn touch_move(&self, e: &TouchEventData) {
-        let (x, y) = point(e.element_location);
-        // Finger drags do not reach `on_pointer_move`, so a pan ends the
-        // press here.
-        self.pin.moved(x, y);
-        lock(&self.board).touch_move(e.finger_id, x, y);
-    }
-
-    #[sismo::function("canvas::surface_touch_end")]
-    fn touch_end(&self, e: &TouchEventData) {
-        self.pin.lift(&self.board);
-        lock(&self.board).touch_up(e.finger_id);
-    }
-
-    #[sismo::function("canvas::surface_touch_cancel")]
-    fn touch_cancel(&self, e: &TouchEventData) {
-        self.pin.cancel();
-        lock(&self.board).touch_up(e.finger_id);
-    }
-
-    /// The mouse cursor feeds the overlay like pen hover does.
-    #[sismo::function("canvas::surface_pointer_move")]
-    fn pointer_move(&self, e: &PointerEventData) {
-        let (x, y) = point(e.element_location());
-        lock(&self.board).set_pointer(Some((x, y)));
-        self.pin.moved(x, y);
-    }
-
-    #[sismo::function("canvas::surface_pointer_down")]
-    fn pointer_down(&self, e: &PointerEventData) {
-        let (at, window) = (point(e.element_location()), point(e.global_location()));
-        let hold = match e {
-            PointerEventData::Touch(_) if self.is_not_a_finger(at) => Hold::Never,
-            PointerEventData::Touch(_) => Hold::Drops,
-            PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Left) => {
-                Hold::Never
-            }
-            PointerEventData::Mouse(_) => return,
-        };
-        self.pin.down(
-            &self.board,
-            at,
-            window,
-            hold,
-            self.anchor_source.clone(),
-            self.text_press.clone(),
-        );
-    }
-}
-
-#[sismo::function("canvas::drawing_surface")]
-pub fn drawing_surface(
-    board: &Arc<Mutex<Board>>,
-    selected_bookmark: freya::prelude::State<Option<crate::ids::BookmarkId>>,
-    body_buffer: freya::prelude::State<String>,
-    text_editor: crate::canvas_text::TextEditorSlot,
-    item: Option<crate::library::model::ItemId>,
-    anchor_source: Option<AnchorSourceRef>,
-    text_press: Option<TextPressRef>,
-) -> impl IntoElement {
-    // Read once: a background swap remounts the surface.
-    let backdrop = lock(board)
-        .background()
-        .viewport_backdrop()
-        .unwrap_or_else(|| SkColor::from_rgb(250, 250, 248));
-    let backdrop = Color::from_argb(backdrop.a(), backdrop.r(), backdrop.g(), backdrop.b());
-    // Pen settings and reduced motion reach the board here; the read
-    // subscribes, so a change in Settings re-applies them.
-    if let Some(settings) = crate::settings::SettingsStore::try_get() {
-        let pen = settings.read().pen;
-        lock(board).set_beautify_options(beautify::Options {
-            writing: pen.beautify_writing,
-            shapes: pen.snap_shapes,
-            animate: !notin_ui_kit::reduce_motion(),
-        });
-    }
-    // Keyed per mount, so two surfaces of one board (a document open in
-    // two panes) each keep their pen-pump entry.
-    let id = freya::prelude::use_hook(crate::pen_pump::allocate_canvas_surface_id);
-    freya::prelude::use_drop(move || {
-        sismo::scope!("canvas::surface_drop");
-        crate::pen_pump::unregister_canvas_surface(id);
-    });
-    let surface = Surface {
-        board: Arc::clone(board),
-        origin: freya::prelude::use_state(|| (0.0_f32, 0.0_f32)),
-        id,
-        pin: PinGesture::use_gesture(selected_bookmark, body_buffer),
-        anchor_source,
-        text_press,
-    };
-    let on = |handler: fn(&Surface, &PointerEventData)| {
-        let surface = surface.clone();
-        move |e: Event<PointerEventData>| handler(&surface, &e)
-    };
-    let touch = |handler: fn(&Surface, &TouchEventData)| {
-        let surface = surface.clone();
-        move |e: Event<TouchEventData>| handler(&surface, &e)
-    };
-    let leave_board = Arc::clone(board);
-    rect()
-        .width(Size::fill())
-        .height(Size::fill())
-        .background(backdrop)
-        .on_sized({
-            let surface = surface.clone();
-            move |e: Event<SizedEventData>| surface.sized(e.area)
-        })
-        .on_wheel({
-            let surface = surface.clone();
-            move |e: Event<WheelEventData>| surface.wheel(&e)
-        })
-        .on_mouse_down({
-            let surface = surface.clone();
-            move |e: Event<MouseEventData>| surface.mouse_down(&e)
-        })
-        .on_global_pointer_move(on(Surface::global_move))
-        .on_global_pointer_up(on(Surface::global_up))
-        .on_touch_start(touch(Surface::touch_start))
-        .on_touch_move(touch(Surface::touch_move))
-        .on_touch_end(touch(Surface::touch_end))
-        .on_touch_cancel(touch(Surface::touch_cancel))
-        .on_pointer_move(on(Surface::pointer_move))
-        .on_pointer_leave(move |_: Event<PointerEventData>| {
-            lock(&leave_board).set_pointer(None);
-        })
-        .on_pointer_down(on(Surface::pointer_down))
-        // Canvases paint in element-local coordinates, the space pen
-        // samples arrive in; text boxes sit between their layers' passes.
-        .child(crate::canvas_text::CanvasLayers {
-            board: Arc::clone(board),
-            editor: text_editor,
-            item,
-        })
-}
-
 /// Lock the shared board, recovering transparently from mutex
 /// poisoning. Every mutation site is a short vec push with no
 /// panic-prone code — forward progress beats an unactionable error.
@@ -3365,7 +2903,6 @@ impl Board {
         if read_only {
             self.cancel();
             self.end_text_session();
-            self.end_image_session();
         }
         self.notify();
     }

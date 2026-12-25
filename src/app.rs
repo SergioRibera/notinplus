@@ -480,7 +480,6 @@ pub(crate) struct ChromeState {
     /// `canvas_item()` would always be `None` for those mounts.
     pub(crate) active_item: State<Option<ItemId>>,
     pub(crate) selected_bookmark: State<Option<crate::ids::BookmarkId>>,
-    pub(crate) bookmark_body: State<String>,
     /// Editor of the canvas text box under edit, shared by the boxes and
     /// the formatting bar the chrome docks.
     pub(crate) text_editor: crate::canvas_text::TextEditorSlot,
@@ -524,7 +523,6 @@ pub(crate) fn use_chrome_state() -> ChromeState {
         active_board: use_state(|| Option::<Arc<Mutex<Board>>>::None),
         active_item: use_state(|| Option::<ItemId>::None),
         selected_bookmark: use_state(|| Option::<crate::ids::BookmarkId>::None),
-        bookmark_body: use_state(String::new),
         text_editor: crate::canvas_text::TextEditorSlot::use_slot(),
         text_toolbar_area: use_state(Area::default),
         masks: ChromeMasks::use_masks(),
@@ -645,8 +643,6 @@ pub(crate) fn canvas_body(mount: CanvasMount, state: &ChromeState) -> impl IntoE
         .content(Content::Flex)
         .child(drawing_surface(
             &board,
-            state.selected_bookmark,
-            state.bookmark_body,
             state.text_editor,
             mount.item(),
             anchor_source,
@@ -673,6 +669,7 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
     let mut active_setter = state.active_board;
     let mut active_item_setter = state.active_item;
     let ink = state.ink;
+    let mut selected = state.selected_bookmark;
 
     let board = Arc::new(Mutex::new(Board::default()));
     let window = Platform::get().current_window();
@@ -717,7 +714,8 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
     // the prefs apply so overlays open on the correct preset / size
     // / mode on first paint.
     {
-        ink.sync(&lock(&board));
+        let seen = crate::ink::InkSnapshot::of(&lock(&board));
+        ink.show(seen);
     }
     spawn_prefs_worker(Arc::clone(&board), prefs_rx);
     let sync_board = Arc::clone(&board);
@@ -726,11 +724,18 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
         while rx.recv_async().await.is_ok() {
             sismo::scope!("app::redraw_sync");
             window.request_redraw();
-            let refusal = {
+            let (seen, refusal, asked) = {
                 let mut board = lock(&sync_board);
-                ink.sync(&board);
-                board.take_refusal()
+                (
+                    crate::ink::InkSnapshot::of(&board),
+                    board.take_refusal(),
+                    board.take_asked_point(),
+                )
             };
+            ink.show(seen);
+            if asked.is_some() {
+                selected.set(asked);
+            }
             if let Some(refusal) = refusal {
                 warning = Some(explain_refusal(&sync_board, &refusal, warning));
             }
@@ -800,7 +805,8 @@ fn explain_refusal(
 /// kept separate so the fresh init path never pays the extra
 /// zoom-signal write when the chrome state is one it already seeded.
 fn seed_chrome_from_board(board: &Arc<Mutex<Board>>, state: &mut ChromeState, mount: CanvasMount) {
-    state.ink.sync(&lock(board));
+    let seen = crate::ink::InkSnapshot::of(&lock(board));
+    state.ink.show(seen);
     state.active_board.set(Some(Arc::clone(board)));
     state.active_item.set(mount.item());
 }
@@ -819,9 +825,7 @@ pub(crate) fn canvas_chrome(
     let Some(board) = state.active_board.read().clone() else {
         return rect();
     };
-    // Text and image bars never show together: one per tool.
-    let bar_shown = state.text_editor.editing.read().is_some()
-        || *state.ink.tool.read() == crate::ink::Tool::Image;
+    let bar_shown = state.text_editor.editing.read().is_some();
     let lift = pad.bottom
         + if bar_shown {
             state.text_toolbar_area.read().height()
@@ -843,6 +847,7 @@ pub(crate) fn canvas_chrome(
         })
         .child(crate::ink::Chrome {
             board: Arc::clone(&board),
+            item: *state.active_item.read(),
             state: state.ink,
             dock_mask: state.masks.palette,
             zoom_mask: state.masks.zoom,
@@ -865,14 +870,6 @@ pub(crate) fn canvas_chrome(
             state.text_toolbar_area,
             pad,
         ))
-        .child(crate::canvas_text::ImageBar {
-            board: Arc::clone(&board),
-            item: *state.active_item.read(),
-            tool: state.ink.tool,
-            editor: state.text_editor,
-            area: state.text_toolbar_area,
-            pad,
-        })
 }
 
 /// Run `fire` on the board once it has been idle for `wait` since the

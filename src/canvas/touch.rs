@@ -203,6 +203,24 @@ impl Board {
         }
     }
 
+    /// The system took finger `id` away: whatever it was doing is dropped.
+    #[sismo::function("touch::cancel")]
+    pub fn touch_cancel(&mut self, id: u64) {
+        self.text_press_cancel();
+        self.touch.forget();
+        self.press_cancel(Pointer::Finger(id));
+        self.touch_up(id);
+    }
+
+    /// Whatever is down stops doing anything until it lifts.
+    pub fn drop_contacts(&mut self) {
+        self.press_abort();
+        self.text_press_cancel();
+        self.touch.forget();
+        self.touch_pan_finger = None;
+        self.pan_end();
+    }
+
     /// The last of several fingers lifted: a short, still touch of two
     /// undoes, and of three redoes.
     #[sismo::function("touch::contact_ended")]

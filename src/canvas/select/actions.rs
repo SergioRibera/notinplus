@@ -6,7 +6,7 @@ use notin_beautify::{Context, Outcome, Pt, StrokeShape, beautify_all};
 use super::Selection;
 use super::reshape::Reshape;
 use crate::brush::Stroke;
-use crate::canvas::{Board, Step};
+use crate::canvas::Board;
 use crate::doc_op::DocOp;
 use crate::ids::StrokeId;
 use crate::image_box::ImageBoxId;
@@ -123,61 +123,114 @@ impl Board {
         self.apply_ops_as_one(ops);
     }
 
-    /// Layer every selected item can go to, one `step` away from its own:
-    /// the nearest visible, unlocked layer that way.
-    fn layer_for_step(&self, from: u32, step: Step) -> Option<u32> {
-        let mut at = from;
-        loop {
-            at = self.layer_beside(at, step)?;
-            let layer = self.doc.layer(at)?;
-            if layer.visible && !layer.locked {
-                return Some(at);
-            }
-        }
+    /// Whether everything selected can go to other layers, and which ones
+    /// (id and name, top first).
+    #[must_use]
+    pub fn layers_to_move_to(&self) -> Vec<(u32, String)> {
+        let Some(selection) = &self.select.selection else {
+            return Vec::new();
+        };
+        let holds_all = |id: u32| {
+            self.doc.layer(id).is_some_and(|layer| {
+                selection
+                    .strokes
+                    .iter()
+                    .all(|s| self.stroke_index.get(s).is_some_and(|(at, _)| *at == id))
+                    && selection
+                        .texts
+                        .iter()
+                        .all(|t| layer.texts.iter().any(|text| text.id == *t))
+                    && selection
+                        .images
+                        .iter()
+                        .all(|i| layer.images.iter().any(|image| image.id == *i))
+            })
+        };
+        self.doc
+            .layers
+            .iter()
+            .rev()
+            .filter(|layer| layer.visible && !layer.locked && !holds_all(layer.id))
+            .map(|layer| (layer.id, layer.name.clone()))
+            .collect()
     }
 
-    /// Send each selected item to the next layer `step` from its own
-    /// (skipping hidden and locked ones), as one undo step. It lands on top
-    /// of what that layer already holds. Items with nowhere to go stay.
-    /// `false` when nothing moved.
-    #[sismo::function("select::step_layer")]
-    pub fn selection_step_layer(&mut self, step: Step) -> bool {
+    /// Send the selection to `layer_id`, on top of what it holds, as one
+    /// undo step.
+    #[sismo::function("select::to_layer")]
+    pub fn selection_to_layer(&mut self, layer_id: u32) {
         let Some(selection) = self.select.selection.clone() else {
-            return false;
+            return;
         };
         let mut ops = Vec::new();
-        for id in &selection.strokes {
-            if let Some((from, stroke)) = self.doc.locate_stroke(*id)
-                && let Some(layer_id) = self.layer_for_step(from, step)
-            {
-                ops.push(DocOp::RemoveStroke { id: *id });
-                ops.push(DocOp::PushStroke { layer_id, stroke });
-            }
+        for stroke in self
+            .doc
+            .strokes()
+            .filter(|s| selection.strokes.contains(&s.id))
+        {
+            ops.push(DocOp::RemoveStroke { id: stroke.id });
+            ops.push(DocOp::PushStroke {
+                layer_id,
+                stroke: stroke.clone(),
+            });
         }
-        for id in &selection.texts {
-            if let Some((from, text)) = self.doc.locate_text(*id)
-                && let Some(layer_id) = self.layer_for_step(from, step)
-            {
-                let text = text.clone();
-                ops.push(DocOp::DeleteText { id: *id });
-                ops.push(DocOp::AddText { layer_id, text });
-            }
+        for text in selection.texts.iter().filter_map(|id| self.doc.text(*id)) {
+            ops.push(DocOp::DeleteText { id: text.id });
+            ops.push(DocOp::AddText {
+                layer_id,
+                text: text.clone(),
+            });
         }
-        for id in &selection.images {
-            if let Some((from, image)) = self.doc.locate_image(*id)
-                && let Some(layer_id) = self.layer_for_step(from, step)
-            {
-                let image = image.clone();
-                ops.push(DocOp::DeleteImage { id: *id });
-                ops.push(DocOp::AddImage { layer_id, image });
-            }
-        }
-        if ops.is_empty() {
-            return false;
+        for image in selection.images.iter().filter_map(|id| self.doc.image(*id)) {
+            ops.push(DocOp::DeleteImage { id: image.id });
+            ops.push(DocOp::AddImage {
+                layer_id,
+                image: image.clone(),
+            });
         }
         self.apply_ops_as_one(ops);
-        self.notify();
-        true
+        self.set_selection(selection);
+    }
+
+    /// Where the picture selected alone was taken from, if anywhere.
+    #[must_use]
+    pub fn selected_picture_source(&self) -> Option<String> {
+        let selection = self.select.selection.as_ref()?;
+        let [image] = selection.images.as_slice() else {
+            return None;
+        };
+        (selection.len() == 1)
+            .then(|| self.doc.image(*image)?.source.clone())
+            .flatten()
+    }
+
+    /// The colour everything selected shares, if any.
+    #[must_use]
+    pub fn selection_color(&self) -> Option<[u8; 4]> {
+        let selection = self.select.selection.as_ref()?;
+        let strokes = selection
+            .strokes
+            .iter()
+            .filter_map(|id| Some(self.stroke(*id)?.color));
+        let texts = selection
+            .texts
+            .iter()
+            .filter_map(|id| self.doc.text(*id)?.custom_color());
+        let mut colors = strokes.chain(texts);
+        let first = colors.next()?;
+        colors.all(|color| color == first).then_some(first)
+    }
+
+    /// Whether beautifying would find handwriting in the selection.
+    #[must_use]
+    pub fn selection_has_writing(&self) -> bool {
+        self.select.selection.as_ref().is_some_and(|s| {
+            s.strokes.iter().filter_map(|id| self.stroke(*id)).any(|s| {
+                self.doc
+                    .preset(s.brush)
+                    .is_some_and(|p| crate::canvas::beautify::writes(p.kind))
+            })
+        })
     }
 
     /// Beautify the selected ink: handwriting is corrected word by word
@@ -425,7 +478,7 @@ mod tests {
         board.set_session_markdown("hola");
         board.end_text_session();
         assert!(board.add_image_at_view_center("a.png", (20, 20)));
-        board.end_image_session();
+        board.clear_selection();
         let top = board.add_layer();
         (board, bottom, top)
     }
@@ -466,31 +519,39 @@ mod tests {
     }
 
     #[test]
-    fn selection_goes_up_and_down_a_layer_as_one_step() {
+    fn a_selection_changes_layer_as_one_step() {
         let (mut board, bottom, top) = mixed_board();
         board.set_input_mode(InputMode::Lasso);
         lasso(&mut board, &SQUARE);
         let depth = board.undo_depth();
 
-        assert!(!board.selection_step_layer(crate::canvas::Step::Down));
-        assert!(board.selection_step_layer(crate::canvas::Step::Up));
+        let others: Vec<u32> = board
+            .layers_to_move_to()
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(others, [top]);
+        board.selection_to_layer(top);
         assert_eq!(holder(&board), (Some(top), Some(top), Some(top)));
         assert_eq!(board.undo_depth(), depth + 1);
-        assert!(!board.selection_step_layer(crate::canvas::Step::Up));
+        assert_eq!(board.selection().map(super::Selection::len), Some(3));
 
         assert!(board.undo());
         assert_eq!(holder(&board), (Some(bottom), Some(bottom), Some(bottom)));
     }
 
     #[test]
-    fn locked_layers_are_skipped() {
-        let (mut board, bottom, middle) = mixed_board();
+    fn locked_layers_are_not_offered() {
+        let (mut board, _, middle) = mixed_board();
         let top = board.add_layer();
         board.set_layer_locked(middle, true);
         board.set_input_mode(InputMode::Lasso);
         lasso(&mut board, &SQUARE);
-        assert!(board.selection_step_layer(crate::canvas::Step::Up));
-        assert_ne!(holder(&board).0, Some(bottom));
-        assert_eq!(holder(&board), (Some(top), Some(top), Some(top)));
+        let others: Vec<u32> = board
+            .layers_to_move_to()
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(others, [top]);
     }
 }

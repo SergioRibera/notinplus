@@ -164,14 +164,13 @@ impl Reshape {
         if det.abs() < f32::EPSILON {
             return None;
         }
-        let (a, b, c, d) = (m.d / det, -m.b / det, -m.c / det, m.a / det);
         Some(Affine {
-            a,
-            b,
-            c,
-            d,
-            tx: -a.mul_add(m.tx, c * m.ty),
-            ty: -b.mul_add(m.tx, d * m.ty),
+            a: m.d / det,
+            b: -m.b / det,
+            c: -m.c / det,
+            d: m.a / det,
+            tx: m.c.mul_add(m.ty, -(m.d * m.tx)) / det,
+            ty: m.b.mul_add(m.tx, -(m.a * m.ty)) / det,
         })
     }
 }

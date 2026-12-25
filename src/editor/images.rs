@@ -292,6 +292,16 @@ impl ItemImages {
         self.store(picked.bytes).await.map(Some)
     }
 
+    /// Bytes of the picture stored as `name`.
+    #[allow(clippy::future_not_send, reason = "runs on the UI executor")]
+    #[sismo::function("images::read")]
+    pub(crate) async fn read(&self, name: &str) -> Result<Vec<u8>, ImageError> {
+        let Some(Source::File(path)) = self.resolve(&format!("{ASSETS_DIR}/{name}")) else {
+            return Err(ImageError::Unsupported);
+        };
+        off_thread(move || Ok(std::fs::read(path)?)).await
+    }
+
     /// Clean `raw` off the UI thread and store it in the item.
     #[allow(clippy::future_not_send, reason = "runs on the UI executor")]
     #[sismo::function("images::store")]

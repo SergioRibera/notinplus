@@ -2,7 +2,10 @@
 //! what is selected moves, grows and turns by its box.
 
 mod actions;
+mod clip;
 mod reshape;
+
+pub use clip::Clip;
 
 use std::time::{Duration, Instant};
 
@@ -71,6 +74,14 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// One picture alone; its bounds are found when it is selected.
+    pub(super) fn picture(id: ImageBoxId) -> Self {
+        Self {
+            images: vec![id],
+            ..Self::default()
+        }
+    }
+
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.strokes.is_empty() && self.texts.is_empty() && self.images.is_empty()
@@ -152,6 +163,9 @@ pub(super) struct SelectState {
     /// Theme accent the loop and box are drawn in, once the host set it.
     accent: Option<SkColor>,
 }
+
+/// Room left around what a view is made to hold (surface pixels).
+const VIEW_MARGIN: f32 = 72.0;
 
 /// Even-odd point in polygon.
 fn inside(polygon: &[(f32, f32)], (x, y): (f32, f32)) -> bool {
@@ -463,6 +477,11 @@ impl Board {
         self.set_selection(selection);
     }
 
+    /// Whether taps and loops add to the selection: Shift is down.
+    pub(super) const fn select_adds(&self) -> bool {
+        self.select.adding
+    }
+
     /// Whether this tap follows another one there. Keeps it for the next.
     pub(super) fn is_second_tap(&mut self, sx: f32, sy: f32) -> bool {
         let now = Instant::now();
@@ -754,6 +773,46 @@ impl Board {
             .fold(None, |acc, b| Some(union(acc, b)))
     }
 
+    /// Whether nothing visible is drawn, written or placed.
+    #[must_use]
+    pub fn is_blank(&self) -> bool {
+        self.doc
+            .layers
+            .iter()
+            .filter(|l| l.visible)
+            .all(|l| l.strokes.is_empty() && l.texts.is_empty() && l.images.is_empty())
+    }
+
+    /// The view that holds everything on the visible layers; `None` when
+    /// there is nothing.
+    #[must_use]
+    #[sismo::function("select::view_of_all")]
+    pub fn view_of_all(&self) -> Option<super::Viewport> {
+        let mut all = Selection::default();
+        for layer in self.doc.layers.iter().filter(|l| l.visible) {
+            all.strokes.extend(layer.strokes.iter().map(|s| s.id));
+            all.texts.extend(layer.texts.iter().map(|t| t.id));
+            all.images.extend(layer.images.iter().map(|i| i.id));
+        }
+        self.view_of(self.bounds_of(&all)?)
+    }
+
+    /// The view that holds the selection.
+    #[must_use]
+    pub fn view_of_selection(&self) -> Option<super::Viewport> {
+        self.view_of(self.select.selection.as_ref()?.bounds)
+    }
+
+    /// The view with the world box in the middle, as big as it fits up to
+    /// its real size.
+    #[must_use]
+    pub fn view_of(&self, (x0, y0, x1, y1): Bounds) -> Option<super::Viewport> {
+        let (sw, sh) = self.last_surface_size;
+        let fit = |room: f32, size: f32| VIEW_MARGIN.mul_add(-2.0, room).max(1.0) / size.max(1.0);
+        let scale = fit(sw, x1 - x0).min(fit(sh, y1 - y0)).min(1.0);
+        self.view_at(f32::midpoint(x0, x1), f32::midpoint(y0, y1), scale)
+    }
+
     /// Whether the selection is being moved, scaled or turned.
     #[must_use]
     pub fn dragging_selection(&self) -> bool {
@@ -838,8 +897,8 @@ impl Board {
         let (vx, vy) = (-uy, ux);
         let push = |(x, y): (f32, f32), across: f32, down: f32| {
             (
-                (across * ux + down * vx).mul_add(BOX_PAD, x),
-                (across * uy + down * vy).mul_add(BOX_PAD, y),
+                across.mul_add(ux, down * vx).mul_add(BOX_PAD, x),
+                across.mul_add(uy, down * vy).mul_add(BOX_PAD, y),
             )
         };
         let [a, b, c, d] = [

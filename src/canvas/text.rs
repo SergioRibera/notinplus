@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::select::Item;
 use super::{Board, InputMode};
 use crate::doc_op::DocOp;
-use crate::image_box::{ImageBox, ImageBoxId};
+use crate::image_box::ImageBox;
 use crate::text_box::{TEXT_FALLBACK_HEIGHT, TEXT_MIN_WIDTH, TextBox, TextBoxId, TextFrame};
 
 /// Longest press that still counts as a tap.
@@ -90,15 +90,11 @@ pub struct TextScene {
     pub layers: Vec<TextLayerView>,
     /// Box under edit, if any.
     pub editing: Option<TextBoxId>,
-    /// Image selected for moving, resizing or rotating, if any.
-    pub selected_image: Option<ImageBoxId>,
     /// Total layer count, so paint passes can cover the layers above the
     /// last one with text.
     pub layer_count: usize,
     /// Board is in [`InputMode::Text`]: boxes show their bounds.
     pub text_mode: bool,
-    /// Board is in [`InputMode::Image`]: images show their bounds.
-    pub image_mode: bool,
 }
 
 impl TextScene {
@@ -186,11 +182,7 @@ impl Board {
                 {
                     texts.push(scene_text(&s.current));
                 }
-                let images: Vec<ImageBox> = layer
-                    .images
-                    .iter()
-                    .map(|image| self.session_image(image).clone())
-                    .collect();
+                let images = layer.images.clone();
                 (!texts.is_empty() || !images.is_empty()).then(|| TextLayerView {
                     index,
                     opacity: layer.opacity.clamp(0.0, 1.0),
@@ -202,10 +194,8 @@ impl Board {
         TextScene {
             layers,
             editing: session.map(|s| s.current.id),
-            selected_image: self.image_session().map(|image| image.id),
             layer_count: self.doc.layers.len(),
             text_mode: self.input_mode == InputMode::Text,
-            image_mode: self.input_mode == InputMode::Image,
         }
     }
 
@@ -241,7 +231,7 @@ impl Board {
 
     /// Topmost box under the world point, on a visible and unlocked layer.
     #[sismo::function("canvas_text::editable_at")]
-    fn editable_text_at(&self, wx: f32, wy: f32) -> Option<TextBoxId> {
+    pub(super) fn editable_text_at(&self, wx: f32, wy: f32) -> Option<TextBoxId> {
         self.doc
             .layers
             .iter()
@@ -347,9 +337,8 @@ impl Board {
             self.begin_text_edit(id);
             return true;
         }
-        let figure = match self.item_at(wx, wy) {
-            Some(Item::Stroke(id)) => id,
-            _ => return false,
+        let Some(Item::Stroke(figure)) = self.item_at(wx, wy) else {
+            return false;
         };
         let Some(b) = self.figure_box(figure) else {
             return false;
@@ -446,6 +435,10 @@ impl Board {
         };
         if session.current.frame == frame {
             return;
+        }
+        if session.current.frame.y.to_bits() != frame.y.to_bits() {
+            // Moved by hand: it no longer keeps to the middle.
+            session.middle = None;
         }
         session.current.frame = frame;
         self.touch_text_scene();
@@ -564,22 +557,37 @@ impl Board {
         self.tap = None;
     }
 
+    /// Finish the tracked press: where it landed, when it was a tap.
+    pub(super) fn end_tap(&mut self, sx: f32, sy: f32) -> Option<(f32, f32)> {
+        let mut tap = self.tap.take()?;
+        tap.update(sx, sy);
+        tap.is_tap().then_some(tap.start)
+    }
+
+    /// Whether there is a text to edit under the surface point.
+    pub(super) fn text_at_screen(&self, sx: f32, sy: f32) -> bool {
+        let (wx, wy) = self.viewport.screen_to_world(sx, sy);
+        self.editable_text_at(wx, wy).is_some()
+    }
+
     /// Finish the tracked press: when it was a tap, do what a tap of the
     /// tool in hand does. With any tool, a double tap on text edits it.
     #[sismo::function("canvas_text::press_up")]
     pub fn text_press_up(&mut self, sx: f32, sy: f32) {
-        let Some(mut tap) = self.tap.take() else {
+        let Some(at) = self.end_tap(sx, sy) else {
             return;
         };
-        tap.update(sx, sy);
-        if !tap.is_tap() {
+        if self.input_mode != InputMode::Select && self.ask_for_point_at(at) {
             return;
         }
         match self.input_mode {
-            InputMode::Text => self.text_tap(tap.start.0, tap.start.1),
-            InputMode::Image => self.image_tap(tap.start.0, tap.start.1),
+            InputMode::Point => {
+                let world = self.viewport.screen_to_world(at.0, at.1);
+                self.drop_point(world);
+            }
+            InputMode::Text => self.text_tap(at.0, at.1),
             InputMode::Lasso | InputMode::Draw | InputMode::Pan => {
-                let (sx, sy) = tap.start;
+                let (sx, sy) = at;
                 if self.on_text_session(sx, sy) {
                     return;
                 }

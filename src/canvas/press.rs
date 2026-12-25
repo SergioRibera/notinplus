@@ -7,7 +7,8 @@
 //! mouse press or a touch, and whichever of the two arrived first must not
 //! leave a second stroke behind.
 
-use super::{Board, InputMode, PIN_TAP_RADIUS_PX};
+use super::point::TAP_RADIUS;
+use super::{Board, InputMode};
 use crate::brush::{BrushKind, BrushPreset, InkPoint};
 use crate::pen_pump::PEN_TOUCH_FILTER_RADIUS;
 
@@ -35,8 +36,10 @@ pub enum HeldTool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Ink,
+    /// Ink that a tap takes back: there is a point or a text under it.
+    InkOrTap,
     Pan,
-    /// A tap of the text and image tools.
+    /// A tap of the text and point tools.
     Tap,
     Lasso,
     /// Someone else handles it: a point to open, the PDF text overlay.
@@ -113,6 +116,11 @@ impl Board {
                 self.clear_selection();
                 self.begin_screen(point);
             }
+            Action::InkOrTap => {
+                self.clear_selection();
+                self.begin_screen(point);
+                self.text_press_down(point.x, point.y);
+            }
             Action::Pan => self.pan_begin(point.x, point.y),
             Action::Tap => self.text_press_down(point.x, point.y),
             Action::Lasso => self.lasso_down(point.x, point.y),
@@ -128,6 +136,10 @@ impl Board {
         };
         match press.action {
             Action::Ink => self.extend_screen(point),
+            Action::InkOrTap => {
+                self.text_press_move(point.x, point.y);
+                self.extend_screen(point);
+            }
             Action::Pan => self.pan_move(point.x, point.y),
             Action::Tap => self.text_press_move(point.x, point.y),
             Action::Lasso => self.lasso_move(point.x, point.y),
@@ -144,6 +156,9 @@ impl Board {
         if press.action == Action::Tap {
             self.press = None;
             self.text_press_up(x, y);
+            self.put_back(press.own);
+        } else if press.action == Action::InkOrTap && self.ink_was_a_tap(x, y) {
+            self.press = None;
             self.put_back(press.own);
         } else {
             self.finish_press(press);
@@ -167,6 +182,10 @@ impl Board {
         };
         match press.action {
             Action::Ink => self.cancel(),
+            Action::InkOrTap => {
+                self.text_press_cancel();
+                self.cancel();
+            }
             Action::Pan => self.pan_end(),
             Action::Tap => self.text_press_cancel(),
             Action::Lasso => self.lasso_cancel(),
@@ -179,8 +198,9 @@ impl Board {
     /// keeps them all, the rest only need the last one.
     #[must_use]
     pub fn press_inks(&self, pointer: Pointer) -> bool {
-        self.press
-            .is_some_and(|p| p.pointer == pointer && p.action == Action::Ink)
+        self.press.is_some_and(|p| {
+            p.pointer == pointer && matches!(p.action, Action::Ink | Action::InkOrTap)
+        })
     }
 
     /// Who owns the press in progress.
@@ -200,6 +220,10 @@ impl Board {
         self.press = None;
         match press.action {
             Action::Ink => self.end(),
+            Action::InkOrTap => {
+                self.text_press_cancel();
+                self.end();
+            }
             Action::Pan => self.pan_end(),
             Action::Tap => self.text_press_cancel(),
             Action::Lasso => self.lasso_up(),
@@ -212,23 +236,54 @@ impl Board {
         if self.touch.pans_on_hold() && !matches!(pointer, Pointer::Finger(_)) {
             return Action::Pan;
         }
+        let on_point = self.bookmark_near_screen(x, y, TAP_RADIUS).is_some();
         match self.input_mode {
+            InputMode::Lasso if on_point && !self.selection_hit(x, y) => Action::Tap,
             InputMode::Lasso => Action::Lasso,
-            InputMode::Text | InputMode::Image => Action::Tap,
+            InputMode::Text | InputMode::Point => Action::Tap,
             InputMode::Select if matches!(pointer, Pointer::Finger(_)) => Action::Ink,
             InputMode::Select => Action::Nothing,
             InputMode::Pan if !matches!(pointer, Pointer::Finger(_)) => Action::Pan,
             InputMode::Draw | InputMode::Pan => {
                 if self.selection_hit(x, y) {
                     Action::Lasso
-                } else if self.bookmark_near_screen(x, y, PIN_TAP_RADIUS_PX).is_some() {
-                    // A tap on a point opens it; it must not ink a dot.
-                    Action::Nothing
+                } else if on_point || (pointer != Pointer::Pen && self.text_at_screen(x, y)) {
+                    Action::InkOrTap
                 } else {
                     Action::Ink
                 }
             }
         }
+    }
+
+    /// The press that lifts at `(x, y)` inked a dot, but it was a tap: on a
+    /// point it opens it, and a second one on a text edits it. The dots of
+    /// both go.
+    fn ink_was_a_tap(&mut self, x: f32, y: f32) -> bool {
+        let Some(at) = self.end_tap(x, y) else {
+            return false;
+        };
+        if self.ask_for_point_at(at) {
+            self.cancel();
+            return true;
+        }
+        let second = self.is_second_tap(at.0, at.1);
+        if !second {
+            // This dot may be the first of two.
+            let depth = self.undo_depth();
+            self.end();
+            self.dotted = (self.undo_depth() > depth).then(|| self.undo_depth());
+            return true;
+        }
+        self.cancel();
+        if self.dotted.take() == Some(self.undo_depth()) {
+            self.undo();
+        }
+        let (wx, wy) = self.viewport.screen_to_world(at.0, at.1);
+        if let Some(id) = self.editable_text_at(wx, wy) {
+            self.begin_text_edit(id);
+        }
+        true
     }
 
     /// Touches that are the pen seen twice, or that would keep it from
@@ -255,7 +310,6 @@ impl Board {
             return None;
         }
         self.end_text_session();
-        self.end_image_session();
         if held == HeldTool::Select {
             self.take_back_shortcut();
         }

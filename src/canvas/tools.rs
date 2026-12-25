@@ -19,6 +19,13 @@ const fn colour_slot(kind: BrushKind) -> Option<BrushKind> {
     }
 }
 
+/// Brushes the buttons that hold several go back to.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct LastUsed {
+    writing: Option<BrushPreset>,
+    shape: Option<BrushPreset>,
+}
+
 /// The tool in use before the stylus shortcut changed it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BeforeShortcut {
@@ -54,6 +61,34 @@ impl Board {
             .collect();
     }
 
+    /// The brush writing goes on with: the last one of the three used.
+    #[must_use]
+    pub const fn writing_brush(&self) -> BrushPreset {
+        match self.last_used.writing {
+            Some(preset) => preset,
+            None => BrushPreset::pen(),
+        }
+    }
+
+    /// The last figure drawn.
+    #[must_use]
+    pub fn shape_brush(&self) -> BrushPreset {
+        self.last_used
+            .shape
+            .unwrap_or_else(|| BrushPreset::shape(ShapeMode::Line))
+    }
+
+    /// Keep `preset` as the one its button goes back to.
+    pub(super) const fn remember_brush(&mut self, preset: BrushPreset) {
+        match preset.kind {
+            BrushKind::Pen | BrushKind::Pencil | BrushKind::Marker | BrushKind::Custom(_) => {
+                self.last_used.writing = Some(preset);
+            }
+            BrushKind::Shape(_) => self.last_used.shape = Some(preset),
+            BrushKind::Highlighter | BrushKind::Eraser => {}
+        }
+    }
+
     /// Switch to `preset`, remembering the tool it replaces so the
     /// stylus shortcut can come back to it. Leaves lasso and text.
     #[sismo::function("tools::choose_preset")]
@@ -67,7 +102,7 @@ impl Board {
         self.set_current_preset(preset);
         if matches!(
             self.input_mode(),
-            InputMode::Lasso | InputMode::Text | InputMode::Image
+            InputMode::Lasso | InputMode::Text | InputMode::Point
         ) {
             self.set_input_mode(InputMode::Draw);
         }
