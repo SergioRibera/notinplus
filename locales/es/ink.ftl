@@ -3,7 +3,7 @@
 
 ink-tool-pen = Pluma
 ink-tool-pencil = Lápiz
-ink-tool-marker = Marcador
+ink-tool-marker = Rotulador
 ink-tool-highlighter = Resaltador
 ink-tool-eraser = Goma
 ink-tool-shapes = Formas
@@ -37,8 +37,6 @@ ink-shape-arrow = Flecha
 ink-shape-rect = Rect.
 ink-shape-circle = Círculo
 ink-shape-triangle = Triángulo
-ink-lasso-move = Mover
-ink-lasso-move-hint = Arrastra la selección para moverla
 ink-lasso-duplicate = Duplicar
 ink-lasso-beautify = Embellecer
 ink-lasso-original = Original
@@ -60,4 +58,16 @@ ink-layer-name = Nombre
 ink-layer-up = Subir capa
 ink-layer-down = Bajar capa
 ink-layer-hint = La capa elegida recibe lo que escribes.
-ink-bookmark = Marcador
+ink-bookmark = Punto
+
+## An edit on a layer that takes none (src/app.rs).
+# What a layer is called; new ones are "Capa 1".
+ink-layer = Capa
+# $layer: a layer the person named.
+ink-layer-named = La capa { $layer }
+# $layer: "Capa 1", or ink-layer-named.
+ink-layer-hidden = { $layer } está oculta
+ink-layer-show = Mostrar
+# $layer: "Capa 1", or ink-layer-named.
+ink-layer-locked = { $layer } está bloqueada
+ink-layer-unlock = Desbloquear

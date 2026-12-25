@@ -58,6 +58,18 @@ impl Persisted for Prefs {
     const FILE: &'static str = "prefs.bin";
 }
 
+/// The last colour picked for each tool. A record of its own: [`Prefs`] is
+/// read by position and older versions know nothing of these.
+#[istmo::message]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolColors {
+    pub colors: Vec<(BrushKind, [u8; 4])>,
+}
+
+impl Persisted for ToolColors {
+    const FILE: &'static str = "tool-colors.v1.bin";
+}
+
 impl Prefs {
     #[must_use]
     pub const fn input_mode(&self) -> InputMode {
@@ -209,6 +221,22 @@ fn write_atomic(dest: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_colours_come_back_and_leave_the_prefs_alone() {
+        let colors = ToolColors {
+            colors: vec![
+                (BrushKind::Pen, [1, 2, 3, 255]),
+                (BrushKind::Highlighter, [4, 5, 6, 255]),
+            ],
+        };
+        let bytes = notin_plugin::encode(&colors).expect("encode");
+        assert_eq!(
+            notin_plugin::decode::<ToolColors>(&bytes).expect("decode"),
+            colors
+        );
+        assert_ne!(Prefs::FILE, ToolColors::FILE);
+    }
 
     #[test]
     fn views_saved_before_the_text_colour_still_load() {

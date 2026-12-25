@@ -132,14 +132,9 @@ impl Board {
         if self.is_read_only() || sw <= 0.0 || sh <= 0.0 || self.viewport.scale <= 0.0 {
             return false;
         }
-        let layer_id = self.doc.active_layer;
-        if !self
-            .doc
-            .layer(layer_id)
-            .is_some_and(|layer| layer.visible && !layer.locked)
-        {
+        let Some(layer_id) = self.layer_to_edit() else {
             return false;
-        }
+        };
         let cx = sw.mul_add(0.5, -self.viewport.tx) / self.viewport.scale;
         let cy = sh.mul_add(0.5, -self.viewport.ty) / self.viewport.scale;
         let image = ImageBox::centred(asset, natural, cx, cy);
@@ -169,14 +164,9 @@ impl Board {
         {
             return false;
         }
-        let layer_id = self.doc.active_layer;
-        if !self
-            .doc
-            .layer(layer_id)
-            .is_some_and(|layer| layer.visible && !layer.locked)
-        {
+        let Some(layer_id) = self.layer_to_edit() else {
             return false;
-        }
+        };
         let cx = sw.mul_add(0.5, -self.viewport.tx) / self.viewport.scale;
         let cy = sh.mul_add(0.5, -self.viewport.ty) / self.viewport.scale;
         let ops = ImageBox::column(assets, source, cx, cy)

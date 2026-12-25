@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use flume::{Receiver, Sender};
 use istmo::{StreamItem, TypedStream};
-use istmo_pen::{PenClient, PenConfig, PenEvent, PenHoverEvent, PenSample};
+use istmo_pen::{PenClient, PenConfig, PenEvent, PenHoverEvent, PenSample, PenToolKind};
 
 use crate::brush::InkPoint;
-use crate::canvas::{Board, InputMode, PIN_TAP_RADIUS_PX};
+use crate::canvas::{Board, HeldTool, Pointer};
 
 /// Latest known pen-hover sample published by the backend.
 ///
@@ -410,6 +410,16 @@ fn local_point(sample: &PenSample, rect: SurfaceRect, dt_us: u16) -> InkPoint {
     point
 }
 
+/// The tool the pen asks for by itself: its eraser end erases and a side
+/// button held while it lands selects.
+const fn held_tool(sample: &PenSample) -> HeldTool {
+    match sample.tool_kind {
+        PenToolKind::Eraser => HeldTool::Eraser,
+        _ if sample.buttons != 0 => HeldTool::Select,
+        _ => HeldTool::Own,
+    }
+}
+
 #[sismo::function("pen::down")]
 fn pen_down(sample: &PenSample, dt: &mut DtTracker) {
     record_pen_pos(sample.x, sample.y);
@@ -428,19 +438,7 @@ fn pen_down(sample: &PenSample, dt: &mut DtTracker) {
     let (lx, ly) = (point.x, point.y);
     let mut guard = lock_board(&board);
     guard.set_pointer(Some((lx, ly)));
-    match guard.input_mode() {
-        // A tap on a bookmark pin opens it; it must not ink a dot.
-        InputMode::Draw
-            if guard
-                .bookmark_near_screen(lx, ly, PIN_TAP_RADIUS_PX)
-                .is_some() => {}
-        InputMode::Draw => guard.begin_screen(point),
-        InputMode::Pan => guard.pan_begin(lx, ly),
-        // The selection overlay takes the pen in select mode.
-        InputMode::Select => {}
-        InputMode::Text | InputMode::Image => guard.text_press_down(lx, ly),
-        InputMode::Lasso => guard.lasso_down(lx, ly),
-    }
+    guard.press_down(Pointer::Pen, held_tool(sample), point);
     drop(guard);
     mark_pen_seen();
 }
@@ -455,24 +453,16 @@ fn pen_move(m: &istmo_pen::PenMove, dt: &mut DtTracker) {
     let (lx, ly) = (m.sample.x - rect.min_x, m.sample.y - rect.min_y);
     let mut guard = lock_board(&board);
     guard.set_pointer(Some((lx, ly)));
-    if guard.input_mode() == InputMode::Draw {
-        // Every coalesced sample inks; the others only need the last.
+    // Every coalesced sample inks; the other gestures only need the last.
+    if guard.press_inks(Pointer::Pen) {
         sismo::counter!("pen.coalesced", m.coalesced.len());
         for c in &m.coalesced {
             let d = dt.advance(c.timestamp_us);
-            guard.extend_screen(local_point(c, rect, d));
+            guard.press_move(Pointer::Pen, local_point(c, rect, d));
         }
-        let d = dt.advance(m.sample.timestamp_us);
-        guard.extend_screen(local_point(&m.sample, rect, d));
-        return;
     }
-    dt.advance(m.sample.timestamp_us);
-    match guard.input_mode() {
-        InputMode::Pan => guard.pan_move(lx, ly),
-        InputMode::Text | InputMode::Image => guard.text_press_move(lx, ly),
-        InputMode::Lasso => guard.lasso_move(lx, ly),
-        InputMode::Draw | InputMode::Select => {}
-    }
+    let d = dt.advance(m.sample.timestamp_us);
+    guard.press_move(Pointer::Pen, local_point(&m.sample, rect, d));
 }
 
 #[sismo::function("pen::up")]
@@ -487,22 +477,8 @@ fn pen_up(sample: &PenSample, dt: &mut DtTracker) {
     {
         let mut guard = lock_board(&board);
         guard.set_pointer(Some((lx, ly)));
-        match guard.input_mode() {
-            InputMode::Draw => {
-                guard.extend_screen(point);
-                guard.end();
-            }
-            InputMode::Pan => {
-                guard.pan_move(lx, ly);
-                guard.pan_end();
-            }
-            InputMode::Select => {}
-            InputMode::Text | InputMode::Image => guard.text_press_up(lx, ly),
-            InputMode::Lasso => {
-                guard.lasso_move(lx, ly);
-                guard.lasso_up();
-            }
-        }
+        guard.press_move(Pointer::Pen, point);
+        guard.press_up(Pointer::Pen, (lx, ly));
     }
     dt.clear();
     clear_active_stroke();
@@ -515,13 +491,7 @@ fn pen_cancel(dt: &mut DtTracker) {
     if let Some((board, _)) = active_stroke() {
         let mut guard = lock_board(&board);
         guard.set_pointer(None);
-        match guard.input_mode() {
-            InputMode::Draw => guard.cancel(),
-            InputMode::Pan => guard.pan_end(),
-            InputMode::Select => {}
-            InputMode::Text | InputMode::Image => guard.text_press_cancel(),
-            InputMode::Lasso => guard.lasso_cancel(),
-        }
+        guard.press_cancel(Pointer::Pen);
     }
     dt.clear();
     clear_active_stroke();

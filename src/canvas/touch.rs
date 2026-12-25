@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::press::{HeldTool, Pointer};
 use super::{Board, InputMode};
 use crate::brush::InkPoint;
 
@@ -24,12 +25,23 @@ pub(super) struct TouchState {
     finger_draws: bool,
     /// "Mover" is held: fingers pan even when they would write.
     pan_hold: bool,
-    /// The finger currently writing.
-    writing: Option<u64>,
     /// A two-finger contact in progress: when it started, where, and
     /// whether it moved enough to be a pinch.
     two: Option<(Instant, (f32, f32), f32, bool)>,
     last_two_tap: Option<Instant>,
+}
+
+impl TouchState {
+    /// Forget the two-finger contact in progress.
+    pub(super) const fn forget(&mut self) {
+        self.two = None;
+        self.last_two_tap = None;
+    }
+}
+
+/// A finger at surface point `(sx, sy)` as an ink sample.
+const fn sample(sx: f32, sy: f32) -> InkPoint {
+    InkPoint::new(sx, sy, FINGER_PRESSURE, 0, 8_000)
 }
 
 impl Board {
@@ -53,58 +65,18 @@ impl Board {
         self.touch.finger_draws && !self.touch.pan_hold && !self.read_only
     }
 
-    #[sismo::function("touch::finger_begin")]
-    fn finger_begin(&mut self, id: u64, sx: f32, sy: f32) {
-        self.touch.writing = Some(id);
-        match self.input_mode {
-            InputMode::Lasso => self.lasso_down(sx, sy),
-            InputMode::Text | InputMode::Image => self.text_press_down(sx, sy),
-            InputMode::Draw | InputMode::Pan | InputMode::Select => {
-                self.begin_screen(InkPoint::new(sx, sy, FINGER_PRESSURE, 0, 0));
-            }
-        }
-    }
-
-    #[sismo::function("touch::finger_extend")]
-    fn finger_extend(&mut self, sx: f32, sy: f32) {
-        match self.input_mode {
-            InputMode::Lasso => self.lasso_move(sx, sy),
-            InputMode::Text | InputMode::Image => self.text_press_move(sx, sy),
-            InputMode::Draw | InputMode::Pan | InputMode::Select => {
-                self.extend_screen(InkPoint::new(sx, sy, FINGER_PRESSURE, 0, 8_000));
-            }
-        }
-    }
-
-    #[sismo::function("touch::finger_end")]
-    fn finger_end(&mut self, sx: f32, sy: f32) {
-        self.touch.writing = None;
-        match self.input_mode {
-            InputMode::Lasso => self.lasso_up(),
-            InputMode::Text | InputMode::Image => self.text_press_up(sx, sy),
-            InputMode::Draw | InputMode::Pan | InputMode::Select => self.end(),
-        }
-    }
-
-    #[sismo::function("touch::finger_abort")]
-    fn finger_abort(&mut self) {
-        if self.touch.writing.take().is_some() {
-            match self.input_mode {
-                InputMode::Lasso => self.lasso_cancel(),
-                InputMode::Text | InputMode::Image => self.text_press_cancel(),
-                InputMode::Draw | InputMode::Pan | InputMode::Select => self.cancel(),
-            }
-        }
-    }
-
     /// Register a new touch point.
     #[sismo::function("touch::down")]
     pub fn touch_down(&mut self, id: u64, sx: f32, sy: f32) {
+        // Fingers do not take the page from under a pen that is writing.
+        if self.is_pressing(Pointer::Pen) && !self.finger_positions.is_empty() {
+            return;
+        }
         self.finger_positions.insert(id, (sx, sy));
         let n = self.finger_positions.len();
         if n == 1 {
             if self.finger_writes() {
-                self.finger_begin(id, sx, sy);
+                self.press_down(Pointer::Finger(id), HeldTool::Own, sample(sx, sy));
             } else {
                 self.touch_pan_finger = Some(id);
                 self.pan_begin(sx, sy);
@@ -117,8 +89,9 @@ impl Board {
         }
         if n >= 2 && !self.gesture_active {
             self.gesture_active = true;
-            self.finger_abort();
-            self.cancel();
+            if matches!(self.press_pointer(), Some(Pointer::Finger(_))) {
+                self.press_abort();
+            }
             self.pan_end();
             self.touch_pan_finger = None;
             if n == 2 {
@@ -160,8 +133,8 @@ impl Board {
             self.gesture_baseline = Some(new);
             return;
         }
-        if self.touch.writing == Some(id) {
-            self.finger_extend(sx, sy);
+        if self.is_pressing(Pointer::Finger(id)) {
+            self.press_move(Pointer::Finger(id), sample(sx, sy));
             return;
         }
         if self.touch_pan_finger == Some(id) {
@@ -174,9 +147,8 @@ impl Board {
     #[sismo::function("touch::up")]
     pub fn touch_up(&mut self, id: u64) {
         let lifted = self.finger_positions.remove(&id);
-        if self.touch.writing == Some(id) {
-            let (sx, sy) = lifted.unwrap_or_default();
-            self.finger_end(sx, sy);
+        if self.is_pressing(Pointer::Finger(id)) {
+            self.press_up(Pointer::Finger(id), lifted.unwrap_or_default());
         } else if let Some((sx, sy)) = lifted
             && self.touch_pan_finger == Some(id)
         {
@@ -197,7 +169,7 @@ impl Board {
             self.gesture_active = false;
             self.gesture_baseline = None;
             if self.touch_pan_finger.is_none()
-                && self.touch.writing.is_none()
+                && self.press_pointer().is_none()
                 && let Some((&remaining, &(sx, sy))) = self.finger_positions.iter().next()
                 && self.touch.two.is_none()
             {

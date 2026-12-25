@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use freya::prelude::*;
 use freya::router::Outlet;
+use notin_i18n::tr;
 
 use istmo::plugins::EdgeInsets;
 
@@ -106,22 +107,36 @@ impl std::fmt::Debug for AnchorSourceCtx {
 /// colour / input-mode mutation, and the drain-loop collapses bursts
 /// into a single disk write.
 fn spawn_prefs_worker(board: Arc<Mutex<Board>>, rx: flume::Receiver<()>) {
+    use crate::persist::Persisted as _;
+
+    let mut saved_colors = lock(&board).tool_colors().clone();
     spawn(traced!("task::app::prefs_worker", async move {
         while rx.recv_async().await.is_ok() {
             while rx.try_recv().is_ok() {}
             sismo::scope!("app::save_prefs");
-            let snapshot = {
+            let (snapshot, colors) = {
                 let g = lock(&board);
-                prefs::Prefs {
-                    current_preset: Some(*g.current_preset()),
-                    current_color: Some(g.current_color()),
+                let own = g.own_tool();
+                let snapshot = prefs::Prefs {
+                    current_preset: Some(own.preset),
+                    current_color: Some(own.color),
                     size_scales: g.size_scales_snapshot(),
-                    input_mode_pan: matches!(g.input_mode(), InputMode::Pan),
+                    input_mode_pan: matches!(own.mode, InputMode::Pan),
                     style: g.style_profile().clone(),
-                }
+                };
+                (snapshot, g.tool_colors().clone())
             };
             if let Err(err) = prefs::save_prefs(&snapshot) {
                 tracing::error!("save_prefs: {err}");
+            }
+            if colors != saved_colors {
+                let record = prefs::ToolColors {
+                    colors: colors.iter().map(|(kind, color)| (*kind, *color)).collect(),
+                };
+                match record.save() {
+                    Ok(()) => saved_colors = colors,
+                    Err(err) => tracing::error!("save tool colours: {err}"),
+                }
             }
             // The writing style follows the person to their other devices.
             crate::settings::stored::save_handwriting(&snapshot.style);
@@ -673,6 +688,7 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
         for (kind, scale) in &saved.size_scales {
             g.set_size_scale(*kind, *scale);
         }
+        g.set_tool_colors(<prefs::ToolColors as crate::persist::Persisted>::load().colors);
         if let Some(preset) = saved.current_preset {
             g.set_current_preset(preset);
         }
@@ -705,11 +721,19 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
     }
     spawn_prefs_worker(Arc::clone(&board), prefs_rx);
     let sync_board = Arc::clone(&board);
+    let mut warning = None;
     spawn(traced!("task::app::redraw_sync", async move {
         while rx.recv_async().await.is_ok() {
             sismo::scope!("app::redraw_sync");
             window.request_redraw();
-            ink.sync(&lock(&sync_board));
+            let refusal = {
+                let mut board = lock(&sync_board);
+                ink.sync(&board);
+                board.take_refusal()
+            };
+            if let Some(refusal) = refusal {
+                warning = Some(explain_refusal(&sync_board, &refusal, warning));
+            }
         }
     }));
     // Provide to descendants (settings modal, split-view sibling
@@ -724,6 +748,50 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
     active_setter.set(Some(Arc::clone(&board)));
     active_item_setter.set(mount.item());
     board
+}
+
+/// Say why the active layer took nothing and offer the way out, in place of
+/// the `previous` warning. The button does nothing once the canvas closed.
+fn explain_refusal(
+    board: &Arc<Mutex<Board>>,
+    refusal: &crate::canvas::Refusal,
+    previous: Option<notin_ui_kit::ToastId>,
+) -> notin_ui_kit::ToastId {
+    use crate::canvas::RefusedBy;
+    use notin_ui_kit::{Toast, ToastTone, Toasts};
+
+    // "Layer 1" already says what it is.
+    let kind = tr!("ink-layer");
+    let layer = if refusal.name.starts_with(&kind) {
+        refusal.name.clone()
+    } else {
+        tr!("ink-layer-named", "layer" => refusal.name.clone())
+    };
+    let (text, fix) = match refusal.by {
+        RefusedBy::Hidden => (
+            tr!("ink-layer-hidden", "layer" => layer),
+            tr!("ink-layer-show"),
+        ),
+        RefusedBy::Locked => (
+            tr!("ink-layer-locked", "layer" => layer),
+            tr!("ink-layer-unlock"),
+        ),
+    };
+    let board = Arc::downgrade(board);
+    let refusal = refusal.clone();
+    let mut toasts = Toasts::get();
+    if let Some(previous) = previous {
+        toasts.dismiss(previous);
+    }
+    toasts.show(
+        Toast::new(text)
+            .tone(ToastTone::Info)
+            .action(fix, move |()| {
+                if let Some(board) = board.upgrade() {
+                    lock(&board).lift_refusal(&refusal);
+                }
+            }),
+    )
 }
 
 /// Reuse-path helper: seed a fresh `ChromeState`'s signals from an

@@ -938,9 +938,6 @@ impl Component for LassoBar {
         };
         let layered = lock(board).doc().layers.len() > 1;
         let mut items = vec![
-            BarItem::action(tr!("ink-lasso-move"), lucide::hand_grab(), |()| {
-                Toasts::get().show(Toast::new(tr!("ink-lasso-move-hint")));
-            }),
             BarItem::Swatches {
                 colors: INKS.iter().map(|c| color(*c)).collect(),
                 active: None,

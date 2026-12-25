@@ -37,8 +37,6 @@ ink-shape-arrow = Arrow
 ink-shape-rect = Rect.
 ink-shape-circle = Circle
 ink-shape-triangle = Triangle
-ink-lasso-move = Move
-ink-lasso-move-hint = Drag the selection to move it
 ink-lasso-duplicate = Duplicate
 ink-lasso-beautify = Beautify
 ink-lasso-original = Original
@@ -61,4 +59,16 @@ ink-layer-name = Name
 ink-layer-up = Move layer up
 ink-layer-down = Move layer down
 ink-layer-hint = The selected layer gets what you write.
-ink-bookmark = Bookmark
+ink-bookmark = Point
+
+## An edit on a layer that takes none (src/app.rs).
+# What a layer is called; new ones are "Layer 1".
+ink-layer = Layer
+# $layer: a layer the person named.
+ink-layer-named = The layer { $layer }
+# $layer: "Layer 1", or ink-layer-named.
+ink-layer-hidden = { $layer } is hidden
+ink-layer-show = Show
+# $layer: "Layer 1", or ink-layer-named.
+ink-layer-locked = { $layer } is locked
+ink-layer-unlock = Unlock

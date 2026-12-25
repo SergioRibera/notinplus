@@ -273,14 +273,9 @@ impl Board {
         if self.is_read_only() {
             return;
         }
-        let layer_id = self.doc.active_layer;
-        if !self
-            .doc
-            .layer(layer_id)
-            .is_some_and(|layer| layer.visible && !layer.locked)
-        {
+        let Some(layer_id) = self.layer_to_edit() else {
             return;
-        }
+        };
         let text = TextBox {
             id: TextBoxId::new_v4(),
             frame: TextFrame::at(wx, TEXT_FALLBACK_HEIGHT.mul_add(-0.5, wy)),

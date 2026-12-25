@@ -53,12 +53,14 @@ mod beautify;
 mod ink_cache;
 mod lasso;
 mod picture;
+mod press;
 mod record;
 mod snap;
 mod tools;
 mod touch;
 
 pub use lasso::Selection;
+pub use press::{HeldTool, OwnTool, Pointer, Refusal, RefusedBy};
 mod image;
 mod text;
 
@@ -185,6 +187,12 @@ pub struct Board {
     current_preset: BrushPreset,
     current_color: [u8; 4],
     size_scales: HashMap<BrushKind, f32>,
+    /// Last colour picked for each tool; see [`tools::colour_slot`].
+    tool_colors: HashMap<BrushKind, [u8; 4]>,
+    /// Contact in progress. See [`press`].
+    press: Option<press::Press>,
+    /// An edit the active layer refused, until the UI explains it.
+    refusal: Option<press::Refusal>,
     /// Per-kind popup-configurable settings. Lookups fall back to
     /// [`BrushConfig::default_for`] so callers never juggle an "unset"
     /// state. Not persisted with the doc — see [`BrushConfig`].
@@ -203,6 +211,7 @@ pub struct Board {
     lasso: lasso::LassoState,
     touch: touch::TouchState,
     previous_preset: Option<BrushPreset>,
+    before_shortcut: Option<tools::BeforeShortcut>,
     /// `stroke_id → (layer_id, within-layer stroke index)`. Kills the
     /// O(N) `position` scan the eraser used to run per candidate hit
     /// and localises index shifting to the affected layer.
@@ -464,6 +473,9 @@ impl Default for Board {
             current_preset: default_preset,
             current_color: default_preset.color,
             size_scales: HashMap::new(),
+            tool_colors: HashMap::new(),
+            press: None,
+            refusal: None,
             brush_configs: HashMap::new(),
             spatial: SpatialIndex::new(),
             cached_paths: HashMap::new(),
@@ -473,6 +485,7 @@ impl Default for Board {
             lasso: lasso::LassoState::default(),
             touch: touch::TouchState::default(),
             previous_preset: None,
+            before_shortcut: None,
             stroke_index: HashMap::new(),
             undo: UndoStack::default(),
             erase_session: None,
@@ -660,6 +673,7 @@ impl Board {
     /// any in-flight stroke / pan so the next pen sample starts fresh
     /// under the new interpretation.
     pub fn set_input_mode(&mut self, mode: InputMode) {
+        self.let_go_of_held_tool();
         if self.input_mode == mode {
             return;
         }
@@ -669,10 +683,8 @@ impl Board {
         if self.input_mode == InputMode::Image {
             self.end_image_session();
         }
-        if self.input_mode == InputMode::Lasso {
-            self.lasso_cancel();
-            self.clear_selection();
-        }
+        self.press_abort();
+        self.clear_selection();
         self.input_mode = mode;
         self.cancel();
         self.pan_end();
@@ -685,18 +697,21 @@ impl Board {
     /// Adopt `preset` as the current tool. The remembered per-kind
     /// [`BrushPreset::size_scale`] is folded in, so switching to a tool
     /// the user has previously resized returns to that thickness.
-    /// Stroke colour resets to the preset default.
+    /// The colour is the last one picked for the tool, the preset's own
+    /// until then.
     pub fn set_current_preset(&mut self, mut preset: BrushPreset) {
+        self.let_go_of_held_tool();
         if let Some(scale) = self.size_scales.get(&preset.kind).copied() {
             preset.size_scale = scale;
         }
-        self.current_color = preset.color;
+        self.current_color = self.tool_color(preset.kind).unwrap_or(preset.color);
         self.current_preset = preset;
         self.ping_prefs();
     }
 
     pub fn set_current_color(&mut self, color: [u8; 4]) {
         self.current_color = color;
+        self.remember_tool_color(self.current_preset.kind, color);
         self.ping_prefs();
     }
 
@@ -961,7 +976,7 @@ impl Board {
         ids.sort_unstable();
         let (ax, ay) = *self.finger_positions.get(&ids[0])?;
         let (bx, by) = *self.finger_positions.get(&ids[1])?;
-        let centroid = ((ax + bx) * 0.5, (ay + by) * 0.5);
+        let centroid = (f32::midpoint(ax, bx), f32::midpoint(ay, by));
         let distance = (bx - ax).hypot(by - ay);
         Some(GestureBaseline { centroid, distance })
     }
@@ -1051,6 +1066,9 @@ impl Board {
             self.commit_stroke(active);
         }
         self.active_layer_at_begin = None;
+        let Some(target) = self.layer_to_edit() else {
+            return;
+        };
         if self.current_kind() == BrushKind::Eraser {
             // Erase gestures target the active layer only. Strokes on
             // other layers stay untouched even if the eraser sweeps
@@ -1070,14 +1088,6 @@ impl Board {
             }
             self.notify();
             return;
-        }
-        // Refuse to start a paint stroke when the active layer is
-        // missing or locked. Silent — the UI already renders the lock
-        // affordance, so nothing further to communicate here.
-        let target = self.doc.active_layer;
-        match self.doc.layer(target) {
-            Some(layer) if !layer.locked => {}
-            _ => return,
         }
         let Some(brush) = self.doc.register_brush(self.stroke_preset()) else {
             return;
@@ -2842,6 +2852,16 @@ pub type AnchorSourceRef = Arc<dyn Fn(PageAttachment) -> SourceRef + Send + Sync
 /// face handled it (a word got selected) and no bookmark should drop.
 pub type TextPressRef = Arc<dyn Fn((f32, f32), (f32, f32)) -> bool + Send + Sync + 'static>;
 
+/// What pressing without moving may turn into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// Only a tap: the pen (held still it turns a stroke into a figure) and
+    /// the mouse, which has a second button.
+    Never,
+    /// A finger: held long enough it drops a bookmark.
+    Drops,
+}
+
 /// Press on the canvas that may open or drop a bookmark.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PinPress {
@@ -2877,14 +2897,15 @@ impl PinGesture {
         }
     }
 
-    /// Start a press at `(x, y)` (surface pixels). The pin drops after
-    /// [`PIN_LONG_PRESS`] unless the press ends first.
+    /// Start a press at `(x, y)` (surface pixels). With [`Hold::Drops`] the
+    /// pin drops after [`PIN_LONG_PRESS`] unless the press ends first.
     #[sismo::function("canvas::pin_down")]
     fn down(
         mut self,
         board: &Arc<Mutex<Board>>,
         (x, y): (f32, f32),
         window: (f32, f32),
+        hold: Hold,
         anchor: Option<AnchorSourceRef>,
         text_press: Option<TextPressRef>,
     ) {
@@ -2895,6 +2916,9 @@ impl PinGesture {
             at: std::time::Instant::now(),
         };
         self.press.set(Some(press));
+        if hold == Hold::Never {
+            return;
+        }
         let board = Arc::clone(board);
         freya::prelude::spawn(async move {
             async_io::Timer::after(PIN_LONG_PRESS).await;
@@ -2902,6 +2926,8 @@ impl PinGesture {
             let current = *self.press.peek();
             if current == Some(press) {
                 self.press.set(None);
+                // A finger that writes started a dot under the hold.
+                lock(&board).press_abort();
                 self.hold(&board, press, anchor.as_ref(), text_press.as_ref());
             }
         });
@@ -3000,6 +3026,14 @@ const fn point(at: freya::prelude::CursorPoint) -> (f32, f32) {
     (at.x as f32, at.y as f32)
 }
 
+/// Pressure a mouse draws with.
+const MOUSE_PRESSURE: u8 = 140;
+
+/// The mouse at a surface point, as an ink sample.
+const fn mouse_sample((x, y): (f32, f32)) -> InkPoint {
+    InkPoint::new(x, y, MOUSE_PRESSURE, 0, 8_000)
+}
+
 /// The input handlers of one drawing surface.
 #[derive(Clone)]
 struct Surface {
@@ -3037,27 +3071,48 @@ impl Surface {
         lock(&self.board).viewport_zoom_at(x, y, factor);
     }
 
-    /// Left presses only matter to text mode, and not when they echo the
-    /// pen's own contact (libinput does so for tablets). Middle pans.
+    /// Left uses the tool, middle pans, right drops a bookmark. Not when
+    /// they echo the pen's own contact or button (libinput does so for
+    /// tablets), nor over what floats on the canvas.
     #[sismo::function("canvas::surface_mouse_down")]
     fn mouse_down(&self, e: &MouseEventData) {
-        if e.button == Some(MouseButton::Left) {
-            let (gx, gy) = point(e.global_location);
-            if !crate::pen_pump::is_pen_near(gx, gy, crate::pen_pump::PEN_TOUCH_FILTER_RADIUS) {
-                let mut guard = lock(&self.board);
-                if matches!(guard.input_mode(), InputMode::Text | InputMode::Image) {
-                    let (x, y) = point(e.element_location);
-                    guard.text_press_down(x, y);
-                }
-            }
+        let (gx, gy) = point(e.global_location);
+        if crate::pen_pump::is_pen_near(gx, gy, crate::pen_pump::PEN_TOUCH_FILTER_RADIUS)
+            || crate::ui_mask::contains(gx, gy)
+        {
             return;
         }
-        // Left is reserved: tablets deliver the pen tip as a left press,
-        // so panning on it would hijack every stroke.
-        if e.button == Some(MouseButton::Middle) {
-            let (x, y) = point(e.global_location);
-            lock(&self.board).pan_begin(x, y);
+        let at = point(e.element_location);
+        match e.button {
+            Some(MouseButton::Left) => {
+                lock(&self.board).press_down(Pointer::Mouse, HeldTool::Own, mouse_sample(at));
+            }
+            Some(MouseButton::Middle) => lock(&self.board).pan_begin(gx, gy),
+            Some(MouseButton::Right) => self.pin.hold(
+                &self.board,
+                PinPress {
+                    x: at.0,
+                    y: at.1,
+                    window: (gx, gy),
+                    at: std::time::Instant::now(),
+                },
+                self.anchor_source.as_ref(),
+                self.text_press.as_ref(),
+            ),
+            _ => {}
         }
+    }
+
+    /// A touch that is not a finger pointing at something: the pen seen as
+    /// a touch, or the palm resting while the pen is in use.
+    fn is_not_a_finger(&self, (x, y): (f32, f32)) -> bool {
+        let (ox, oy) = *self.origin.peek();
+        if crate::pen_pump::is_pen_near(x + ox, y + oy, crate::pen_pump::PEN_TOUCH_FILTER_RADIUS) {
+            return true;
+        }
+        let palm =
+            crate::settings::SettingsStore::try_get().is_some_and(|s| s.peek().pen.palm_rejection);
+        palm && crate::pen_pump::pen_in_use()
     }
 
     /// Touches arrive as global pointer events too; they are handled by
@@ -3073,7 +3128,7 @@ impl Surface {
             guard.pan_move(x, y);
         } else {
             let (ox, oy) = *self.origin.peek();
-            guard.text_press_move(x - ox, y - oy);
+            guard.press_move(Pointer::Mouse, mouse_sample((x - ox, y - oy)));
         }
     }
 
@@ -3086,8 +3141,11 @@ impl Surface {
         let (x, y) = point(e.global_location());
         let (ox, oy) = *self.origin.peek();
         let mut guard = lock(&self.board);
-        guard.pan_end();
-        guard.text_press_up(x - ox, y - oy);
+        // The mouse's own pan; a finger's ends with the finger.
+        if e.button().is_none_or(|b| b == MouseButton::Middle) {
+            guard.pan_end();
+        }
+        guard.press_up(Pointer::Mouse, (x - ox, y - oy));
     }
 
     /// A finger: ignored when it is the pen seen as touch, or the palm
@@ -3095,18 +3153,15 @@ impl Surface {
     #[sismo::function("canvas::surface_touch_start")]
     fn touch_start(&self, e: &TouchEventData) {
         let (x, y) = point(e.element_location);
-        let (ox, oy) = *self.origin.peek();
-        if crate::pen_pump::is_pen_near(x + ox, y + oy, crate::pen_pump::PEN_TOUCH_FILTER_RADIUS) {
+        if self.is_not_a_finger((x, y)) {
             return;
         }
-        let palm =
-            crate::settings::SettingsStore::try_get().is_some_and(|s| s.peek().pen.palm_rejection);
-        if palm && crate::pen_pump::pen_in_use() {
-            return;
-        }
-        let mut guard = lock(&self.board);
-        guard.touch_down(e.finger_id, x, y);
-        if guard.is_gesture_active() {
+        let pinching = {
+            let mut guard = lock(&self.board);
+            guard.touch_down(e.finger_id, x, y);
+            guard.is_gesture_active()
+        };
+        if pinching {
             self.pin.cancel();
         }
     }
@@ -3142,10 +3197,20 @@ impl Surface {
 
     #[sismo::function("canvas::surface_pointer_down")]
     fn pointer_down(&self, e: &PointerEventData) {
+        let (at, window) = (point(e.element_location()), point(e.global_location()));
+        let hold = match e {
+            PointerEventData::Touch(_) if self.is_not_a_finger(at) => Hold::Never,
+            PointerEventData::Touch(_) => Hold::Drops,
+            PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Left) => {
+                Hold::Never
+            }
+            PointerEventData::Mouse(_) => return,
+        };
         self.pin.down(
             &self.board,
-            point(e.element_location()),
-            point(e.global_location()),
+            at,
+            window,
+            hold,
             self.anchor_source.clone(),
             self.text_press.clone(),
         );
