@@ -7,7 +7,7 @@ use freya_markdown_editor::markdown::Dialect;
 use notin_i18n::tr;
 use notin_plugin::bookmark::SourceRef;
 use notin_plugin::doc::DocMeta;
-use notin_plugin::kind::{KindColor, Quote, QuoteOption, QuoteParts, SearchQuery};
+use notin_plugin::kind::{ChipView, KindColor, Quote, QuoteOption, QuoteParts, SearchQuery};
 use notin_ui_kit::theme::Palette;
 use notin_ui_kit::{Toast, ToastTone, Toasts};
 
@@ -119,7 +119,12 @@ pub fn display(src: &SourceRef, data: Option<&LibraryData>) -> ChipDisplay {
                     d.background.into()
                 }),
             };
-            let chip = kind.chip(meta, anchor);
+            // Without an anchor it is the document itself.
+            let chip = if anchor.is_empty() {
+                ChipView::new(meta.name)
+            } else {
+                kind.chip(meta, anchor)
+            };
             let broken = chip.broken || (doc.is_none() && !info.shared_refs);
             ChipDisplay {
                 label: chip.label,
