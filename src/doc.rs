@@ -16,6 +16,7 @@
 
 mod store;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::bookmark::Bookmark;
@@ -23,6 +24,7 @@ use crate::brush::{BrushId, BrushPreset, Stroke};
 use crate::doc_op::DocOp;
 use crate::ids::{BookmarkId, StrokeId};
 use crate::image_box::{ImageBox, ImageBoxId};
+use crate::place::{Trace, Zone};
 use crate::text_box::{TextBox, TextBoxId};
 
 use self::store::DocStore;
@@ -106,6 +108,17 @@ impl notin_plugin::UserMessage for DocError {
     }
 }
 
+/// What a drawing keeps of its places besides the bookmarks themselves.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Places {
+    /// Names of the points that have one.
+    names: BTreeMap<BookmarkId, String>,
+    /// Oldest first.
+    zones: Vec<Zone>,
+    /// Of deleted points and zones.
+    traces: BTreeMap<BookmarkId, Trace>,
+}
+
 /// A drawing. Brush presets are interned into `brushes`; strokes carry
 /// only a [`BrushId`] into that table and their own colour override.
 #[derive(Debug)]
@@ -121,6 +134,7 @@ pub struct Doc {
     /// order (not z-sorted) — the pin overlay sorts by position / age
     /// at paint time. UUID ids mean cross-device merges never collide.
     pub bookmarks: Vec<Bookmark>,
+    places: Places,
     store: DocStore,
 }
 
@@ -141,6 +155,7 @@ impl Default for Doc {
             active_layer: 0,
             next_layer_id: 1,
             bookmarks: Vec::new(),
+            places: Places::default(),
             store,
         }
     }
@@ -156,6 +171,7 @@ impl Clone for Doc {
             active_layer: self.active_layer,
             next_layer_id: self.next_layer_id,
             bookmarks: self.bookmarks.clone(),
+            places: self.places.clone(),
             store: self.store.fork(),
         }
     }
@@ -171,6 +187,7 @@ impl PartialEq for Doc {
             && self.active_layer == other.active_layer
             && self.next_layer_id == other.next_layer_id
             && self.bookmarks == other.bookmarks
+            && self.places == other.places
     }
 }
 
@@ -188,6 +205,7 @@ impl Doc {
             active_layer: 0,
             next_layer_id: 0,
             bookmarks: Vec::new(),
+            places: Places::default(),
             store,
         };
         doc.refresh()?;
@@ -247,6 +265,7 @@ impl Doc {
         self.active_layer = state.active_layer;
         self.next_layer_id = state.next_layer_id;
         self.bookmarks = state.bookmarks;
+        self.places = state.places;
         Ok(())
     }
 
@@ -548,6 +567,28 @@ impl Doc {
                     stroke.clone_from(next);
                 }
             }
+            DocOp::NamePoint { id, name } => {
+                if name.is_empty() {
+                    self.places.names.remove(id);
+                } else {
+                    self.places.names.insert(*id, name.clone());
+                }
+            }
+            DocOp::PutZone { zone } => {
+                match self.places.zones.iter_mut().find(|z| z.id == zone.id) {
+                    Some(held) => held.clone_from(zone),
+                    None => self.places.zones.push(zone.clone()),
+                }
+            }
+            DocOp::DeleteZone { id } => self.places.zones.retain(|z| z.id != *id),
+            DocOp::SetTrace { id, trace } => match trace {
+                Some(trace) => {
+                    self.places.traces.insert(*id, trace.clone());
+                }
+                None => {
+                    self.places.traces.remove(id);
+                }
+            },
         }
     }
 
@@ -848,6 +889,24 @@ impl Doc {
                     }]
                 })
                 .unwrap_or_default(),
+            DocOp::NamePoint { id, .. } => vec![DocOp::NamePoint {
+                id: *id,
+                name: self.point_name(*id).unwrap_or_default().to_owned(),
+            }],
+            DocOp::PutZone { zone } => vec![
+                self.zone(zone.id)
+                    .map_or(DocOp::DeleteZone { id: zone.id }, |zone| DocOp::PutZone {
+                        zone: zone.clone(),
+                    }),
+            ],
+            DocOp::DeleteZone { id } => self
+                .zone(*id)
+                .map(|zone| vec![DocOp::PutZone { zone: zone.clone() }])
+                .unwrap_or_default(),
+            DocOp::SetTrace { id, .. } => vec![DocOp::SetTrace {
+                id: *id,
+                trace: self.trace(*id).cloned(),
+            }],
         }
     }
 
@@ -907,6 +966,70 @@ impl Doc {
     #[must_use]
     pub fn bookmarks(&self) -> &[Bookmark] {
         &self.bookmarks
+    }
+
+    /// What point `id` is called, when it has a name.
+    #[must_use]
+    pub fn point_name(&self, id: BookmarkId) -> Option<&str> {
+        self.places.names.get(&id).map(String::as_str)
+    }
+
+    /// Zones, oldest first.
+    #[must_use]
+    pub fn zones(&self) -> &[Zone] {
+        &self.places.zones
+    }
+
+    #[must_use]
+    pub fn zone(&self, id: BookmarkId) -> Option<&Zone> {
+        self.places.zones.iter().find(|zone| zone.id == id)
+    }
+
+    /// Every point, then every zone.
+    pub fn place_ids(&self) -> impl Iterator<Item = BookmarkId> {
+        self.bookmarks
+            .iter()
+            .map(|bookmark| bookmark.id)
+            .chain(self.places.zones.iter().map(|zone| zone.id))
+    }
+
+    /// What the deleted point or zone `id` left behind.
+    #[must_use]
+    pub fn trace(&self, id: BookmarkId) -> Option<&Trace> {
+        self.places.traces.get(&id)
+    }
+
+    /// Everything deleted places left behind.
+    pub fn traces(&self) -> impl Iterator<Item = (BookmarkId, &Trace)> {
+        self.places.traces.iter().map(|(id, trace)| (*id, trace))
+    }
+
+    /// Remove every point and zone, without leaving a trace of them.
+    #[sismo::function("doc::forget_places")]
+    pub fn forget_places(&mut self) {
+        let mut ops: Vec<DocOp> = Vec::new();
+        ops.extend(
+            self.bookmarks
+                .iter()
+                .map(|b| DocOp::DeleteBookmark { id: b.id }),
+        );
+        ops.extend(self.places.names.keys().map(|id| DocOp::NamePoint {
+            id: *id,
+            name: String::new(),
+        }));
+        ops.extend(
+            self.places
+                .zones
+                .iter()
+                .map(|z| DocOp::DeleteZone { id: z.id }),
+        );
+        ops.extend(self.places.traces.keys().map(|id| DocOp::SetTrace {
+            id: *id,
+            trace: None,
+        }));
+        for op in ops {
+            self.emit(op);
+        }
     }
 
     /// `(layer_id, cloned_stroke)` for the stroke carrying `id`.
@@ -1115,11 +1238,12 @@ impl Doc {
         self.layers.iter().map(|l| l.strokes.len()).sum()
     }
 
-    /// Nothing written on it: no strokes, text, images or bookmarks.
+    /// Nothing written on it: no strokes, text, images, points or zones.
     #[must_use]
     #[sismo::function("doc::is_blank")]
     pub fn is_blank(&self) -> bool {
         self.bookmarks.is_empty()
+            && self.places.zones.is_empty()
             && self
                 .layers
                 .iter()
@@ -1132,6 +1256,7 @@ mod tests {
     use super::*;
     use crate::bookmark::{SourceRef, StrokeAnchor, WorldPoint};
     use crate::brush::InkPoint;
+    use crate::place::Frame;
 
     /// `to` receives what `from` has that it lacks.
     fn sync(from: &Doc, to: &mut Doc) {
@@ -1176,6 +1301,138 @@ mod tests {
         assert!(!doc.can_undo_body());
         assert!(!doc.undo_body());
         assert_eq!(doc.body(), "texto");
+    }
+
+    /// A canvas written before points had names and there were zones.
+    const BEFORE_PLACES: &[u8] = include_bytes!("doc/fixtures/canvas_v1.bin");
+
+    fn zone(name: &str) -> Zone {
+        Zone {
+            id: BookmarkId::new_v4(),
+            frame: (1.0, 2.0, 30.0, 40.0).into(),
+            name: name.to_owned(),
+            note: String::new(),
+            color: None,
+            created_at: 5,
+            updated_at: 5,
+        }
+    }
+
+    #[test]
+    fn a_canvas_from_before_places_opens_identical() {
+        let doc = Doc::from_snapshot(BEFORE_PLACES).expect("open");
+        let read = format!(
+            "{:#?}\n{:#?}\n{:#?}\n{} {}\n",
+            doc.brushes, doc.layers, doc.bookmarks, doc.active_layer, doc.next_layer_id
+        );
+        assert_eq!(read, include_str!("doc/fixtures/canvas_v1.txt"));
+        assert_eq!(doc.places, Places::default());
+    }
+
+    #[test]
+    fn places_survive_saving_and_syncing_both_ways() {
+        let mut here = Doc::from_snapshot(BEFORE_PLACES).expect("open");
+        let mut there = here.clone();
+        let point = here.bookmarks[0].id;
+        let marks = here.bookmarks.clone();
+        here.emit(DocOp::NamePoint {
+            id: point,
+            name: "Cae la presión".into(),
+        });
+        let made = zone("Ciclo del agua");
+        here.emit(DocOp::PutZone { zone: made.clone() });
+        let gone = BookmarkId::new_v4();
+        here.emit(DocOp::SetTrace {
+            id: gone,
+            trace: Some(Trace {
+                name: "Nube".into(),
+                frame: (3.0, 4.0, 3.0, 4.0).into(),
+            }),
+        });
+        assert_eq!(
+            here.bookmarks, marks,
+            "what older versions read is untouched"
+        );
+        let saved = Doc::from_snapshot(&here.snapshot_bytes().expect("save")).expect("open");
+        assert_eq!(saved, here);
+        sync(&here, &mut there);
+        assert_eq!(there, here);
+        // Different things of one zone changed on two devices both stay.
+        here.emit(DocOp::PutZone {
+            zone: Zone {
+                name: "Ciclo".into(),
+                ..made.clone()
+            },
+        });
+        there.emit(DocOp::PutZone {
+            zone: Zone {
+                color: Some([1, 2, 3, 255]),
+                ..made.clone()
+            },
+        });
+        sync(&here, &mut there);
+        sync(&there, &mut here);
+        assert_eq!(here, there);
+        let zone = here.zone(made.id).expect("zone");
+        assert_eq!(
+            (zone.name.as_str(), zone.color),
+            ("Ciclo", Some([1, 2, 3, 255]))
+        );
+    }
+
+    #[test]
+    fn every_change_of_a_place_can_be_taken_back() {
+        let mut doc = Doc::from_snapshot(BEFORE_PLACES).expect("open");
+        let made = zone("Ciclo");
+        let point = doc.bookmarks[0].id;
+        let trace = Trace {
+            name: "x".into(),
+            frame: Frame::default(),
+        };
+        let ops = [
+            DocOp::PutZone { zone: made.clone() },
+            DocOp::PutZone {
+                zone: Zone {
+                    color: Some([9; 4]),
+                    note: "nota".into(),
+                    ..made.clone()
+                },
+            },
+            DocOp::DeleteZone { id: made.id },
+            DocOp::NamePoint {
+                id: point,
+                name: "Uno".into(),
+            },
+            DocOp::SetTrace {
+                id: point,
+                trace: Some(trace),
+            },
+        ];
+        for op in ops {
+            let before = doc.clone();
+            let inverse = doc.inverse_before_apply(&op);
+            doc.emit(op);
+            let after = doc.clone();
+            assert_ne!(after, before);
+            for op in inverse {
+                doc.emit(op);
+            }
+            assert_eq!(doc, before);
+            let stored = Doc::from_snapshot(&doc.snapshot_bytes().expect("save")).expect("open");
+            assert_eq!(stored, before, "the store went back too");
+            doc = after;
+        }
+    }
+
+    #[test]
+    fn places_a_newer_version_wrote_do_not_keep_a_canvas_closed() {
+        let mut doc = Doc::from_snapshot(BEFORE_PLACES).expect("open");
+        doc.store.scramble_places();
+        doc.refresh().expect("opens");
+        assert_eq!(doc.places, Places::default());
+        doc.emit(DocOp::PutZone { zone: zone("a") });
+        let back = Doc::from_snapshot(&doc.snapshot_bytes().expect("save")).expect("open");
+        assert_eq!(back.zones().len(), 1);
     }
 
     fn point(x: f32, y: f32) -> InkPoint {

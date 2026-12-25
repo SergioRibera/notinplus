@@ -18,11 +18,22 @@
 //!           } … ]
 //! bookmarks Map  { "<uuid>": Binary(Bookmark) … }
 //! body      Text                                   // markdown of a note, merged per character
+//! point_names Map { "<uuid>": String }              // names of `bookmarks`
+//! zones     Map  { "<uuid>": Map {
+//!               frame: [x0, y0, x1, y1], name: String, note: String,
+//!               color: i64 (RGBA), created: i64, updated: i64,
+//!           } … }
+//! traces    Map  { "<uuid>": [name, x0, y0, x1, y1] … }  // deleted points and zones
 //! ```
 //!
 //! Domain payloads stay encoded blobs: Loro only needs identity and
 //! order to merge them, and the renderer decodes them once at
 //! materialisation.
+//!
+//! `point_names`, `zones` and `traces` came later. Versions of the app
+//! that do not know a root keep it as it is, and here whatever in them
+//! does not read is skipped: only what older versions also need can keep
+//! a document from opening.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -32,12 +43,13 @@ use loro::{
     LoroMovableList, LoroValue, UndoManager, UpdateOptions, ValueOrContainer, VersionVector,
 };
 
-use super::{BodyView, Doc, DocError, Layer};
+use super::{BodyView, Doc, DocError, Layer, Places};
 use crate::bookmark::Bookmark;
 use crate::brush::{BrushPreset, Stroke};
 use crate::doc_op::DocOp;
 use crate::ids::{BookmarkId, StrokeId};
 use crate::image_box::ImageBox;
+use crate::place::{Frame, Trace, Zone};
 use crate::text_box::TextBox;
 
 // Bounded, so a forged length in what is read back is an error.
@@ -47,6 +59,17 @@ const BRUSHES: &str = "brushes";
 const LAYERS: &str = "layers";
 const BOOKMARKS: &str = "bookmarks";
 const BODY: &str = "body";
+const POINT_NAMES: &str = "point_names";
+const ZONES: &str = "zones";
+const TRACES: &str = "traces";
+
+const ZONE_FRAME: &str = "frame";
+const ZONE_NAME: &str = "name";
+const ZONE_NOTE: &str = "note";
+const ZONE_COLOR: &str = "color";
+const ZONE_CREATED: &str = "created";
+const ZONE_UPDATED: &str = "updated";
+
 /// Records a plugin keeps in the document, merged per key.
 const RECORDS: &str = "records";
 /// Origin of commits that are no edit of the body, which body undo leaves
@@ -76,6 +99,7 @@ pub(super) struct State {
     pub active_layer: u32,
     pub next_layer_id: u32,
     pub bookmarks: Vec<Bookmark>,
+    pub places: Places,
 }
 
 /// Loro document behind a [`Doc`].
@@ -546,8 +570,94 @@ impl DocStore {
                     child_list(&layer, LAYER_STROKES)?.set(idx, encode(&next)?)?;
                 }
             }
+            DocOp::NamePoint { id, name } => {
+                let names = self.doc.get_map(POINT_NAMES);
+                if name.is_empty() {
+                    delete_key(&names, &bookmark_key(*id))?;
+                } else {
+                    names.insert(&bookmark_key(*id), name.as_str())?;
+                }
+            }
+            DocOp::PutZone { zone } => self.put_zone(zone)?,
+            DocOp::DeleteZone { id } => {
+                delete_key(&self.doc.get_map(ZONES), &bookmark_key(*id))?;
+            }
+            DocOp::SetTrace { id, trace } => {
+                let traces = self.doc.get_map(TRACES);
+                match trace {
+                    Some(trace) => traces.insert(&bookmark_key(*id), trace_value(trace))?,
+                    None => delete_key(&traces, &bookmark_key(*id))?,
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Write what changed of `zone`: two people editing different things of
+    /// it both keep theirs.
+    fn put_zone(&self, zone: &Zone) -> Result<(), DocError> {
+        let zones = self.doc.get_map(ZONES);
+        let key = bookmark_key(zone.id);
+        let map = match zones.get(&key) {
+            Some(ValueOrContainer::Container(Container::Map(map))) => map,
+            _ => zones.insert_container(&key, LoroMap::new())?,
+        };
+        let color = zone.color.map(|c| i64::from(u32::from_be_bytes(c)));
+        let stamp = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
+        let fields = [
+            (ZONE_FRAME, Some(frame_value(zone.frame))),
+            (ZONE_NAME, Some(zone.name.as_str().into())),
+            (ZONE_NOTE, Some(zone.note.as_str().into())),
+            (ZONE_COLOR, color.map(LoroValue::from)),
+            (ZONE_CREATED, Some(stamp(zone.created_at).into())),
+            (ZONE_UPDATED, Some(stamp(zone.updated_at).into())),
+        ];
+        for (field, value) in fields {
+            match value {
+                Some(value) if map_value(&map, field).as_ref() != Some(&value) => {
+                    map.insert(field, value)?;
+                }
+                Some(_) => {}
+                None => delete_key(&map, field)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Points' names, zones and what deleted ones left. What does not read
+    /// was written by a newer version, and stays in the document.
+    fn places(&self) -> Places {
+        let mut places = Places::default();
+        self.doc.get_map(POINT_NAMES).for_each(|key, value| {
+            if let Some(id) = place_id(key)
+                && let ValueOrContainer::Value(value) = value
+                && let Some(name) = value.as_string()
+            {
+                places.names.insert(id, name.to_string());
+            }
+        });
+        self.doc.get_map(ZONES).for_each(|key, value| {
+            let zone = place_id(key).and_then(|id| match value {
+                ValueOrContainer::Container(Container::Map(map)) => read_zone(id, &map),
+                _ => None,
+            });
+            match zone {
+                Some(zone) => places.zones.push(zone),
+                None => tracing::debug!("zone {key} is not one this version reads"),
+            }
+        });
+        places
+            .zones
+            .sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.0.cmp(&b.id.0)));
+        self.doc.get_map(TRACES).for_each(|key, value| {
+            if let Some(id) = place_id(key)
+                && let ValueOrContainer::Value(value) = value
+                && let Some(trace) = read_trace(&value)
+            {
+                places.traces.insert(id, trace);
+            }
+        });
+        places
     }
 
     /// Read the plain state back from the containers.
@@ -596,7 +706,26 @@ impl DocStore {
             active_layer,
             next_layer_id,
             bookmarks,
+            places: self.places(),
         })
+    }
+
+    /// Fill the places with shapes this version does not read.
+    #[cfg(test)]
+    pub(super) fn scramble_places(&self) {
+        let key = bookmark_key(BookmarkId::new_v4());
+        for root in [POINT_NAMES, ZONES, TRACES] {
+            let map = self.doc.get_map(root);
+            map.insert(&key, 7_i64).expect("insert");
+            map.insert("not an id", "x").expect("insert");
+        }
+        let zone = self
+            .doc
+            .get_map(ZONES)
+            .insert_container(&bookmark_key(BookmarkId::new_v4()), LoroMap::new())
+            .expect("insert");
+        zone.insert(ZONE_FRAME, "round").expect("insert");
+        self.doc.commit();
     }
 
     fn meta(&self) -> LoroMap {
@@ -652,6 +781,89 @@ impl DocStore {
 
 fn bookmark_key(id: BookmarkId) -> String {
     uuid::Uuid::from_bytes(id.0).to_string()
+}
+
+fn place_id(key: &str) -> Option<BookmarkId> {
+    uuid::Uuid::parse_str(key)
+        .ok()
+        .map(|id| BookmarkId(*id.as_bytes()))
+}
+
+fn delete_key(map: &LoroMap, key: &str) -> Result<(), DocError> {
+    if map.get(key).is_some() {
+        map.delete(key)?;
+    }
+    Ok(())
+}
+
+fn map_value(map: &LoroMap, key: &str) -> Option<LoroValue> {
+    match map.get(key)? {
+        ValueOrContainer::Value(value) => Some(value),
+        ValueOrContainer::Container(_) => None,
+    }
+}
+
+fn sides(frame: Frame) -> [LoroValue; 4] {
+    [frame.x0, frame.y0, frame.x1, frame.y1].map(|side| f64::from(side).into())
+}
+
+/// One value, so two people moving a zone at once leave it where one of
+/// them did.
+fn frame_value(frame: Frame) -> LoroValue {
+    sides(frame).to_vec().into()
+}
+
+fn trace_value(trace: &Trace) -> LoroValue {
+    let mut value: Vec<LoroValue> = vec![trace.name.as_str().into()];
+    value.extend(sides(trace.frame));
+    value.into()
+}
+
+fn read_frame(sides: &[LoroValue]) -> Option<Frame> {
+    #[expect(clippy::cast_possible_truncation, reason = "written from an f32")]
+    let side = |at: usize| match sides.get(at)? {
+        LoroValue::Double(side) => Some(*side as f32),
+        _ => None,
+    };
+    Frame {
+        x0: side(0)?,
+        y0: side(1)?,
+        x1: side(2)?,
+        y1: side(3)?,
+    }
+    .checked()
+}
+
+fn read_trace(value: &LoroValue) -> Option<Trace> {
+    let (name, sides) = value.as_list()?.split_first()?;
+    Some(Trace {
+        name: name.as_string()?.to_string(),
+        frame: read_frame(sides)?,
+    })
+}
+
+fn read_zone(id: BookmarkId, map: &LoroMap) -> Option<Zone> {
+    let text = |key: &str| {
+        map_value(map, key)
+            .and_then(|value| value.as_string().map(|text| text.to_string()))
+            .unwrap_or_default()
+    };
+    let stamp = |key: &str| {
+        map_value(map, key)
+            .and_then(|value| u64::try_from(*value.as_i64()?).ok())
+            .unwrap_or_default()
+    };
+    Some(Zone {
+        id,
+        frame: read_frame(map_value(map, ZONE_FRAME)?.as_list()?)?,
+        name: text(ZONE_NAME),
+        note: text(ZONE_NOTE),
+        color: map_value(map, ZONE_COLOR)
+            .and_then(|value| u32::try_from(*value.as_i64()?).ok())
+            .map(u32::to_be_bytes),
+        created_at: stamp(ZONE_CREATED),
+        updated_at: stamp(ZONE_UPDATED),
+    })
 }
 
 fn locate_text(state: &Doc, id: crate::text_box::TextBoxId) -> Option<(usize, usize, &TextBox)> {

@@ -69,6 +69,7 @@ pub mod pdf_select_overlay;
 pub mod pdf_text;
 pub mod pen_pump;
 pub mod persist;
+pub mod place;
 pub mod plugins;
 pub mod prefs;
 pub mod pulse;

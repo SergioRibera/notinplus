@@ -8,6 +8,7 @@ use crate::bookmark::{Bookmark, Rgba, SourceRef, StrokeAnchor, TimestampMs};
 use crate::brush::{BrushPreset, Stroke};
 use crate::ids::{BookmarkId, StrokeId};
 use crate::image_box::{ImageBox, ImageBoxId};
+use crate::place::{Trace, Zone};
 use crate::text_box::{TextBox, TextBoxId, TextFrame};
 use notin_beautify::{StrokeFix, StrokeShape};
 
@@ -143,5 +144,22 @@ pub enum DocOp {
     /// layer.
     SetStroke {
         stroke: Stroke,
+    },
+    /// Call point `id` `name`; an empty one takes its name away.
+    NamePoint {
+        id: BookmarkId,
+        name: String,
+    },
+    /// Put a zone where the one with its id is, or a new one.
+    PutZone {
+        zone: Zone,
+    },
+    DeleteZone {
+        id: BookmarkId,
+    },
+    /// What a deleted place leaves behind; `None` when it is back.
+    SetTrace {
+        id: BookmarkId,
+        trace: Option<Trace>,
     },
 }

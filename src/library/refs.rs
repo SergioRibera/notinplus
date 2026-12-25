@@ -195,8 +195,8 @@ fn persist(guard: &RefsIndex) {
     }
 }
 
-/// Everything a canvas doc references: bookmark chips, bookmark
-/// bodies and text box bodies.
+/// Everything a canvas doc references: chips and notes of points, notes
+/// of zones and text box bodies.
 #[sismo::function("library::refs::doc_refs")]
 fn doc_refs(doc: &Doc) -> Vec<(RefOrigin, SourceRef)> {
     let mut out = Vec::new();
@@ -204,6 +204,10 @@ fn doc_refs(doc: &Doc) -> Vec<(RefOrigin, SourceRef)> {
         let origin = RefOrigin::Bookmark(bm.id.0);
         out.extend(bm.refs.iter().cloned().map(|r| (origin, r)));
         out.extend(scan_links(&bm.body).map(|r| (origin, r)));
+    }
+    for zone in doc.zones() {
+        let origin = RefOrigin::Bookmark(zone.id.0);
+        out.extend(scan_links(&zone.note).map(|r| (origin, r)));
     }
     for layer in &doc.layers {
         for text in &layer.texts {
@@ -227,7 +231,7 @@ pub struct Captured {
 pub fn capture(doc: &Doc) -> Captured {
     Captured {
         refs: doc_refs(doc),
-        pins: doc.bookmarks().iter().map(|b| b.id.0).collect(),
+        pins: doc.place_ids().map(|id| id.0).collect(),
     }
 }
 
@@ -317,7 +321,7 @@ pub fn rebuild<'a>(
     *guard = RefsIndex::default();
     let docs: Vec<(ItemId, &Doc)> = docs.into_iter().collect();
     for (item, doc) in &docs {
-        guard.record_pins(*item, doc.bookmarks().iter().map(|b| b.id.0));
+        guard.record_pins(*item, doc.place_ids().map(|id| id.0));
     }
     for (item, doc) in &docs {
         guard.replace(*item, doc_refs(doc));

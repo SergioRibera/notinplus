@@ -1950,7 +1950,7 @@ impl Board {
                     }
                 }
             }
-            // Layer attr, brush registry and bookmark ops don't touch
+            // Layer attr, brush registry, point and zone ops don't touch
             // the stroke-derived indices.
             op @ (DocOp::RegisterBrush { .. }
             | DocOp::AddLayer { .. }
@@ -1970,7 +1970,11 @@ impl Board {
             | DocOp::DeleteText { .. }
             | DocOp::AddImage { .. }
             | DocOp::SetImageFrame { .. }
-            | DocOp::DeleteImage { .. }) => {
+            | DocOp::DeleteImage { .. }
+            | DocOp::NamePoint { .. }
+            | DocOp::PutZone { .. }
+            | DocOp::DeleteZone { .. }
+            | DocOp::SetTrace { .. }) => {
                 self.doc.emit(op);
             }
         }

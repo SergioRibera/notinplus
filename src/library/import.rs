@@ -137,7 +137,7 @@ impl LibraryData {
             .values()
             .filter_map(|b| b.read().ok())
             .filter_map(|b| crate::doc::Doc::from_snapshot(&b).ok())
-            .map(|d| d.bookmarks().len())
+            .map(|d| d.place_ids().count())
             .sum();
         Review {
             documents: manifest.items.len(),

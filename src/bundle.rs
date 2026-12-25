@@ -818,16 +818,13 @@ fn build_manifest(
     }
 }
 
-/// Ink document bytes with every bookmark removed.
+/// Ink document bytes with every point and zone removed.
 #[sismo::function("bundle::strip_doc_marks")]
 fn strip_doc_marks(bytes: &[u8]) -> Vec<u8> {
     let Ok(mut doc) = crate::doc::Doc::from_snapshot(bytes) else {
         return bytes.to_vec();
     };
-    let ids: Vec<_> = doc.bookmarks().iter().map(|b| b.id).collect();
-    for id in ids {
-        doc.emit(crate::doc_op::DocOp::DeleteBookmark { id });
-    }
+    doc.forget_places();
     doc.snapshot_bytes().unwrap_or_else(|_| bytes.to_vec())
 }
 
