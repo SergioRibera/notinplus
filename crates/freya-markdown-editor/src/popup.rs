@@ -147,107 +147,166 @@ impl Component for Anchored {
     #[cfg_attr(feature = "sismo", sismo::function("markdown::anchored"))]
     fn render(&self) -> impl IntoElement {
         let mut anchor = use_state(Area::default);
-        let mut measured = use_state(Area::default);
-        // Where a finger went down in the popup and whether it travelled.
-        let touch = use_hook(|| Rc::new(Cell::new(None::<(CursorPoint, bool)>)));
-        let bounds = popup_bounds();
-        let dismiss = self.on_dismiss.clone().filter(|_| self.popup.is_some());
-        let popup = self.popup.clone().map(|popup| {
-            let size = *measured.read();
-            let (top, left) = popup_origin(*anchor.read(), (size.width(), size.height()), bounds);
-            let outside = dismiss.clone();
-            let escape = dismiss.clone();
-            rect()
-                .layer(Layer::Overlay)
-                .position(Position::new_global().top(top).left(left))
-                // Hidden until measured, so it never flashes off screen.
-                .opacity(if size.height() > 0. { 1. } else { 0. })
-                .on_sized(move |event: Event<SizedEventData>| {
-                    measured.set_if_modified(event.area);
-                })
-                .on_global_pointer_up(move |event: Event<PointerEventData>| {
-                    let Some(dismiss) = &outside else {
-                        return;
-                    };
-                    let point = event.global_location();
-                    let inside = |area: Area| area.contains(point.to_f32());
-                    if !inside(*measured.peek()) && !inside(*anchor.peek()) {
-                        dismiss.call(());
-                    }
-                })
-                .on_global_key_down(move |event: Event<KeyboardEventData>| {
-                    if event.key == Key::Named(NamedKey::Escape)
-                        && let Some(dismiss) = &escape
-                    {
-                        dismiss.call(());
-                    }
-                })
-                // The popup sits inside what it is anchored to: a touch or a
-                // scroll in it must not also edit or scroll the note below.
-                .on_pointer_down({
-                    let touch = Rc::clone(&touch);
-                    move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        if matches!(event.data(), PointerEventData::Touch(_)) {
-                            touch.set(Some((event.global_location(), false)));
-                        }
-                    }
-                })
-                .on_capture_global_pointer_move({
-                    let touch = Rc::clone(&touch);
-                    move |event: Event<PointerEventData>| {
-                        if let Some((origin, travelled)) = touch.get() {
-                            let at = event.global_location();
-                            let far = (at.x - origin.x).hypot(at.y - origin.y) >= SLOP;
-                            touch.set(Some((origin, travelled || far)));
-                        }
-                    }
-                })
-                .on_capture_global_pointer_up({
-                    let touch = Rc::clone(&touch);
-                    move |event: Event<PointerEventData>| {
-                        if let Some((_, true)) = touch.take() {
-                            LIFTED_AFTER_SCROLL.set(Some(event.global_location()));
-                        }
-                    }
-                })
-                .on_pointer_press(|event: Event<PointerEventData>| event.stop_propagation())
-                .on_touch_start(|event: Event<TouchEventData>| event.stop_propagation())
-                .on_wheel(|event: Event<WheelEventData>| event.stop_propagation())
-                .child(ReportedPopup { child: popup })
-        });
         rect()
             .on_sized(move |event: Event<SizedEventData>| anchor.set_if_modified(event.area))
             .child(self.child.clone())
-            .maybe_child(popup)
+            .maybe_child(self.popup.clone().map(|child| Popup {
+                child,
+                anchor,
+                on_dismiss: self.on_dismiss.clone(),
+            }))
     }
 }
 
-/// Window position `(top, left)` of a `popup` sized `(width, height)` for a
-/// button at `anchor`, kept inside `bounds`.
-#[cfg_attr(feature = "sismo", sismo::function("markdown::popup_origin"))]
-pub(crate) fn popup_origin(anchor: Area, popup: (f32, f32), bounds: Area) -> (f32, f32) {
-    let (width, height) = popup;
-    let below = anchor.max_y() + POPUP_GAP;
-    let above = anchor.min_y() - POPUP_GAP - height;
+/// The side a popup took, for as long as its button and the room stay.
+#[derive(Clone, Copy, PartialEq)]
+struct Side {
+    anchor: Area,
+    bounds: Area,
+    over: bool,
+}
+
+/// What an [`Anchored`] opens. Measured anew each time it opens.
+#[derive(Clone, PartialEq)]
+struct Popup {
+    child: Element,
+    anchor: State<Area>,
+    on_dismiss: Option<EventHandler<()>>,
+}
+
+impl Component for Popup {
+    #[cfg_attr(feature = "sismo", sismo::function("markdown::popup"))]
+    fn render(&self) -> impl IntoElement {
+        let anchor = self.anchor;
+        let mut measured = use_state(Area::default);
+        let side = use_hook(|| Rc::new(Cell::new(None::<Side>)));
+        // Where a finger went down in the popup and whether it travelled.
+        let touch = use_hook(|| Rc::new(Cell::new(None::<(CursorPoint, bool)>)));
+        let bounds = popup_bounds();
+        let window = *Platform::get().current_window().root_size.read();
+        let at = *anchor.read();
+        let size = measured.read().size;
+        let shown = size.height > 0.;
+        let over = side
+            .get()
+            .filter(|side| side.anchor == at && side.bounds == bounds)
+            .map_or_else(|| opens_over(at, size.height, bounds), |side| side.over);
+        if shown {
+            side.set(Some(Side {
+                anchor: at,
+                bounds,
+                over,
+            }));
+        }
+        let position = popup_position(at, (size.width, size.height), over, bounds, window);
+        let (outside, escape) = (self.on_dismiss.clone(), self.on_dismiss.clone());
+        rect()
+            .layer(Layer::Overlay)
+            .position(position)
+            // Hidden until measured, so it never flashes out of place.
+            .opacity(if shown { 1. } else { 0. })
+            .on_sized(move |event: Event<SizedEventData>| {
+                measured.set_if_modified(event.area);
+            })
+            .on_global_pointer_up(move |event: Event<PointerEventData>| {
+                let Some(dismiss) = &outside else {
+                    return;
+                };
+                let point = event.global_location();
+                let inside = |area: Area| area.contains(point.to_f32());
+                if !inside(*measured.peek()) && !inside(*anchor.peek()) {
+                    dismiss.call(());
+                }
+            })
+            .on_global_key_down(move |event: Event<KeyboardEventData>| {
+                if event.key == Key::Named(NamedKey::Escape)
+                    && let Some(dismiss) = &escape
+                {
+                    dismiss.call(());
+                }
+            })
+            // The popup sits inside what it is anchored to: a touch or a
+            // scroll in it must not also edit or scroll the note below.
+            .on_pointer_down({
+                let touch = Rc::clone(&touch);
+                move |event: Event<PointerEventData>| {
+                    event.stop_propagation();
+                    if matches!(event.data(), PointerEventData::Touch(_)) {
+                        touch.set(Some((event.global_location(), false)));
+                    }
+                }
+            })
+            .on_capture_global_pointer_move({
+                let touch = Rc::clone(&touch);
+                move |event: Event<PointerEventData>| {
+                    if let Some((origin, travelled)) = touch.get() {
+                        let at = event.global_location();
+                        let far = (at.x - origin.x).hypot(at.y - origin.y) >= SLOP;
+                        touch.set(Some((origin, travelled || far)));
+                    }
+                }
+            })
+            .on_capture_global_pointer_up({
+                let touch = Rc::clone(&touch);
+                move |event: Event<PointerEventData>| {
+                    if let Some((_, true)) = touch.take() {
+                        LIFTED_AFTER_SCROLL.set(Some(event.global_location()));
+                    }
+                }
+            })
+            .on_pointer_press(|event: Event<PointerEventData>| event.stop_propagation())
+            .on_touch_start(|event: Event<TouchEventData>| event.stop_propagation())
+            .on_wheel(|event: Event<WheelEventData>| event.stop_propagation())
+            .child(ReportedPopup {
+                child: self.child.clone(),
+            })
+    }
+}
+
+/// Whether a popup `height` tall for a button at `anchor` opens over it:
+/// only where it does not fit under it and does over it.
+fn opens_over(anchor: Area, height: f32, bounds: Area) -> bool {
+    bounds.height() > 0.
+        && anchor.max_y() + POPUP_GAP + height > bounds.max_y() - POPUP_MARGIN
+        && anchor.min_y() - POPUP_GAP - height >= bounds.min_y() + POPUP_MARGIN
+}
+
+/// Where a `popup` sized `(width, height)` goes for a button at `anchor`,
+/// kept inside `bounds`. It is laid out from the edge that stays put when
+/// its size changes: the one next to the button, or the one of `bounds` it
+/// leans on.
+fn popup_position(
+    anchor: Area,
+    (width, height): (f32, f32),
+    over: bool,
+    bounds: Area,
+    window: Size2D,
+) -> Position {
     let (min_top, max_bottom) = (bounds.min_y() + POPUP_MARGIN, bounds.max_y() - POPUP_MARGIN);
-    let top = if bounds.height() <= 0. || below + height <= max_bottom {
-        below
-    } else if above >= min_top {
-        above
+    let (min_left, max_right) = (bounds.min_x() + POPUP_MARGIN, bounds.max_x() - POPUP_MARGIN);
+    let (below, above) = (anchor.max_y() + POPUP_GAP, anchor.min_y() - POPUP_GAP);
+    let position = Position::new_global();
+    let position = if bounds.height() <= 0. {
+        position.top(below)
+    } else if over && above - height >= min_top {
+        position.bottom(window.height - above)
+    } else if !over && below + height <= max_bottom {
+        position.top(below)
+    } else if over || height > max_bottom - min_top {
+        position.top(min_top)
     } else {
-        (max_bottom - height).max(min_top)
+        position.bottom(window.height - max_bottom)
     };
-    let (min_left, max_left) = (
-        bounds.min_x() + POPUP_MARGIN,
-        (bounds.max_x() - width - POPUP_MARGIN).max(bounds.min_x() + POPUP_MARGIN),
-    );
-    let left = if bounds.width() <= 0. {
-        anchor.min_x()
+    let left = anchor.min_x();
+    if bounds.width() <= 0. {
+        position.left(left)
+    } else if left < min_left || width > max_right - min_left {
+        position.left(min_left)
+    } else if left + width > max_right {
+        position.right(window.width - max_right)
     } else {
-        anchor.min_x().clamp(min_left, max_left)
-    };
-    (top, left)
+        position.left(left)
+    }
 }
 
 pub(crate) fn popup_frame(colors: &EditorColors) -> Rect {
@@ -401,42 +460,109 @@ pub(crate) fn menu_separator(colors: &EditorColors) -> Element {
 
 #[cfg(test)]
 mod tests {
-    use freya::prelude::Area;
+    use std::cell::Cell;
 
-    use super::popup_origin;
+    use freya::prelude::*;
+    use freya_testing::prelude::*;
 
-    fn button(top: f32) -> Area {
-        Area::new((100., top).into(), (30., 30.).into())
+    use super::Anchored;
+
+    const WIDTH: f32 = 150.;
+
+    thread_local! {
+        static BUTTON: Cell<(f32, f32)> = const { Cell::new((0., 0.)) };
+        static HEIGHT: Cell<f32> = const { Cell::new(0.) };
+        static GROWING: Cell<Option<State<f32>>> = const { Cell::new(None) };
     }
 
-    fn window(width: f32, height: f32) -> Area {
-        Area::new((0., 0.).into(), (width, height).into())
+    fn app() -> Element {
+        let height = use_state(|| HEIGHT.get());
+        use_hook(|| GROWING.set(Some(height)));
+        let (left, top) = BUTTON.get();
+        let popup = rect()
+            .width(Size::px(WIDTH))
+            .height(Size::px(*height.read()));
+        rect()
+            .expanded()
+            .child(
+                rect()
+                    .position(Position::new_absolute().left(left).top(top))
+                    .child(Anchored::new(
+                        rect()
+                            .width(Size::px(30.))
+                            .height(Size::px(30.))
+                            .into_element(),
+                        Some(popup.into_element()),
+                    )),
+            )
+            .into_element()
+    }
+
+    /// The places a popup `height` tall shows in, from the first frame on.
+    fn places(runner: &mut TestingRunner) -> Vec<Area> {
+        let mut places: Vec<Area> = Vec::new();
+        for _ in 0..6 {
+            runner.sync_and_update();
+            let shown = runner.find(|node, element| {
+                let area = node.layout().area;
+                let popup = (area.width() - WIDTH).abs() < 0.5;
+                let seen = element.effect().and_then(|effect| effect.opacity);
+                (popup && seen == Some(1.)).then_some(area)
+            });
+            if let Some(area) = shown
+                && places.last() != Some(&area)
+            {
+                places.push(area);
+            }
+        }
+        places
+    }
+
+    fn open(button: (f32, f32), height: f32, window: (f32, f32)) -> (TestingRunner, Area) {
+        BUTTON.set(button);
+        HEIGHT.set(height);
+        let (mut runner, ()) = TestingRunner::new(app, window.into(), |_| {}, 1.);
+        let places = places(&mut runner);
+        assert_eq!(places.len(), 1, "it moved: {places:?}");
+        (runner, places[0])
+    }
+
+    fn grow(runner: &mut TestingRunner, height: f32) -> Vec<Area> {
+        runner.run_in(|| {
+            let mut growing = GROWING.get().expect("open");
+            growing.set(height);
+        });
+        places(runner)
     }
 
     #[test]
     fn opens_below_when_it_fits() {
-        let (top, left) = popup_origin(button(10.), (150., 200.), window(800., 600.));
-        assert!((top - 44.).abs() < f32::EPSILON);
-        assert!((left - 100.).abs() < f32::EPSILON);
+        let (_, at) = open((100., 10.), 200., (800., 600.));
+        assert!((at.min_y() - 44.).abs() < 0.5 && (at.min_x() - 100.).abs() < 0.5);
     }
 
     #[test]
-    fn flips_above_near_the_bottom() {
-        let (top, _) = popup_origin(button(550.), (150., 200.), window(800., 600.));
-        assert!((top - 346.).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn flips_above_a_covered_bottom() {
-        // Window 600 tall, but only the top 400 visible above a keyboard.
-        let (top, _) = popup_origin(button(330.), (150., 200.), window(800., 400.));
-        assert!((top - 126.).abs() < f32::EPSILON);
+    fn opens_above_near_the_bottom_and_grows_from_its_button() {
+        let (mut runner, at) = open((100., 550.), 200., (800., 600.));
+        assert!((at.max_y() - 546.).abs() < 0.5);
+        // Small enough to fit under the button too: it stays where it was.
+        for height in [320., 8., 120.] {
+            for at in grow(&mut runner, height) {
+                assert!((at.max_y() - 546.).abs() < 0.5, "jumped: {at:?}");
+            }
+        }
     }
 
     #[test]
     fn stays_inside_the_window() {
-        let (top, left) = popup_origin(button(100.), (300., 580.), window(320., 600.));
-        assert!((top - 12.).abs() < f32::EPSILON);
-        assert!((left - 12.).abs() < f32::EPSILON);
+        for button in [(280., 100.), (-40., 300.), (280., 560.)] {
+            let (mut runner, at) = open(button, 480., (320., 600.));
+            // What no longer fits beside its button leaves it to stay whole.
+            let bigger = grow(&mut runner, 584.);
+            for at in bigger.last().into_iter().chain([&at]) {
+                assert!(at.min_x() >= 7.5 && at.max_x() <= 312.5, "{at:?}");
+                assert!(at.min_y() >= 7.5 && at.max_y() <= 592.5, "{at:?}");
+            }
+        }
     }
 }
