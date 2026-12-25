@@ -199,6 +199,7 @@ fn load_doc_into_board(mount: CanvasMount, board: Arc<Mutex<Board>>) {
                 .unwrap_or_default();
             guard.set_viewport(next_view);
             guard.set_text_color(saved_view.and_then(|v| v.text_color));
+            guard.set_opened();
             if let Some(id) = id {
                 let (tx, rx) = flume::unbounded::<()>();
                 let (view_tx, view_rx) = flume::unbounded::<()>();

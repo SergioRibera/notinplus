@@ -343,6 +343,8 @@ pub struct Board {
     /// stable reference — a zero pair means "no paint has landed yet"
     /// and disables clamping entirely.
     last_surface_size: (f32, f32),
+    /// Its document is in place, with the view it was left at.
+    opened: bool,
     /// Text box under edit. See [`text`].
     text_session: Option<text::TextSession>,
     /// Laid-out height of every text box the UI has measured, in world
@@ -546,6 +548,7 @@ impl Default for Board {
                 paper.fetch_add(1, Ordering::Relaxed);
             }),
             last_surface_size: (0.0, 0.0),
+            opened: false,
             text_session: None,
             text_heights: HashMap::new(),
             tap: None,
@@ -862,6 +865,20 @@ impl Board {
     #[must_use]
     pub const fn viewport(&self) -> Viewport {
         self.viewport
+    }
+
+    /// The document is in place and so is the view it was left at: from
+    /// now on the view goes where the user, or what they follow, takes it.
+    pub const fn set_opened(&mut self) {
+        self.opened = true;
+    }
+
+    /// Whether something in the document can be brought into view: it is
+    /// loaded and the size it is shown at is known.
+    #[must_use]
+    pub fn can_be_shown_around(&self) -> bool {
+        let (width, height) = self.last_surface_size;
+        self.opened && width > 0.0 && height > 0.0
     }
 
     /// Adopt `viewport` wholesale. Scale is clamped to

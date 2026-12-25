@@ -33,6 +33,11 @@ fn missing(text: String) {
     Toasts::get().show(Toast::new(text).tone(ToastTone::Error));
 }
 
+/// Say that the point or zone something led to is not in its canvas.
+pub(crate) fn place_missing() {
+    missing(tr!("plugins-navigate-bookmark-gone"));
+}
+
 /// Open `target` with `placement`.
 #[sismo::function("plugins::navigate_open")]
 pub fn open(target: &SourceRef, placement: Placement) {
@@ -40,7 +45,7 @@ pub fn open(target: &SourceRef, placement: Placement) {
         SourceRef::External { url } => crate::external::open_url(url),
         SourceRef::Canvas { bookmark } => {
             let Some(doc) = super::builtin::canvas_kind().doc_of_bookmark(bookmark.0) else {
-                missing(tr!("plugins-navigate-bookmark-gone"));
+                place_missing();
                 return;
             };
             let anchor = CanvasAnchor {

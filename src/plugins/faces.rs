@@ -181,10 +181,11 @@ fn pdf_cover(cover: &CoverRequest) -> Element {
         .into_element()
 }
 
-/// How often, and how many times, a jump waits for the board of a
-/// freshly opened face to mount.
-const MOUNT_POLL: std::time::Duration = std::time::Duration::from_millis(80);
-const MOUNT_TRIES: usize = 25;
+/// How often, and for how long, a jump waits for a freshly opened face to
+/// have its document loaded and laid out. A long document on a slow disk
+/// takes a while; closing the face ends the wait.
+const MOUNT_POLL: std::time::Duration = std::time::Duration::from_millis(40);
+const MOUNT_TRIES: usize = 750;
 
 /// Something a face does with an anchor of its kind.
 pub(crate) trait Apply: Clone + 'static {
@@ -279,21 +280,26 @@ impl Apply for CanvasTarget {
             return true;
         };
         let mut guard = crate::canvas::lock(&board);
+        if !guard.can_be_shown_around() {
+            // What it leads to is not there yet, and the view the canvas
+            // was left at would replace the one chosen now.
+            return false;
+        }
         if let Some(layer) = anchor.layer {
             guard.set_active_layer(layer);
         }
         let place = anchor.bookmark.map(crate::ids::BookmarkId);
-        if place.is_some() && guard.world_center().is_none() {
-            // Not laid out yet.
-            return false;
-        }
-        let view = place.and_then(|place| guard.view_on_place(place));
-        if let Some(place) = place {
+        let Some(place) = place else {
+            return true;
+        };
+        let view = guard.view_on_place(place);
+        if view.is_some() {
             guard.arrive_at(place);
         }
         drop(guard);
-        if let Some(view) = view {
-            crate::canvas::glide(&board, view);
+        match view {
+            Some(view) => crate::canvas::glide(&board, view),
+            None => super::navigate::place_missing(),
         }
         true
     }

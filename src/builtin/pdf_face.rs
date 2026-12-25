@@ -212,6 +212,9 @@ impl crate::plugins::faces::Apply for PageTarget {
         let Some(board) = crate::active_boards::get(self.mount) else {
             return false;
         };
+        if !lock(&board).can_be_shown_around() {
+            return false;
+        }
         if let Some((x, y, w, h)) = rect {
             let view = lock(&board).view_centered_on(x + w / 2.0, y + h / 2.0);
             if let Some(view) = view {

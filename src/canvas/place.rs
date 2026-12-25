@@ -724,17 +724,21 @@ impl Board {
         }
     }
 
-    /// Something led to place `id`: it says so once, unless motion is
-    /// reduced.
+    /// Something led to place `id`: it says so once, with a ring that
+    /// opens, or that stays still when motion is reduced.
     pub fn arrive_at(&mut self, id: BookmarkId) {
         self.set_places_hidden(false);
-        if self.beautify_options().animate {
-            self.places.arrival = Some(Arrival {
-                id,
-                since: Instant::now(),
-            });
-        }
+        self.places.arrival = Some(Arrival {
+            id,
+            since: Instant::now(),
+        });
         self.notify();
+    }
+
+    /// The place something led to last.
+    #[cfg(test)]
+    pub(crate) fn arrived(&self) -> Option<BookmarkId> {
+        self.places.arrival.map(|arrival| arrival.id)
     }
 
     /// Ink is going down: names step back until it stops.

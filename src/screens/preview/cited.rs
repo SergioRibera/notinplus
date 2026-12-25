@@ -20,6 +20,7 @@ use crate::place::{Frame, PLACE_COLORS};
 use crate::references;
 
 mod broken;
+mod visit;
 
 const DESKTOP: (f32, f32) = (900.0, 760.0);
 const PHONE: (f32, f32) = (390.0, 844.0);

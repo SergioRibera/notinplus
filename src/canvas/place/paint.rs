@@ -43,6 +43,8 @@ const TAG_LINE: SkColor = SkColor::from_rgb(0xD9, 0xD8, 0xD4);
 
 /// How long an arrival shows.
 const ARRIVAL: Duration = Duration::from_millis(1_300);
+/// The moment of an arrival shown all along when motion is reduced.
+const STILL: f32 = 0.35;
 /// How long after writing names come back, and how much of them stays.
 const WRITING: Duration = Duration::from_millis(700);
 const STEPPED_BACK: f32 = 0.25;
@@ -386,7 +388,12 @@ impl Board {
         let shown = self.names_shown();
         let arrival = self.places.arrival.and_then(|arrival| {
             let t = arrival.since.elapsed().as_secs_f32() / ARRIVAL.as_secs_f32();
-            (t < 1.0).then_some((arrival.id, t))
+            let shown = if self.beautify_options().animate {
+                t
+            } else {
+                STILL
+            };
+            (t < 1.0).then_some((arrival.id, shown))
         });
         let (width, height) = self.last_surface_size;
         let screen = (-80.0, -80.0, width + 80.0, height + 80.0);

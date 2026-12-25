@@ -209,6 +209,23 @@ fn shell_with(
     size: (f32, f32),
     gutters: notin_ui_kit::Gutters,
 ) -> impl Fn() -> Element {
+    shell_over(
+        move || {
+            crate::state::use_fixed_library(Arc::new(library()));
+        },
+        body,
+        size,
+        gutters,
+    )
+}
+
+/// The app around `body`, its screens over what `use_library` provides.
+fn shell_over(
+    use_library: impl Fn(),
+    body: fn() -> Element,
+    size: (f32, f32),
+    gutters: notin_ui_kit::Gutters,
+) -> impl Fn() -> Element {
     move || {
         let area = use_state(move || Area::new((0.0, 0.0).into(), size.into()));
         let covered = use_memo(move || gutters);
@@ -235,7 +252,7 @@ fn shell_with(
             );
         });
         crate::update::use_preview_updates(PREVIEW_RELEASE.with(|r| r.borrow().clone()));
-        crate::state::use_fixed_library(Arc::new(library()));
+        use_library();
         crate::screens::home::use_browse_root();
         rect()
             .expanded()

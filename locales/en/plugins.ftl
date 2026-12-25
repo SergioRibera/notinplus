@@ -7,7 +7,7 @@ plugins-pdf-description = Import PDFs, write on them and search their text.
 plugins-missing-title = Needs a plugin
 # $kind: id of the missing plugin.
 plugins-missing-body = This document opens with a plugin that isn't installed or is turned off ({ $kind }). Install it from Settings › Plugins.
-plugins-navigate-bookmark-gone = That point no longer exists
+plugins-navigate-bookmark-gone = That place no longer exists
 plugins-navigate-needs-plugin = That reference needs a plugin that isn't installed
 plugins-navigate-document-gone = The reference points to a document that no longer exists
 # $percent: whole number from 0 to 100.
