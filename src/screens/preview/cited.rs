@@ -112,9 +112,12 @@ fn link(id: BookmarkId) -> SourceRef {
     references::canvas_place(cited().canvas, id.0)
 }
 
+/// The text of the note on screen, its editor and whether it is open.
+type Shown = (State<String>, EditorController, State<bool>);
+
 thread_local! {
     static TEXT: RefCell<String> = const { RefCell::new(String::new()) };
-    static NOTE: Cell<Option<(State<String>, EditorController, State<bool>)>> =
+    static NOTE: Cell<Option<Shown>> =
         const { Cell::new(None) };
 }
 
@@ -222,7 +225,7 @@ impl Note {
         }
     }
 
-    fn key(&mut self, key: Key) {
+    fn key(&mut self, key: &Key) {
         for name in [KeyboardEventName::KeyDown, KeyboardEventName::KeyUp] {
             self.runner.send_event(PlatformEvent::Keyboard {
                 name,
@@ -237,7 +240,7 @@ impl Note {
 
     fn write(&mut self, text: &str) {
         for letter in text.chars() {
-            self.key(Key::Character(letter.to_string()));
+            self.key(&Key::Character(letter.to_string()));
         }
     }
 
@@ -318,12 +321,12 @@ fn pasting_a_place_asks_how_and_enter_takes_the_live_crop() {
     let c = *cited();
     let mut note = Note::new(DESKTOP, "Mira");
     note.focus();
-    note.key(Key::Character(chip(c.zone, "Lado")));
+    note.key(&Key::Character(chip(c.zone, "Lado")));
     note.until("the forms", |note| {
         note.at("Imagen fija").is_some() || note.at("Still picture").is_some()
     });
     note.shot("cited-forms");
-    note.key(Key::Named(NamedKey::Enter));
+    note.key(&Key::Named(NamedKey::Enter));
     note.until("the crop", |note| note.pictures() == 1);
     let text = note.text();
     assert!(text.starts_with("Mira"), "{text}");
@@ -336,9 +339,9 @@ fn leaving_the_forms_keeps_the_reference() {
     let c = *cited();
     let mut note = Note::new(PHONE, "Mira ");
     note.focus();
-    note.key(Key::Character(chip(c.point, "viejo")));
+    note.key(&Key::Character(chip(c.point, "viejo")));
     note.shot("cited-forms-phone");
-    note.key(Key::Named(NamedKey::Escape));
+    note.key(&Key::Named(NamedKey::Escape));
     let text = note.text();
     assert!(text.contains(&chip(c.point, "Entra la turbina")), "{text}");
     assert!(!text.contains("notein:live"), "{text}");
@@ -373,7 +376,7 @@ fn a_zone_is_chosen_on_the_canvas_and_cited() {
         note.shot(&format!("cited-choose-{name}"));
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         // A loop around the middle of the paper.
-        let corner = |x: f64, y: f64| (w * 0.5 + x * 90.0, h * 0.5 + y * 70.0);
+        let corner = |x: f64, y: f64| (x.mul_add(90.0, w * 0.5), y.mul_add(70.0, h * 0.5));
         note.runner.press_cursor(corner(-1.0, -1.0));
         for at in [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -0.8)] {
             note.runner.move_cursor(corner(at.0, at.1));
@@ -412,7 +415,7 @@ fn leaving_the_choice_changes_nothing() {
     note.runner.press_cursor((450.0, 380.0));
     // Closing in the middle of the gesture.
     note.runner.move_cursor((520.0, 430.0));
-    note.key(Key::Named(NamedKey::Escape));
+    note.key(&Key::Named(NamedKey::Escape));
     note.runner.release_cursor((520.0, 430.0));
     note.settle();
     assert!(

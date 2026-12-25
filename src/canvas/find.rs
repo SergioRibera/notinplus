@@ -117,7 +117,7 @@ impl Board {
                 x0 - POINT,
                 POINT.mul_add(-1.6, y0),
                 x1 + POINT,
-                y1 + POINT * 0.4,
+                POINT.mul_add(0.4, y1),
             )
         } else {
             Rect::new(x0 - ROOM, y0 - ROOM, x1 + ROOM, y1 + ROOM)

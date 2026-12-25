@@ -314,7 +314,7 @@ fn another_device_changes_what_is_held() {
     board.merge_updates(&updates).expect("merges");
     board.press_move(Pointer::Mouse, at(330.0, 260.0));
     board.press_up(Pointer::Mouse, (330.0, 260.0));
-    assert!(board.doc().zones().is_empty());
+    assert_eq!(board.doc().zones(), []);
     assert_eq!(board.picked_place(), None);
 }
 

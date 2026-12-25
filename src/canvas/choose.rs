@@ -200,7 +200,7 @@ mod tests {
         assert!(chosen.is_zone());
         assert!(matches!(chosen.into_op(), Some(DocOp::PutZone { .. })));
         drag(&mut board, &[(600.0, 500.0)]);
-        assert!(board.doc().zones().is_empty());
+        assert_eq!(board.doc().zones(), []);
         assert_eq!(board.doc().bookmarks().len(), 1);
     }
 

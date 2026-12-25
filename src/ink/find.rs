@@ -41,7 +41,9 @@ fn go(board: &Arc<Mutex<Board>>, found: Option<Found>) {
     let view = {
         let mut board = lock(board);
         board.mark_found(found);
-        found.and_then(|found| board.view_on_found(found))
+        let view = found.and_then(|found| board.view_on_found(found));
+        drop(board);
+        view
     };
     if let Some(view) = view {
         glide(board, view);

@@ -197,7 +197,7 @@ impl Component for Zoom {
                 pill.set_if_modified(e.area);
             })
             .on_tap(move |e: Event<PressEventData>| {
-                Self::open(&board, find, beside(*pill.peek(), &e))
+                Self::open(&board, find, beside(*pill.peek(), &e));
             })
             .child(Text::new(tr!("ink-zoom-percent", "percent" => percent)).role(TextRole::Meta))
     }

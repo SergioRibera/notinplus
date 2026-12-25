@@ -427,6 +427,7 @@ impl PartialEq for SlashMenu {
 const SECTION_LIMIT: usize = 60;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::large_enum_variant, reason = "a menu has a handful of headers")]
 pub(crate) enum MenuRow {
     Header(String),
     Item(Suggestion),
