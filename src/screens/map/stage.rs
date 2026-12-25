@@ -94,10 +94,16 @@ impl Navigator {
         *self.view.read()
     }
 
+    /// The view now, as a copy: moving the map writes what this reads,
+    /// so nobody may hold on to it.
+    fn now(&self) -> View {
+        *self.view.peek()
+    }
+
     /// The view, when the user chose it.
     #[must_use]
     pub(super) fn chosen(&self) -> Option<View> {
-        self.ground.borrow().chosen.then(|| *self.view.peek())
+        self.ground.borrow().chosen.then(|| self.now())
     }
 
     /// What the map holds and the stage it is on changed.
@@ -119,7 +125,7 @@ impl Navigator {
         } else if refit {
             View::fit(&content, &frame)
         } else {
-            view.peek().settled(&content, &frame)
+            self.now().settled(&content, &frame)
         };
         if first || refit {
             view.set_if_modified(next);
@@ -147,7 +153,7 @@ impl Navigator {
             view.set_if_modified(to);
             return;
         }
-        let from = *view.peek();
+        let from = self.now();
         if from == to {
             return;
         }
@@ -180,7 +186,7 @@ impl Navigator {
     pub(super) fn zoom(&self, factor: f32) {
         let ground = *self.ground.borrow();
         self.choose();
-        self.glide(self.view.peek().zoomed(
+        self.glide(self.now().zoomed(
             ground.frame.center(),
             factor,
             &ground.content,
@@ -192,7 +198,7 @@ impl Navigator {
     pub(super) fn reveal(&self, at: (f32, f32)) {
         let ground = *self.ground.borrow();
         self.choose();
-        let scale = self.view.peek().scale.max(0.8);
+        let scale = self.now().scale.max(0.8);
         self.glide(
             View::centered(at, scale, &ground.frame).settled(&ground.content, &ground.frame),
         );
@@ -203,7 +209,7 @@ impl Navigator {
         let ground = *self.ground.borrow();
         self.choose();
         self.show(
-            View::centered(at, self.view.peek().scale, &ground.frame)
+            View::centered(at, self.now().scale, &ground.frame)
                 .settled(&ground.content, &ground.frame),
         );
     }
@@ -211,7 +217,7 @@ impl Navigator {
     fn nudge(&self, dx: f32, dy: f32) {
         let ground = *self.ground.borrow();
         self.choose();
-        let view = *self.view.peek();
+        let view = self.now();
         self.glide(
             View {
                 tx: view.tx + dx,
@@ -320,7 +326,7 @@ impl Surface {
     fn down(&self, id: u64, at: CursorPoint) {
         self.nav.stop();
         let at = self.local(at);
-        let view = *self.nav.view.peek();
+        let view = self.nav.now();
         let slack = if id == MOUSE { 0.0 } else { FINGER };
         let hit = self.scene.hit(at, view, self.selected, slack);
         let act = self
@@ -351,7 +357,7 @@ impl Surface {
             id,
             self.local(at),
             &self.scene,
-            *self.nav.view.peek(),
+            self.nav.now(),
             (&ground.content, &ground.frame),
             Instant::now(),
         );
@@ -363,7 +369,7 @@ impl Surface {
         let act = self
             .hand
             .borrow_mut()
-            .up(id, &self.scene, *self.nav.view.peek(), Instant::now());
+            .up(id, &self.scene, self.nav.now(), Instant::now());
         self.act(act);
     }
 
@@ -378,7 +384,7 @@ impl Surface {
                 self.nav.show(view.resisted(&ground.content, &ground.frame));
             }
             Some(Act::Settle) => {
-                let view = *self.nav.view.peek();
+                let view = self.nav.now();
                 self.nav.glide(view.settled(&ground.content, &ground.frame));
             }
             Some(Act::Select(key)) => self.on_do.call(Did::Select(key)),
@@ -405,7 +411,7 @@ impl Surface {
 
     /// The card at `at`, and its row there.
     fn card_at(&self, at: (f32, f32)) -> Option<(Key, Option<Key>)> {
-        let (card, row) = match self.scene.hit(at, *self.nav.view.peek(), None, FINGER)? {
+        let (card, row) = match self.scene.hit(at, self.nav.now(), None, FINGER)? {
             Hit::Card { card, row } => (card, row),
             Hit::Handle(card) => (card, None),
             Hit::Line(_) => return None,
@@ -572,7 +578,7 @@ impl Component for Stage {
                 let factor = (-(e.delta_y as f32) * WHEEL).exp();
                 let ground = *wheel.nav.ground.borrow();
                 wheel.nav.choose();
-                wheel.nav.show(wheel.nav.view.peek().zoomed(
+                wheel.nav.show(wheel.nav.now().zoomed(
                     wheel.local(e.global_location),
                     factor,
                     &ground.content,

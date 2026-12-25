@@ -204,3 +204,42 @@ fn label_at(runner: &TestingRunner, text: &str) -> Option<(f64, f64)> {
             })
     })
 }
+
+/// Middle of the stage on a desktop, clear of everything over it.
+const ON_THE_STAGE: (f64, f64) = (640.0, 420.0);
+
+#[test]
+fn the_wheel_zooms_the_map() {
+    let mut runner = runner(DESKTOP);
+    for delta in [-120.0, -120.0, 240.0, 9_000.0, -90_000.0] {
+        runner.scroll(ON_THE_STAGE, (0.0, delta));
+    }
+    settle(&mut runner);
+    assert!(shows(&runner, "No connections"));
+}
+
+#[test]
+fn the_minimap_can_be_dragged() {
+    let mut runner = runner(DESKTOP);
+    runner.scroll(ON_THE_STAGE, (0.0, -600.0));
+    let from = (1440.0 - 130.0, 900.0 - 80.0);
+    runner.press_cursor(from);
+    for step in 1..=5 {
+        runner.move_cursor((f64::from(step).mul_add(-12.0, from.0), from.1));
+    }
+    runner.release_cursor(from);
+    settle(&mut runner);
+    assert!(shows(&runner, "No connections"));
+}
+
+#[test]
+fn the_keyboard_moves_and_zooms_the_map() {
+    let mut runner = runner(DESKTOP);
+    let keys = ["+", "+", "-", "0", "+"].map(|k| Key::Character(k.to_owned()));
+    let arrows = [NamedKey::ArrowLeft, NamedKey::ArrowDown].map(Key::Named);
+    for key in keys.into_iter().chain(arrows) {
+        runner.press_key(key);
+    }
+    settle(&mut runner);
+    assert!(shows(&runner, "No connections"));
+}
