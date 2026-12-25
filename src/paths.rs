@@ -56,5 +56,6 @@ pub(crate) fn sandbox() {
     });
 }
 
+/// Tests have a scratch directory; the app uses the real one.
 #[cfg(not(test))]
-const fn sandbox() {}
+pub(crate) const fn sandbox() {}

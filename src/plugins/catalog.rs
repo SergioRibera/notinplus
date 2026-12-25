@@ -14,6 +14,9 @@ static CATALOG: OnceLock<RwLock<PluginCatalog>> = OnceLock::new();
 
 #[sismo::function("plugins::catalog_init")]
 fn init() -> RwLock<PluginCatalog> {
+    // The Bible asks istmo for its folder by itself, so a test that starts
+    // with the catalog must already have a scratch one.
+    crate::paths::sandbox();
     let mut catalog = PluginCatalog::default();
     let builtins: [Arc<dyn notin_plugin::plugin::Plugin>; 4] = [
         Arc::new(CanvasPlugin),
