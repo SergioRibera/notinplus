@@ -12,7 +12,7 @@ use freya_canvas_bg::AttributionMode;
 
 use super::select::{Reshape, Selection};
 use super::surface::AnchorSourceRef;
-use super::{Board, Bounds, InputMode, Viewport};
+use super::{Board, Bounds, Viewport};
 use crate::bookmark::{Bookmark, Rgba, StrokeAnchor, WorldPoint};
 use crate::doc_op::DocOp;
 use crate::ids::BookmarkId;
@@ -260,7 +260,7 @@ impl Board {
         if self.places.picked == Some(id) {
             return;
         }
-        self.clear_selection();
+        self.drop_selection();
         self.places.picked = Some(id);
         self.notify();
     }
@@ -448,7 +448,7 @@ impl Board {
     }
 
     /// Drop a point with its tip at `(wx, wy)` (world) and ask the UI to
-    /// open it. The point tool goes back to selecting.
+    /// open it. The tool used before comes back once it is let go.
     #[sismo::function("place::drop_point")]
     pub fn drop_point(&mut self, (wx, wy): (f32, f32)) {
         if self.is_read_only() {
@@ -467,9 +467,7 @@ impl Board {
             crate::format::now(),
             refs,
         );
-        if self.input_mode() == InputMode::Point {
-            self.set_input_mode(InputMode::Lasso);
-        }
+        self.point_dropped();
         self.places.asked = Some(if self.cites_places() {
             self.made(id);
             Ask::Card(id)
@@ -477,6 +475,7 @@ impl Board {
             Ask::Note(id)
         });
         self.set_places_hidden(false);
+        self.settle_hand();
         self.notify();
     }
 
@@ -693,6 +692,8 @@ impl Board {
             return false;
         };
         self.apply_ops_as_one(ops);
+        self.settle_places();
+        self.settle_hand();
         true
     }
 

@@ -1,8 +1,8 @@
 //! Images on the [`Board`]: adding them, hit testing and erasing. They are
 //! moved and resized as part of the selection (see `canvas::select`).
 
+use super::Board;
 use super::select::Selection;
-use super::{Board, InputMode};
 use crate::doc_op::DocOp;
 use crate::image_box::{ImageBox, ImageBoxId};
 
@@ -34,8 +34,8 @@ impl Board {
         let image = ImageBox::centred(asset, natural, cx, cy);
         let id = image.id;
         self.apply_ops_as_one(vec![DocOp::AddImage { layer_id, image }]);
-        self.set_input_mode(InputMode::Lasso);
         self.set_selection(Selection::picture(id));
+        self.select_for_now();
         true
     }
 
@@ -178,6 +178,7 @@ mod tests {
     #[test]
     fn a_tap_takes_it_and_another_outside_lets_go() {
         let (mut board, id) = board_with_image();
+        board.set_input_mode(crate::canvas::InputMode::Lasso);
         drag(&mut board, (390.0, 5.0), (390.0, 5.0));
         assert_eq!(selected(&board), None);
         drag(&mut board, (200.0, 150.0), (200.0, 150.0));

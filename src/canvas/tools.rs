@@ -122,7 +122,7 @@ impl Board {
             at: Instant::now(),
             preset: self.current_preset,
             previous: self.previous_preset,
-            mode: self.input_mode,
+            mode: self.own_tool().mode,
         });
         match action {
             PenDoubleTap::Nothing => {}

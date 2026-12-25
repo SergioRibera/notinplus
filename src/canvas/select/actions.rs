@@ -121,6 +121,7 @@ impl Board {
             )
             .collect();
         self.apply_ops_as_one(ops);
+        self.settle_hand();
     }
 
     /// Whether everything selected can go to other layers, and which ones

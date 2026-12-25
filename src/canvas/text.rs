@@ -121,20 +121,6 @@ impl TextScene {
 }
 
 impl Board {
-    /// Enter [`InputMode::Text`], or go back to the mode used before it.
-    /// Returns the new mode.
-    #[sismo::function("canvas_text::toggle_mode")]
-    pub fn toggle_text_mode(&mut self) -> InputMode {
-        let next = if self.input_mode == InputMode::Text {
-            self.mode_before_text
-        } else {
-            self.mode_before_text = self.input_mode;
-            InputMode::Text
-        };
-        self.set_input_mode(next);
-        next
-    }
-
     /// Bump the counter the text UI watches, after anything that changes
     /// what [`Self::text_scene`] returns.
     pub(super) const fn touch_text_scene(&mut self) {
@@ -449,6 +435,12 @@ impl Board {
     /// blank box is dropped (and deleted when it was stored).
     #[sismo::function("canvas_text::end_session")]
     pub fn end_text_session(&mut self) {
+        self.store_text_session();
+        self.settle_hand();
+    }
+
+    /// Close the edit session under a press that goes on.
+    pub(super) fn store_text_session(&mut self) {
         let Some(session) = self.text_session.take() else {
             return;
         };
@@ -497,6 +489,7 @@ impl Board {
         if let Some(original) = session.original {
             self.apply_ops_as_one(vec![DocOp::DeleteText { id: original.id }]);
         }
+        self.settle_hand();
         self.touch_text_scene();
         self.notify();
     }
@@ -798,7 +791,7 @@ mod tests {
         board.set_input_mode(InputMode::Text);
         board.text_tap(50.0, 50.0);
         board.set_session_markdown("x");
-        assert_eq!(board.toggle_text_mode(), InputMode::Draw);
+        board.set_input_mode(InputMode::Draw);
         assert!(board.text_session().is_none());
         assert_eq!(board.text_scene().layers.len(), 1);
     }

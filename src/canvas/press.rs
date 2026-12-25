@@ -7,9 +7,15 @@
 //! mouse press or a touch, and whichever of the two arrived first must not
 //! leave a second stroke behind.
 
+use std::time::{Duration, Instant};
+
 use super::{Board, InputMode};
-use crate::brush::{BrushKind, BrushPreset, InkPoint};
+use crate::brush::InkPoint;
 use crate::pen_pump::PEN_TOUCH_FILTER_RADIUS;
+
+/// A press this long without a word is over when another pointer presses:
+/// its lift went to some other window.
+const LOST_LIFT: Duration = Duration::from_secs(2);
 
 /// Who presses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,19 +53,12 @@ enum Action {
     Nothing,
 }
 
-/// The tool picked on the toolbar, which a [`HeldTool`] puts aside.
-#[derive(Clone, Copy, Debug)]
-pub struct OwnTool {
-    pub mode: InputMode,
-    pub preset: BrushPreset,
-    pub color: [u8; 4],
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Press {
     pointer: Pointer,
     action: Action,
-    own: Option<OwnTool>,
+    /// When it was last heard of.
+    heard: Instant,
 }
 
 /// Why the active layer took nothing.
@@ -82,7 +81,7 @@ impl Board {
     #[sismo::function("press::down")]
     pub fn press_down(&mut self, pointer: Pointer, held: HeldTool, point: InkPoint) {
         if let Some(press) = self.press {
-            if press.pointer == pointer {
+            if press.pointer == pointer || press.heard.elapsed() > LOST_LIFT {
                 // Its lift got lost.
                 self.finish_press(press);
             } else if pointer == Pointer::Pen {
@@ -94,7 +93,7 @@ impl Board {
         if pointer == Pointer::Pen {
             self.drop_pen_echoes(point.x, point.y);
         }
-        let own = self.take_up(held);
+        self.take_up(held);
         let action = if self.input_mode != InputMode::Text
             && self.text_session.is_some()
             && self.on_text_session(point.x, point.y)
@@ -103,14 +102,14 @@ impl Board {
             Action::Nothing
         } else {
             if self.input_mode != InputMode::Text {
-                self.end_text_session();
+                self.store_text_session();
             }
             self.action_at(pointer, point.x, point.y)
         };
         self.press = Some(Press {
             pointer,
             action,
-            own,
+            heard: Instant::now(),
         });
         match action {
             Action::Ink => {
@@ -133,10 +132,12 @@ impl Board {
     /// The press of `pointer` moved to `point`.
     #[sismo::function("press::move")]
     pub fn press_move(&mut self, pointer: Pointer, point: InkPoint) {
-        let Some(press) = self.press.filter(|p| p.pointer == pointer) else {
+        let Some(press) = self.press.as_mut().filter(|p| p.pointer == pointer) else {
             return;
         };
-        match press.action {
+        press.heard = Instant::now();
+        let action = press.action;
+        match action {
             Action::Ink => self.extend_screen(point),
             Action::InkOrTap => {
                 self.text_press_move(point.x, point.y);
@@ -159,10 +160,10 @@ impl Board {
         if press.action == Action::Tap {
             self.press = None;
             self.text_press_up(x, y);
-            self.put_back(press.own);
+            self.press_over();
         } else if press.action == Action::InkOrTap && self.ink_was_a_tap(x, y) {
             self.press = None;
-            self.put_back(press.own);
+            self.press_over();
         } else {
             self.finish_press(press);
         }
@@ -195,7 +196,37 @@ impl Board {
             Action::Place => self.place_cancel(),
             Action::Nothing => {}
         }
-        self.put_back(press.own);
+        self.press_over();
+    }
+
+    /// As if nothing had been heard of the press for long.
+    #[cfg(test)]
+    pub(super) fn age_press(&mut self) {
+        if let Some(press) = self.press.as_mut()
+            && let Some(before) = press.heard.checked_sub(LOST_LIFT * 2)
+        {
+            press.heard = before;
+        }
+    }
+
+    /// The window went to the back: lifts and keys no longer reach it. The
+    /// pen does without a focused window.
+    #[sismo::function("press::unattended")]
+    pub fn unattended(&mut self) {
+        self.hold_keys(false, false);
+        self.set_pan_hold(false);
+        if let Some(press) = self.press.filter(|p| p.pointer != Pointer::Pen) {
+            self.finish_press(press);
+        }
+        if !self.finger_positions.is_empty() {
+            self.finger_positions.clear();
+            self.gesture_baseline = None;
+            self.gesture_active = false;
+            self.touch_pan_finger = None;
+            self.touch.forget();
+            self.text_press_cancel();
+        }
+        self.pan_end();
     }
 
     /// Whether `pointer` is pressing, and every sample of it counts: ink
@@ -234,7 +265,7 @@ impl Board {
             Action::Place => self.place_up(),
             Action::Nothing => {}
         }
-        self.put_back(press.own);
+        self.press_over();
     }
 
     fn action_at(&self, pointer: Pointer, x: f32, y: f32) -> Action {
@@ -312,61 +343,6 @@ impl Board {
         }
     }
 
-    /// Switch to the tool the pen asks for, returning the toolbar's own.
-    fn take_up(&mut self, held: HeldTool) -> Option<OwnTool> {
-        if held == HeldTool::Own {
-            return None;
-        }
-        self.end_text_session();
-        if held == HeldTool::Select {
-            self.take_back_shortcut();
-        }
-        let own = self.own_tool();
-        match held {
-            HeldTool::Eraser => {
-                let mut eraser = BrushPreset::eraser();
-                if let Some(scale) = self.size_scales.get(&BrushKind::Eraser) {
-                    eraser.size_scale = *scale;
-                }
-                self.input_mode = InputMode::Draw;
-                self.current_preset = eraser;
-            }
-            HeldTool::Select => self.input_mode = InputMode::Lasso,
-            HeldTool::Own => {}
-        }
-        self.touch_text_scene();
-        Some(own)
-    }
-
-    fn put_back(&mut self, own: Option<OwnTool>) {
-        let Some(own) = own else {
-            return;
-        };
-        self.input_mode = own.mode;
-        self.current_preset = own.preset;
-        self.current_color = own.color;
-        self.touch_text_scene();
-        self.notify();
-    }
-
-    /// The tool picked on the toolbar, also while the pen holds another.
-    #[must_use]
-    pub fn own_tool(&self) -> OwnTool {
-        self.press.and_then(|p| p.own).unwrap_or(OwnTool {
-            mode: self.input_mode,
-            preset: self.current_preset,
-            color: self.current_color,
-        })
-    }
-
-    /// End a press made with a tool the pen held, before the toolbar's own
-    /// tool changes under it.
-    pub(super) fn let_go_of_held_tool(&mut self) {
-        if self.press.is_some_and(|p| p.own.is_some()) {
-            self.press_abort();
-        }
-    }
-
     /// The active layer, when it takes edits. A refusal is kept for the UI
     /// to explain.
     pub(super) fn layer_to_edit(&mut self) -> Option<u32> {
@@ -405,6 +381,7 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brush::{BrushKind, BrushPreset};
 
     fn at(x: f32, y: f32) -> InkPoint {
         InkPoint::new(x, y, 128, 0, 8_000)

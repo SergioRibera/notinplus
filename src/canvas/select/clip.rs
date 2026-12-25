@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::reshape::Reshape;
 use super::{Bounds, Selection};
 use crate::brush::{BrushPreset, Stroke};
-use crate::canvas::{Board, InputMode};
+use crate::canvas::Board;
 use crate::doc_op::DocOp;
 use crate::ids::StrokeId;
 use crate::image_box::{ImageBox, ImageBoxId};
@@ -122,9 +122,9 @@ impl Board {
             pasted.images.push(image.id);
             ops.push(DocOp::AddImage { layer_id, image });
         }
-        self.set_input_mode(InputMode::Lasso);
         self.apply_ops_as_one(ops);
         self.set_selection(pasted);
+        self.select_for_now();
         true
     }
 
@@ -160,12 +160,12 @@ impl Board {
             color: self.text_color.unwrap_or(crate::text_box::AUTO_TEXT_COLOR),
         };
         let id = text.id;
-        self.set_input_mode(InputMode::Lasso);
         self.apply_ops_as_one(vec![DocOp::AddText { layer_id, text }]);
         self.set_selection(Selection {
             texts: vec![id],
             ..Selection::default()
         });
+        self.select_for_now();
         true
     }
 

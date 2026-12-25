@@ -72,3 +72,156 @@ fn a_note_made_from_a_selection_and_deleted_leaves_the_tool_working() {
         selecting_works(&mut runner, &board, "its note was deleted");
     }
 }
+
+/// A press with the chosen tool on empty paper does what the tool does.
+fn chosen_works(
+    runner: &mut TestingRunner,
+    board: &Arc<Mutex<Board>>,
+    chosen: InputMode,
+    after: &str,
+) {
+    assert_eq!(lock(board).input_mode(), chosen, "{after}");
+    let marks = |board: &Arc<Mutex<Board>>| {
+        let board = lock(board);
+        board.doc().stroke_count()
+    };
+    let before = marks(board);
+    match chosen {
+        InputMode::Lasso => {
+            drag(runner, (90.0, 280.0), (90.0, 280.0));
+            runner.click_cursor((160.0, 320.0));
+            settle(runner);
+            assert_eq!(selected(board), 1, "{after}: a tap on the ink");
+            named_key(runner, NamedKey::Escape);
+        }
+        InputMode::Text => {
+            runner.click_cursor((200.0, 620.0));
+            settle(runner);
+            assert!(lock(board).text_session().is_some(), "{after}: writing");
+            lock(board).end_text_session();
+            settle(runner);
+        }
+        _ => {
+            drag(runner, (120.0, 600.0), (200.0, 630.0));
+            assert_eq!(marks(board), before + 1, "{after}: ink");
+            lock(board).undo();
+            settle(runner);
+        }
+    }
+    assert_eq!(lock(board).input_mode(), chosen, "{after}, and a press");
+}
+
+fn command(runner: &mut TestingRunner, key: &str) {
+    letter(runner, key, Modifiers::CONTROL);
+}
+
+fn focus_window(runner: &mut TestingRunner, focused: bool) {
+    runner.run_in(|| {
+        let mut state = Platform::get().current_window().is_app_focused;
+        state.set(focused);
+    });
+    settle(runner);
+}
+
+type Passing = (&'static str, fn(&mut TestingRunner, &Arc<Mutex<Board>>));
+
+/// What borrows a canvas for a while, ended every way there is.
+const PASSING: [Passing; 9] = [
+    ("everything selected, then Escape", |runner, _| {
+        command(runner, "a");
+        named_key(runner, NamedKey::Escape);
+    }),
+    (
+        "everything selected, deleted and undone",
+        |runner, board| {
+            command(runner, "a");
+            named_key(runner, NamedKey::Delete);
+            lock(board).undo();
+            settle(runner);
+        },
+    ),
+    ("a duplicate, deleted", |runner, _| {
+        command(runner, "a");
+        command(runner, "d");
+        named_key(runner, NamedKey::Delete);
+    }),
+    ("a point dropped and its card left", |runner, board| {
+        letter(runner, "m", Modifiers::default());
+        runner.click_cursor((220.0, 560.0));
+        settle(runner);
+        assert_eq!(lock(board).doc().bookmarks.len(), 1);
+        for _ in 0..3 {
+            if lock(board).picked_place().is_some() {
+                named_key(runner, NamedKey::Escape);
+            }
+        }
+    }),
+    ("the point tool, left with Escape", |runner, _| {
+        letter(runner, "m", Modifiers::default());
+        named_key(runner, NamedKey::Escape);
+    }),
+    ("the zoom menu, opened and left", |runner, _| {
+        press(runner, "Zoom");
+        named_key(runner, NamedKey::Escape);
+    }),
+    ("the sheet menu, opened and left", |runner, _| {
+        hold_touch(runner, (300.0, 560.0));
+        named_key(runner, NamedKey::Escape);
+    }),
+    ("the window left with Space down", |runner, _| {
+        key_event(
+            runner,
+            KeyboardEventName::KeyDown,
+            Key::Character(" ".into()),
+            Code::Space,
+            Modifiers::default(),
+        );
+        settle(runner);
+        focus_window(runner, false);
+        focus_window(runner, true);
+    }),
+    ("the window left with the button down", |runner, _| {
+        runner.press_cursor((220.0, 640.0));
+        settle(runner);
+        focus_window(runner, false);
+        focus_window(runner, true);
+        // What the button did up to then is not what is looked at here.
+        runner.move_cursor((260.0, 660.0));
+        settle(runner);
+    }),
+];
+
+fn chosen_answers_after_everything(size: (f32, f32)) {
+    for (key, chosen) in [
+        ("p", InputMode::Draw),
+        ("v", InputMode::Lasso),
+        ("t", InputMode::Text),
+    ] {
+        let (mut runner, board) = drawn(size);
+        letter(&mut runner, key, Modifiers::default());
+        for (what, passes) in PASSING {
+            passes(&mut runner, &board);
+            lock(&board).end_text_session();
+            settle(&mut runner);
+            let after = format!("{} wide, {chosen:?}, {what}", size.0);
+            chosen_works(&mut runner, &board, chosen, &after);
+            assert!(strokes(&board) >= 2, "{after}: the ink is still there");
+        }
+        close(&mut runner);
+    }
+}
+
+#[test]
+fn the_chosen_tool_answers_after_everything_on_a_desktop() {
+    chosen_answers_after_everything(DESKTOP);
+}
+
+#[test]
+fn the_chosen_tool_answers_after_everything_on_a_tablet() {
+    chosen_answers_after_everything(TABLET);
+}
+
+#[test]
+fn the_chosen_tool_answers_after_everything_on_a_phone() {
+    chosen_answers_after_everything(PHONE);
+}

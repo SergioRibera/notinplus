@@ -206,6 +206,8 @@ impl Keys {
             board.press_abort();
         } else if board.selection().is_some() || board.picked_place().is_some() {
             board.clear_selection();
+        } else if board.leave_passing_tool() {
+            // Back to the tool that was chosen.
         } else if board.input_mode() != InputMode::Lasso && !board.is_read_only() {
             board.set_input_mode(InputMode::Lasso);
         } else {
@@ -239,6 +241,12 @@ impl Component for Keys {
     #[sismo::function("ink::keys_render")]
     fn render(&self) -> impl IntoElement {
         let (down, up, gone) = (self.clone(), self.clone(), self.clone());
+        let board = Arc::clone(&self.board);
+        use_side_effect(move || {
+            if !*Platform::get().current_window().is_app_focused.read() {
+                lock(&board).unattended();
+            }
+        });
         use_drop(move || {
             let mut board = lock(&gone.board);
             board.hold_keys(false, false);

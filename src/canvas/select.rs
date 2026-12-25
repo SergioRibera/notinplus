@@ -14,7 +14,7 @@ use notin_beautify::ShapeGeom;
 
 pub(super) use self::reshape::Reshape;
 use super::connect::Follower;
-use super::{Board, InputMode, stroke_touches};
+use super::{Board, stroke_touches};
 use crate::brush::Stroke;
 use crate::doc_op::DocOp;
 use crate::ids::{BookmarkId, StrokeId};
@@ -288,6 +288,12 @@ impl Board {
     /// Let go of what is selected.
     #[sismo::function("select::clear")]
     pub fn clear_selection(&mut self) {
+        self.drop_selection();
+        self.settle_hand();
+    }
+
+    /// Let go of what is selected to hold something else.
+    pub(super) fn drop_selection(&mut self) {
         self.unpick();
         let held = self.select.selection.take();
         let looping = !std::mem::take(&mut self.select.path).is_empty();
@@ -503,6 +509,7 @@ impl Board {
         self.unpick();
         self.select.selection = (!selection.is_empty()).then_some(selection);
         self.settle_selection();
+        self.settle_hand();
         self.notify();
     }
 
@@ -695,7 +702,6 @@ impl Board {
     /// tool in hand.
     #[sismo::function("select::all")]
     pub fn select_all(&mut self) {
-        self.set_input_mode(InputMode::Lasso);
         let mut all = Selection::default();
         for layer in self.doc.layers.iter().filter(|l| l.visible && !l.locked) {
             all.strokes.extend(layer.strokes.iter().map(|s| s.id));
@@ -703,6 +709,7 @@ impl Board {
             all.images.extend(layer.images.iter().map(|i| i.id));
         }
         self.set_selection(all);
+        self.select_for_now();
     }
 
     /// Move the selection by `(dx, dy)` surface pixels. Nudges in a row

@@ -54,6 +54,7 @@ mod choose;
 mod connect;
 mod find;
 mod guides;
+mod hand;
 mod ink_cache;
 mod picture;
 mod place;
@@ -67,8 +68,9 @@ mod touch;
 
 pub use choose::Chosen;
 pub use find::Found;
+pub use hand::OwnTool;
 pub use place::{Ask, Picked, PlaceFace};
-pub use press::{HeldTool, OwnTool, Pointer, Refusal, RefusedBy};
+pub use press::{HeldTool, Pointer, Refusal, RefusedBy};
 pub use select::{Bounds, Clip, Selection};
 mod image;
 mod text;
@@ -347,8 +349,8 @@ pub struct Board {
     text_heights: HashMap<TextBoxId, f32>,
     /// Press that may become a tap while of the tool in hand.
     tap: Option<text::TapTrack>,
-    /// Mode [`Board::toggle_text_mode`] returns to.
-    mode_before_text: InputMode,
+    /// The chosen tool while another takes its place.
+    hand: hand::Hand,
     /// Bumped whenever [`Board::text_scene`] may change.
     text_rev: u64,
     /// Wakeups for UI watchers (see [`Board::watch`]), pinged with every
@@ -546,7 +548,7 @@ impl Default for Board {
             text_session: None,
             text_heights: HashMap::new(),
             tap: None,
-            mode_before_text: InputMode::Draw,
+            hand: hand::Hand::default(),
             text_rev: 0,
             watchers: Vec::new(),
             live_sink: None,
@@ -706,7 +708,7 @@ impl Board {
     /// any in-flight stroke / pan so the next pen sample starts fresh
     /// under the new interpretation.
     pub fn set_input_mode(&mut self, mode: InputMode) {
-        self.let_go_of_held_tool();
+        self.hand_chooses(mode);
         if self.input_mode == mode {
             return;
         }
@@ -1066,6 +1068,7 @@ impl Board {
         self.touch_text_scene();
         self.undo.clear();
         self.forget_word();
+        self.settle_hand();
         self.rebuild_derived();
     }
 
@@ -1083,6 +1086,7 @@ impl Board {
         self.rebuild_derived();
         self.settle_selection();
         self.settle_places();
+        self.settle_hand();
         Ok(())
     }
 
@@ -1361,6 +1365,7 @@ impl Board {
         }
         self.undo.push_redo(entry);
         self.notify_commit();
+        self.settle_hand();
         true
     }
 
@@ -1396,6 +1401,7 @@ impl Board {
         }
         self.undo.push_undo_raw(entry);
         self.notify_commit();
+        self.settle_hand();
         true
     }
 
