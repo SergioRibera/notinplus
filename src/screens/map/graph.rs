@@ -233,6 +233,7 @@ impl Graph {
                 .map(|t| (slot[t.from], slot[t.to]))
                 .collect::<Vec<_>>(),
             placed: &dropped,
+            gaps: layout::Gaps::PLAIN,
         })
         .corners;
 
@@ -291,6 +292,7 @@ impl Graph {
                     TieKind::Reference => tr!("map-line-reference", "count" => tie.count),
                 }),
                 labelled: false,
+                invite: false,
             })
             .collect();
         let groups = layout::groups(on_map.len(), &pairs)

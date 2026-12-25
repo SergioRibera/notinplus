@@ -94,7 +94,7 @@ pub fn of(item: ItemId, all: &Collections) -> Vec<Tie> {
         .filter_map(|line| {
             let (from, to) = (line.relation.from, line.relation.to);
             let outgoing = from.item() == item;
-            (outgoing || to.item() == item).then(|| Tie {
+            (outgoing || to.item() == item).then_some(Tie {
                 here: if outgoing { from } else { to },
                 there: if outgoing { to } else { from },
                 outgoing,
@@ -161,6 +161,10 @@ pub fn erase(keeper: ItemId, id: RelationId) -> bool {
 }
 
 /// Put back a line that was erased.
+#[expect(
+    clippy::must_use_candidate,
+    reason = "undoing is done whether or not the line is back"
+)]
 pub fn restore(line: &Line) -> bool {
     edit(line.keeper, |held| {
         if held.relations.iter().all(|r| r.id != line.relation.id) {

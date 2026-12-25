@@ -149,6 +149,8 @@ pub(super) struct Line {
     pub(super) label: Option<String>,
     /// The label shows whenever cards do, and can be tapped.
     pub(super) labelled: bool,
+    /// The label asks for words instead of saying them.
+    pub(super) invite: bool,
 }
 
 /// Connected cards, under one name.
@@ -290,6 +292,17 @@ impl Scene {
         })
     }
 
+    /// Area a line's end touches on `side`. A line of a whole card with
+    /// rows meets its head, so it does not seem to belong to a row.
+    fn touched(&self, end: End, side: Side, moved: Moved) -> Bounds {
+        let mut area = self.end_area(end, moved);
+        let rows = self.cards.get(end.card).is_some_and(|c| !c.rows.is_empty());
+        if end.row.is_none() && rows && matches!(side, Side::Left | Side::Right) {
+            area.y1 = area.y0 + CARD_HEAD;
+        }
+        area
+    }
+
     /// The curve of every line. Lines that share a side of a card leave
     /// a little apart, in the order of where they go.
     #[must_use]
@@ -311,7 +324,12 @@ impl Scene {
                 self.end_area(line.to, moved),
             );
             let (side_a, side_b) = facing(&a, &b);
-            sides.push((a, side_a, b, side_b));
+            sides.push((
+                self.touched(line.from, side_a, moved),
+                side_a,
+                self.touched(line.to, side_b, moved),
+                side_b,
+            ));
             for (end, side, other, last) in
                 [(line.from, side_a, &b, false), (line.to, side_b, &a, true)]
             {
@@ -332,7 +350,7 @@ impl Scene {
         let mut offsets = vec![(0.0f32, 0.0f32); self.lines.len()];
         for ((card, row, side), mut list) in touches {
             list.sort_by(|a, b| a.toward.total_cmp(&b.toward).then(a.line.cmp(&b.line)));
-            let area = self.end_area(End { card, row }, moved);
+            let area = self.touched(End { card, row }, side, moved);
             let length = match side {
                 Side::Left | Side::Right => area.height(),
                 Side::Top | Side::Bottom => area.width(),
@@ -526,6 +544,7 @@ pub(super) mod tests {
             arrow: false,
             label: None,
             labelled: false,
+            invite: false,
         }
     }
 

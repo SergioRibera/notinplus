@@ -15,8 +15,10 @@ use super::library::{CRUMBS, TOOL, sort_button};
 use super::tabs::Tabs;
 use crate::collections::{self, Collection, live};
 use crate::library::{ItemId, LibraryData, ROOT_FOLDER};
+use crate::screens::collections::relate::Related;
 use crate::screens::collections::{color_of, tile};
 use crate::settings::{SettingsStore, SortOrder};
+use crate::state::LibraryView;
 
 /// Characters of topic names a card fits before "+N".
 const TOPIC_CHARS: usize = 30;
@@ -108,6 +110,9 @@ impl Component for CollectionsBar {
         let sort = SettingsStore::get().read().library.sort;
         let area = use_state(Area::default);
         let compact = width_class().is_compact();
+        let any = LibraryView::get()
+            .data()
+            .is_some_and(|data| data.live_items().any(|i| i.kind.is(collections::KIND)));
         let tabs = rect().height(Size::px(CRUMBS)).child(Tabs);
         let tools = rect()
             .horizontal()
@@ -115,13 +120,26 @@ impl Component for CollectionsBar {
             .cross_align(Alignment::Center)
             .content(Content::Flex)
             .spacing(8.0)
-            .child(sort_button(sort, area));
+            .maybe(compact, |r| r.width(Size::fill()))
+            .child(sort_button(sort, area))
+            .maybe(compact, |r| r.child(rect().width(Size::flex(1.0))))
+            .maybe_child(any.then(|| {
+                Button::new(if compact {
+                    tr!("collections-map-short")
+                } else {
+                    tr!("collections-map")
+                })
+                .tonal()
+                .small()
+                .icon(freya::icons::lucide::waypoints())
+                .on_press(|_| crate::screens::map::open_collections())
+            }));
         if compact {
             rect()
                 .width(Size::fill())
                 .spacing(12.0)
                 .child(tabs)
-                .child(tools.width(Size::fill()))
+                .child(tools)
         } else {
             rect()
                 .width(Size::fill())
@@ -352,6 +370,12 @@ impl Component for CollectionCard {
             .data
             .item(item)
             .map_or_else(String::new, |i| i.name.clone());
+        let pieces = tr!("collections-piece-count", "count" => held.pieces.len());
+        let related = Related::of(item, &self.data).summary();
+        let caption = match &related {
+            Some((words, _)) if self.columns.compact => format!("{pieces}, {words}"),
+            _ => pieces,
+        };
         let data = Arc::clone(&self.data);
         let menu = move |at: CursorPoint| {
             crate::actions::show(
@@ -372,11 +396,7 @@ impl Component for CollectionCard {
                     .width(Size::flex(1.0))
                     .spacing(2.0)
                     .child(Text::new(name.clone()).role(TextRole::Strong).lines(1))
-                    .child(
-                        Text::new(tr!("collections-piece-count", "count" => held.pieces.len()))
-                            .role(TextRole::Meta)
-                            .lines(1),
-                    ),
+                    .child(Text::new(caption).role(TextRole::Meta).lines(1)),
             )
             .child(
                 IconButton::new(freya::icons::lucide::ellipsis(), tr!("collections-more"))
@@ -409,9 +429,42 @@ impl Component for CollectionCard {
             .on_pointer_leave(move |_| hover.set(false))
             .child(head)
             .child(Self::topics(&held))
-            .child(self.latest(&held));
+            .content(Content::Flex)
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::flex(1.0))
+                    .child(self.latest(&held)),
+            )
+            .maybe_child(
+                related
+                    .filter(|_| !self.columns.compact)
+                    .map(|(words, proposed)| related_line(&words, proposed)),
+            );
         gesture.apply(card, move || crate::flows::open(item), menu)
     }
+}
+
+/// What a collection is related to, at the foot of its card.
+fn related_line(words: &str, proposed: bool) -> Rect {
+    let p = palette();
+    let color = if proposed { p.accent_text } else { p.t2 };
+    rect()
+        .width(Size::fill())
+        .horizontal()
+        .cross_align(Alignment::Center)
+        .spacing(6.0)
+        .child(
+            Icon::new(freya::icons::lucide::waypoints())
+                .size(14.0)
+                .color(color),
+        )
+        .child(
+            Text::new(crate::format::capitalized(words))
+                .role(TextRole::Meta)
+                .color(color)
+                .lines(1),
+        )
 }
 
 /// Nothing gathered yet.

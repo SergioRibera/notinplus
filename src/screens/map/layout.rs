@@ -8,10 +8,28 @@ use std::collections::VecDeque;
 
 use super::view::Bounds;
 
-/// Space between the columns of a group, where its lines run.
-const COLUMN_GAP: f32 = 96.0;
-/// Space between the cards of a column.
-const ROW_GAP: f32 = 44.0;
+/// Space around the cards of a group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Gaps {
+    /// Between columns, where lines run.
+    column: f32,
+    /// Between the cards of a column.
+    row: f32,
+}
+
+impl Gaps {
+    /// For lines that are only seen.
+    pub(super) const PLAIN: Self = Self {
+        column: 96.0,
+        row: 44.0,
+    };
+    /// For lines with words on them.
+    pub(super) const WORDED: Self = Self {
+        column: 210.0,
+        row: 96.0,
+    };
+}
+
 /// Space around a group; its name sits in the one above.
 const GROUP_GAP: f32 = 104.0;
 /// Shape the whole map aims for, width over height.
@@ -30,6 +48,7 @@ pub(super) struct Input<'a> {
     pub(super) lines: &'a [(usize, usize)],
     /// Top left corner of the cards the user placed.
     pub(super) placed: &'a [Option<(f32, f32)>],
+    pub(super) gaps: Gaps,
 }
 
 /// A laid out map.
@@ -99,7 +118,7 @@ pub(super) fn arrange(input: Input<'_>) -> Arrangement {
     }
     let mut corners = vec![(0.0, 0.0); count];
     for group in &groups {
-        set_out(group, &near, &starts, input.sizes, &mut corners);
+        set_out(group, &near, &starts, input, &mut corners);
     }
     pack(&groups, input.sizes, &mut corners);
     respect(&groups, input, &mut corners);
@@ -113,7 +132,7 @@ fn set_out(
     group: &[usize],
     near: &[Vec<usize>],
     starts: &[usize],
-    sizes: &[(f32, f32)],
+    Input { sizes, gaps, .. }: Input<'_>,
     corners: &mut [(f32, f32)],
 ) {
     let Some(&root) = group
@@ -134,14 +153,14 @@ fn set_out(
                 .then(a.cmp(&b))
         });
         for column in layer.chunks(rows) {
-            let height: f32 = column.iter().map(|&c| sizes[c].1 + ROW_GAP).sum::<f32>() - ROW_GAP;
+            let height: f32 = column.iter().map(|&c| sizes[c].1 + gaps.row).sum::<f32>() - gaps.row;
             let mut y = -height / 2.0;
             for &card in column {
                 corners[card] = (x, y);
                 middle[card] = Some(sizes[card].1.mul_add(0.5, y));
-                y += sizes[card].1 + ROW_GAP;
+                y += sizes[card].1 + gaps.row;
             }
-            x += column.iter().map(|&c| sizes[c].0).fold(0.0, f32::max) + COLUMN_GAP;
+            x += column.iter().map(|&c| sizes[c].0).fold(0.0, f32::max) + gaps.column;
         }
     }
 }
@@ -292,7 +311,7 @@ fn clear(corner: &mut (f32, f32), size: (f32, f32), others: &[Bounds], gap: f32)
 
 #[cfg(test)]
 mod tests {
-    use super::{Input, arrange, card_area, groups};
+    use super::{Gaps, Input, arrange, card_area, groups};
 
     const CARD: (f32, f32) = (200.0, 52.0);
 
@@ -318,6 +337,7 @@ mod tests {
             sizes: &[CARD; 4],
             lines: &[(1, 0), (1, 2), (1, 3)],
             placed: &[],
+            gaps: Gaps::PLAIN,
         });
         assert!(
             [0, 2, 3]
@@ -335,6 +355,7 @@ mod tests {
             sizes: &[CARD; 240],
             lines: &lines,
             placed: &[],
+            gaps: Gaps::PLAIN,
         });
         assert!(!overlaps(&out.corners));
         assert_eq!(
@@ -343,6 +364,7 @@ mod tests {
                 sizes: &[CARD; 240],
                 lines: &lines,
                 placed: &[],
+                gaps: Gaps::PLAIN,
             }),
             "the same library draws the same map"
         );
@@ -356,6 +378,7 @@ mod tests {
             sizes: &[CARD; 5],
             lines: &[(0, 1), (0, 2), (3, 4)],
             placed: &placed,
+            gaps: Gaps::PLAIN,
         });
         assert_eq!(out.corners[0], (5000.0, 40.0));
         assert!(
@@ -369,6 +392,7 @@ mod tests {
             sizes: &[CARD; 5],
             lines: &[(0, 1), (0, 2), (3, 4)],
             placed: &placed,
+            gaps: Gaps::PLAIN,
         });
         assert_eq!(out.corners[3], (5000.0, 50.0), "even on top of another");
     }
@@ -379,6 +403,7 @@ mod tests {
             sizes: &[],
             lines: &[],
             placed: &[],
+            gaps: Gaps::PLAIN,
         });
         assert_eq!(out.corners, []);
     }

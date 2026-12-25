@@ -17,7 +17,7 @@ use notin_i18n::tr;
 use notin_ui_kit::theme::{Palette, on_color};
 
 use super::scene::{
-    CARD_HEAD, Card, DETAIL_HEIGHT, DOT_RADIUS, HANDLE_RADIUS, Level, MAX_ROWS, Moved, Route,
+    CARD_HEAD, Card, DETAIL_HEIGHT, DOT_RADIUS, HANDLE_RADIUS, Level, Line, MAX_ROWS, Moved, Route,
     Scene, Stroke,
 };
 use super::view::{Bounds, Frame, View};
@@ -31,6 +31,8 @@ const BADGE_INSET: f32 = 10.0;
 const ICON: f32 = 18.0;
 /// Opacity of what the selection leaves out.
 const RESTING: f32 = 0.35;
+/// Smallest size of the words over a line.
+const LABEL_LEAST: f32 = 0.75;
 /// Texts kept between frames before starting over.
 const TEXTS_KEPT: usize = 4096;
 
@@ -269,7 +271,14 @@ impl Painter {
                     && near
                     && (line.labelled || level == Level::Near)
                 {
-                    self.label(on, label, line.stroke, view.to_stage(route.middle()));
+                    let at = view.to_stage(route.middle());
+                    canvas.save();
+                    canvas.translate(at);
+                    // Smaller with its cards, as far as it can be read.
+                    let size = view.scale.clamp(LABEL_LEAST, 1.0);
+                    canvas.scale((size, size));
+                    self.label(on, label, line);
+                    canvas.restore();
                 }
             }
         }
@@ -386,22 +395,25 @@ impl Painter {
         }
     }
 
-    /// Words over the middle of a line.
-    fn label(&mut self, on: &Target<'_>, words: &str, stroke: Stroke, at: (f32, f32)) {
+    /// Words over a line, around the origin.
+    fn label(&mut self, on: &Target<'_>, words: &str, line: &Line) {
         let (canvas, p) = (on.canvas, on.palette);
-        let proposed = stroke == Stroke::Proposed;
-        let color = if proposed { p.accent_text } else { p.t1 };
+        let proposed = line.stroke == Stroke::Proposed;
+        let (color, back, edge) = if proposed {
+            (p.accent_text, p.s1, Some(p.accent))
+        } else if line.invite {
+            (p.t2, p.bg, Some(p.line_strong))
+        } else {
+            (p.t1, p.s3, None)
+        };
         let text = self.text(on, Face::Label, words, color, 220.0);
         let (w, h) = (text.longest_line() / 2.0 + 14.0, 13.0);
-        let pill = SkRect::new(at.0 - w, at.1 - h, at.0 + w, at.1 + h);
-        canvas.draw_round_rect(pill, h, h, &fill(if proposed { p.s1 } else { p.s3 }));
-        if proposed {
-            canvas.draw_round_rect(pill, h, h, &outline(p.accent, 1.0));
+        let pill = SkRect::new(-w, -h, w, h);
+        canvas.draw_round_rect(pill, h, h, &fill(back));
+        if let Some(edge) = edge {
+            canvas.draw_round_rect(pill, h, h, &outline(edge, 1.0));
         }
-        text.paint(
-            canvas,
-            (at.0 - text.longest_line() / 2.0, at.1 - text.height() / 2.0),
-        );
+        text.paint(canvas, (-text.longest_line() / 2.0, -text.height() / 2.0));
     }
 
     /// `words` on one line of at most `width`, laid out once.

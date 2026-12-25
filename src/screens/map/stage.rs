@@ -258,7 +258,8 @@ pub(super) enum Did {
     Line(Key),
     /// Put a card somewhere, its corner in map units.
     Place(Key, (f32, f32)),
-    Link(Key, Key),
+    /// From a card to another, or to a row of it.
+    Link(Key, Key, Option<Key>),
 }
 
 /// The surface of a map.
@@ -392,8 +393,8 @@ impl Surface {
             Some(Act::Draw(key, at)) => held.set(Held::Line(key, at)),
             Some(Act::Link(key, at)) => {
                 held.set(Held::Nothing);
-                if let Some(to) = self.card_at(at).filter(|to| *to != key) {
-                    self.on_do.call(Did::Link(key, to));
+                if let Some((to, row)) = self.card_at(at).filter(|(to, _)| *to != key) {
+                    self.on_do.call(Did::Link(key, to, row));
                 }
             }
             Some(Act::Cancel) => {
@@ -402,11 +403,15 @@ impl Surface {
         }
     }
 
-    fn card_at(&self, at: (f32, f32)) -> Option<Key> {
-        match self.scene.hit(at, *self.nav.view.peek(), None, FINGER)? {
-            Hit::Card { card, .. } | Hit::Handle(card) => self.scene.cards.get(card).map(|c| c.key),
-            Hit::Line(_) => None,
-        }
+    /// The card at `at`, and its row there.
+    fn card_at(&self, at: (f32, f32)) -> Option<(Key, Option<Key>)> {
+        let (card, row) = match self.scene.hit(at, *self.nav.view.peek(), None, FINGER)? {
+            Hit::Card { card, row } => (card, row),
+            Hit::Handle(card) => (card, None),
+            Hit::Line(_) => return None,
+        };
+        let card = self.scene.cards.get(card)?;
+        Some((card.key, row.and_then(|row| Some(card.rows.get(row)?.0))))
     }
 }
 
@@ -465,7 +470,7 @@ impl Component for Stage {
             _ => None,
         };
         let target = loose.and_then(|(from, at)| {
-            let key = surface.card_at(at)?;
+            let (key, _) = surface.card_at(at)?;
             scene
                 .position(key)
                 .filter(|&card| from != LooseFrom::Card(card))
@@ -546,8 +551,8 @@ impl Component for Stage {
                 if let Some(coming) = coming {
                     incoming.set(None);
                     let at = mouse_up.local(e.global_location());
-                    if let Some(to) = mouse_up.card_at(at) {
-                        mouse_up.on_do.call(Did::Link(coming.key, to));
+                    if let Some((to, row)) = mouse_up.card_at(at) {
+                        mouse_up.on_do.call(Did::Link(coming.key, to, row));
                     }
                 }
                 if matches!(e.data(), PointerEventData::Mouse(_)) {

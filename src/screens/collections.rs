@@ -6,6 +6,7 @@ pub mod page;
 pub mod pick;
 pub mod piece;
 pub mod prompt;
+pub mod relate;
 
 use freya::prelude::*;
 use notin_ui_kit::theme::ACCENT_SWATCHES;

@@ -8,6 +8,15 @@ fn local(ms: u64) -> Option<DateTime<Local>> {
     Local.timestamp_millis_opt(i64::try_from(ms).ok()?).single()
 }
 
+/// `words` with a capital first.
+#[must_use]
+pub fn capitalized(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
 /// Day of `ms` relative to `now`: "today", "yesterday", the weekday
 /// within the last week, else the short date (with the year when it
 /// is another one).

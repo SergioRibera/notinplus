@@ -290,7 +290,7 @@ impl Proposal {
         if self.a == item { self.b } else { self.a }
     }
 
-    fn weight(&self) -> usize {
+    const fn weight(&self) -> usize {
         self.shared * 4 + self.cites.len() * 3 + self.words.len()
     }
 
@@ -365,7 +365,7 @@ impl Side {
                 .iter()
                 .filter_map(|p| live::document_of(&p.source))
                 .collect(),
-            words: words_of([name].into_iter().chain(topics).chain(pieces)),
+            words: words_of(std::iter::once(name).chain(topics).chain(pieces)),
             held: Arc::clone(held),
         }
     }
@@ -383,15 +383,16 @@ impl Side {
         counted.len()
     }
 
+    /// Whether `doc` is this collection, or a document only it keeps.
+    fn has_alone(&self, doc: ItemId, other: &Self) -> bool {
+        doc == self.id || (self.docs.contains(&doc) && !other.docs.contains(&doc))
+    }
+
     /// Mentions and links from a document only here to one only there.
     fn cites(&self, other: &Self, ties: &[Cite]) -> Vec<Cite> {
-        let from_here = |c: &&Cite| {
-            (c.from == self.id || self.docs.contains(&c.from) && !other.docs.contains(&c.from))
-                && (c.to == other.id || other.docs.contains(&c.to) && !self.docs.contains(&c.to))
-        };
         // A collection mentions everything it keeps.
         ties.iter()
-            .filter(from_here)
+            .filter(|c| self.has_alone(c.from, other) && other.has_alone(c.to, self))
             .filter(|c| c.from != self.id || c.to == other.id)
             .copied()
             .collect()

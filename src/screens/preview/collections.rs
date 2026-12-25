@@ -8,7 +8,8 @@ use freya_testing::prelude::*;
 use notin_plugin::bookmark::SourceRef;
 
 use super::{demo_with, item, out, sandbox, shell_with};
-use crate::collections::{self, Collection, KIND, Piece, PieceId, Saved};
+use crate::collections::relations::{self, relate};
+use crate::collections::{self, Collection, End, KIND, Phrase, Piece, PieceId, Saved};
 use crate::library::{DocKind, ItemId, LibraryData, ROOT_FOLDER};
 use crate::screens::collections::pick::{self, Place};
 use crate::screens::home::Browse;
@@ -145,8 +146,29 @@ fn library() -> LibraryData {
             {
                 c.topic_named(name, i as u64);
             }
+            c.add(piece(plan.clone(), None, "", 7));
+        });
+        collections::edit(PHYSICS, |c| {
+            c.topic_named("Mecánica", 1);
+            c.topic_named("Ondas", 2);
+        });
+        // Shared with Maths and Thermodynamics, so it is proposed.
+        collections::edit(CODE, |c| {
+            c.topic_named("Simulación", 1);
             c.add(piece(plan, None, "", 7));
         });
+        let end = |id: ItemId, topic: usize| End {
+            topic: Some(collections::get(id).topics[topic].id),
+            ..End::whole(id)
+        };
+        relate(end(MATHS, 1), end(THERMO, 0), Phrase::UsedIn, true);
+        relate(
+            End::whole(PHYSICS),
+            End::whole(THERMO),
+            Phrase::Plain,
+            false,
+        );
+        relate(end(MATHS, 0), end(PHYSICS, 1), Phrase::BasisOf, true);
         data
     })
     .clone()
@@ -207,6 +229,125 @@ fn collection_page() {
     snap("collections-page-empty", (700.0, 600.0), empty_page);
 }
 
+fn map() -> Element {
+    use_hook(crate::screens::map::open_collections);
+    rect().into_element()
+}
+
+fn targets() -> Element {
+    use_hook(|| crate::screens::collections::relate::open(End::whole(THERMO)));
+    page()
+}
+
+fn line_sheet() -> Element {
+    use_hook(|| {
+        let line = relations::of(MATHS, &collections::all(&library()))
+            .remove(0)
+            .line;
+        crate::screens::collections::relate::edit_line(&line);
+    });
+    page()
+}
+
+fn settle(runner: &mut TestingRunner) {
+    runner.poll_n(Duration::from_millis(40), 8);
+    runner.sync_and_update();
+    runner.poll_n(Duration::from_millis(40), 4);
+    runner.sync_and_update();
+}
+
+/// Middle of the label that says `text`.
+fn label_at(runner: &TestingRunner, text: &str) -> Option<(f64, f64)> {
+    runner.find(|node, element| {
+        Label::try_downcast(element)
+            .filter(|l| l.text.contains(text))
+            .map(|_| node.layout().area.center().to_f64().to_tuple())
+    })
+}
+
+#[test]
+fn collections_map() {
+    snap("collections-map-tablet", TABLET, map);
+    snap("collections-map-phone", PHONE, map);
+    let mut desktop = snap("collections-map-desktop", DESKTOP, map);
+    // The other map is one tap away, and back.
+    let documents = label_at(&desktop, "Documents").expect("the switch");
+    desktop.click_cursor(documents);
+    settle(&mut desktop);
+    desktop.render_to_file(out("collections-map-documents"));
+    assert!(label_at(&desktop, "Show").is_some());
+}
+
+const BREAD: ItemId = ItemId([0x61; 16]);
+const OVEN: ItemId = ItemId([0x62; 16]);
+
+/// Two collections that keep the same document.
+fn kitchen() -> LibraryData {
+    static HELD: OnceLock<LibraryData> = OnceLock::new();
+    HELD.get_or_init(|| {
+        let made = [(BREAD, "Pan"), (OVEN, "Horno")].map(|(id, name)| crate::library::Item {
+            id,
+            ..item(name, KIND, ROOT_FOLDER, 1)
+        });
+        let data = demo_with(made.into());
+        let plan = source(&data, "Plan de lectura");
+        for id in [BREAD, OVEN] {
+            collections::edit(id, |c| {
+                c.add(piece(plan.clone(), None, "", 7));
+            });
+        }
+        data
+    })
+    .clone()
+}
+
+/// Tapping what the app proposes says why, and relating the two asks
+/// what the relation says.
+#[test]
+fn a_proposal_is_answered_on_the_map() {
+    sandbox();
+    let app = shell_with(kitchen, map, DESKTOP, notin_ui_kit::Gutters::default());
+    let (mut runner, ()) = TestingRunner::new(app, DESKTOP.into(), |_| (), 1.0);
+    settle(&mut runner);
+    runner.render_to_file(out("collections-map-two"));
+    runner.click_cursor((843.0, 486.0));
+    settle(&mut runner);
+    runner.render_to_file(out("collections-map-proposal"));
+    assert!(label_at(&runner, "They share 1 piece").is_some());
+    let relate = runner
+        .find(|node, element| {
+            Label::try_downcast(element)
+                .filter(|l| l.text == "Relate")
+                .map(|_| node.layout().area.center().to_f64().to_tuple())
+        })
+        .expect("the button");
+    runner.click_cursor(relate);
+    settle(&mut runner);
+    let used = label_at(&runner, "Is used in").expect("the phrases");
+    runner.click_cursor(used);
+    settle(&mut runner);
+    runner.render_to_file(out("collections-map-related"));
+    let line = relations::of(BREAD, &collections::all(&kitchen()))
+        .remove(0)
+        .line;
+    assert_eq!(line.relation.phrase, Phrase::UsedIn);
+    assert!(line.relation.arrow);
+}
+
+#[test]
+fn collection_relations() {
+    let mut phone = snap("collections-page-phone", PHONE, page);
+    let tab = label_at(&phone, "Relations").expect("the tab");
+    phone.click_cursor(tab);
+    settle(&mut phone);
+    phone.render_to_file(out("collections-relations-phone"));
+    assert!(label_at(&phone, "Derivadas is used in Primera ley").is_some());
+    snap("collections-relate-desktop", DESKTOP, targets);
+    snap("collections-relate-phone", PHONE, targets);
+    snap("collections-line-desktop", DESKTOP, line_sheet);
+    snap("collections-line-phone", PHONE, line_sheet);
+}
+
 #[test]
 fn collection_picker() {
     snap("collections-picker-desktop", DESKTOP, picker);
@@ -244,6 +385,40 @@ fn note() -> Element {
     crate::plugins::faces::render(NOTE, &DocKind::plugin(notin_notes::kind::KIND), None)
 }
 
+const CITING: ItemId = ItemId([0x52; 16]);
+
+fn citing() -> Element {
+    crate::plugins::faces::render(CITING, &DocKind::plugin(notin_notes::kind::KIND), None)
+}
+
+/// A reference to a whole document, of any kind, reads as its name.
+#[test]
+fn a_whole_document_is_a_live_reference() {
+    sandbox();
+    let data = library();
+    for found in data.live_items() {
+        crate::plugins::content::index(found);
+        let place = Place::document(&data, found.id).unwrap();
+        let chip = crate::references::display(&place.source, Some(&data));
+        assert!(!chip.broken, "{} ({})", found.name, found.kind.plugin_id);
+    }
+}
+
+/// A topic cited in a note shows its pieces as they are now.
+#[test]
+fn a_cited_topic_is_live() {
+    use notin_plugin::services::TextBody;
+    sandbox();
+    library();
+    let topic = collections::get(THERMO).topics[1].id;
+    let target = collections::reference(THERMO, collections::CollectionAnchor::Topic(topic));
+    let body = crate::plugins::body::SharedBody::open(CITING);
+    let quote = notin_plugin::kind::Quote::new("Lo que decía antes", "Termodinámica, Entropía");
+    let quote = crate::references::live_quote_markdown(&quote, &target);
+    body.set(&format!("Repaso de hoy.\n\n{quote}\n"));
+    snap("collections-cited-topic", (900.0, 600.0), citing);
+}
+
 /// Selecting text in a note offers to keep it; kept, the piece follows the
 /// phrase as it changes and stays as a copy once the highlight is gone.
 #[test]
@@ -278,7 +453,7 @@ fn text_of_a_note_is_kept_as_a_live_piece() {
     let written = body.text();
     assert!(written.contains("<mark id="), "{written}");
     let piece = collections::get(CODE).pieces[0].clone();
-    assert!(!piece.saved.text.is_empty());
+    assert_ne!(piece.saved.text, "");
     let shown = |text: &str| {
         body.set(text);
         crate::collections::live::show(&piece, Some(&library_now))

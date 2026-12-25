@@ -10,13 +10,14 @@ use notin_i18n::tr;
 use notin_plugin::face::FaceContext;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Action, ActionEntry, Button, EmptyState, Icon, IconButton, Lazy, Tag, TapExt, Text, TextRole,
-    press_point, tokens,
+    Action, ActionEntry, Button, EmptyState, Icon, IconButton, Lazy, Segmented, Tag, TapExt, Text,
+    TextRole, press_point, tokens,
 };
 
 use super::piece::{PieceCard, Taken};
 use super::prompt::Prompt;
-use crate::collections::{self, Collection, CollectionAnchor, PieceId, TopicId};
+use super::relate::{self, Related};
+use crate::collections::{self, Collection, CollectionAnchor, End, PieceId, TopicId};
 use crate::library::ItemId;
 use crate::plugins::builtin::collection::CollectionKind;
 use crate::state::LibraryView;
@@ -146,6 +147,16 @@ impl SectionHeader {
                         spawn_in_window(async move { super::add::open(item, Some(topic)) });
                     })
                     .icon(lucide::plus()),
+                ),
+                ActionEntry::Item(
+                    Action::closing(tr!("collections-relate-with"), move || {
+                        let end = End {
+                            topic: Some(topic),
+                            ..End::whole(item)
+                        };
+                        spawn_in_window(async move { relate::open(end) });
+                    })
+                    .icon(lucide::waypoints()),
                 ),
                 ActionEntry::Item(
                     Action::closing(tr!("common-rename"), move || {
@@ -405,6 +416,8 @@ impl Component for CollectionPage {
         let filter = use_state(|| Option::<Taken>::None);
         let folded = use_state(HashSet::<Option<TopicId>>::new);
         let mut lit = use_state(|| Option::<PieceId>::None);
+        // On a phone the relations take the place of the pieces.
+        let mut relations = use_state(|| false);
         let scroll = use_scroll_controller(ScrollConfig::default);
         let places = use_hook(Places::default);
         self.ctx.use_jumps({
@@ -421,6 +434,7 @@ impl Component for CollectionPage {
                     }
                 };
                 filter.set_if_modified(None);
+                relations.set_if_modified(false);
                 folded.write().remove(&topic);
                 places.wanted.set(Some(anchor));
                 places.settle(scroll);
@@ -440,33 +454,55 @@ impl Component for CollectionPage {
         }
         .sections();
         let empty = held.pieces.is_empty() && held.topics.is_empty();
+        let related = LibraryView::get()
+            .data()
+            .map(|data| Related::of(item, &data));
+        let on_relations = compact && *relations.read();
+        let wide = related.as_ref().filter(|_| !compact);
         let content = rect()
             .width(Size::fill())
             .max_width(Size::px(MAX_WIDTH))
             .padding((if compact { 12.0 } else { 24.0 }, pad, 48.0, pad))
             .spacing(16.0)
             .child(header(item, &held, compact, can_edit))
-            .maybe_child(filters(&held, filter))
-            .children(sections)
-            .maybe_child(empty.then(|| {
-                EmptyState::new(
-                    freya::icons::lucide::layers(),
-                    tr!("collections-empty-title"),
+            .maybe_child(wide.and_then(|related| related.chips(can_edit)))
+            .maybe_child(wide.and_then(Related::banner))
+            .maybe_child(compact.then(|| {
+                Segmented::new(
+                    [tr!("collections-pieces"), tr!("collections-relations")],
+                    usize::from(on_relations),
                 )
-                .body(tr!("collections-empty-body"))
+                .full_width()
+                .on_select(move |i| relations.set(i == 1))
             }))
-            .maybe_child((can_edit && !empty).then(|| {
-                Button::new(tr!("collections-new-topic"))
-                    .ghost()
-                    .icon(freya::icons::lucide::plus())
-                    .on_press(move |_| {
-                        name_topic(None, move |name| {
-                            collections::edit(item, |c| {
-                                c.topic_named(&name, crate::format::now());
-                            });
-                        });
-                    })
-            }));
+            .map(
+                related.as_ref().filter(|_| on_relations),
+                |content, related| content.child(related.column(can_edit)),
+            )
+            .maybe(!on_relations, |content| {
+                content
+                    .maybe_child(filters(&held, filter))
+                    .children(sections)
+                    .maybe_child(empty.then(|| {
+                        EmptyState::new(
+                            freya::icons::lucide::layers(),
+                            tr!("collections-empty-title"),
+                        )
+                        .body(tr!("collections-empty-body"))
+                    }))
+                    .maybe_child((can_edit && !empty).then(|| {
+                        Button::new(tr!("collections-new-topic"))
+                            .ghost()
+                            .icon(freya::icons::lucide::plus())
+                            .on_press(move |_| {
+                                name_topic(None, move |name| {
+                                    collections::edit(item, |c| {
+                                        c.topic_named(&name, crate::format::now());
+                                    });
+                                });
+                            })
+                    }))
+            });
         rect()
             .expanded()
             .background(palette().bg)

@@ -81,3 +81,100 @@ collections-new-card-hint = Or make it as you keep your first piece
 collections-no-topics = No topics yet
 collections-none-title = Keep together what belongs together
 collections-none-body = A collection holds highlights, bookmarks, notes and documents from anywhere, sorted by topic.
+
+## Relations between collections.
+collections-relate = Relate
+collections-relate-with = Relate with…
+# $name: a collection or a topic.
+collections-relate-title = Relate { $name } with…
+collections-relate-search = Search collections and topics…
+collections-relate-nothing = There is no other collection to relate it to
+collections-already-related = They are already related
+collections-related-to = Related to
+collections-related-count = related to { $count }
+collections-yours = Your relations
+collections-see-map = See on the map
+collections-map = Map of collections
+collections-map-short = Map
+collections-open-related = Open the collection
+collections-pieces = Pieces
+collections-relations = Relations
+collections-unrelated-title = Not related to anything yet
+collections-unrelated-body = Join it to another collection to see how your subjects connect.
+collections-line-title = Relation
+collections-line-gone = This relation is no longer there.
+collections-line-no-phrase = No phrase, tap to add one
+collections-line-arrow = Draw an arrow
+collections-line-invert = Swap the ends
+collections-line-change = Edit relation
+collections-line-erase = Remove relation
+collections-line-erased = Relation removed
+collections-phrase-title = What the relation says
+collections-phrase-placeholder = explains, contradicts, comes before…
+collections-phrase-none = No phrase
+collections-phrase-used = Is used in
+collections-phrase-basis = Is the basis of
+collections-phrase-part = Is part of
+collections-phrase-other = Another phrase…
+# $from, $to: collections or topics.
+collections-line-plain = { $from } and { $to } are related
+collections-line-used = { $from } is used in { $to }
+collections-line-basis = { $from } is the basis of { $to }
+collections-line-part = { $from } is part of { $to }
+# Over the line that joins two collections on the map.
+collections-over-used = is used in
+collections-over-basis = is the basis of
+collections-over-part = is part of
+collections-over-none = + Add phrase
+# $name: the collection or topic on the other end of the relation.
+collections-chip-used-in = Is used in { $name }
+collections-chip-uses = Uses { $name }
+collections-chip-basis-of = Is the basis of { $name }
+collections-chip-based-on = Is based on { $name }
+collections-chip-part-of = Is part of { $name }
+collections-chip-includes = Includes { $name }
+
+## Relations the app proposes.
+collections-proposed = Suggested by the app
+collections-proposed-title = Relate these two?
+collections-proposed-count = { $count ->
+    [one] { $count } suggested relation
+   *[other] { $count } suggested relations
+}
+collections-proposal-answered = Done, there is nothing left to decide here.
+# $name: a collection; $why: the reason in a few words, such as "2 pieces in common".
+collections-banner = Possible relation with { $name }: { $why }
+# $why: the reason in a few words, such as "2 pieces in common".
+collections-over-proposed = suggested: { $why }
+collections-see = See
+collections-dismiss = Dismiss
+collections-dismissed = It won't be suggested again
+collections-why-title = Why
+collections-why-shared = { $count ->
+    [one] They share { $count } piece
+   *[other] They share { $count } pieces
+}
+# $from, $to: documents.
+collections-why-cites = “{ $from }” cites “{ $to }”
+collections-why-linked = “{ $from }” and “{ $to }” are linked
+collections-why-words = Words in common: { $words }
+collections-short-shared = { $count ->
+    [one] { $count } piece in common
+   *[other] { $count } pieces in common
+}
+collections-short-cites = { $count ->
+    [one] a document of one cites the other's
+   *[other] { $count } documents cite each other
+}
+collections-short-words = words in common
+
+## The map of collections.
+# $collections, $relations: how many there are.
+collections-map-summary = { $collections ->
+    [one] { $collections } collection
+   *[other] { $collections } collections
+}, { $relations ->
+    [one] { $relations } relation
+   *[other] { $relations } relations
+}
+collections-map-handle-hint = Drag the dot to relate

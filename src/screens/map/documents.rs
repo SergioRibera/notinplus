@@ -1,7 +1,6 @@
 //! The documents of the library as a map: header, stage, tray of
 //! documents nothing connects, and the card of the selected one.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -16,27 +15,26 @@ use notin_ui_kit::{
 };
 
 use super::graph::{Doc, DocumentMap, Graph, Shown, Tie, TieKind};
-use super::scene::{Key, Stroke};
+use super::placing::{Placing, use_placing};
+use super::scene::Stroke;
 use super::stage::{
     Did, Incoming, MINIMAP, Minimap, Navigator, Stage, ZoomBar, panel, use_navigator,
 };
 use super::view::{Bounds, Frame, View};
-use super::{Left, LeftMap};
-use crate::library::places::{self, MapId};
+use super::{HEADER, HEADER_COMPACT, Left, LeftMap, MapTabs};
+use crate::library::places::MapId;
 use crate::library::{ItemId, LinkKind};
-use crate::persist::Persisted;
 use crate::references::kind_color;
 use crate::state::LibraryView;
 
 /// Space between the edges and what sits over the map.
-const EDGE: f32 = 20.0;
+pub(super) const EDGE: f32 = 20.0;
 /// The same on a phone.
-const EDGE_COMPACT: f32 = 16.0;
-const HEADER: f32 = 72.0;
-const CARD_WIDTH: f32 = 340.0;
+pub(super) const EDGE_COMPACT: f32 = 16.0;
+pub(super) const CARD_WIDTH: f32 = 340.0;
 const TRAY_WIDTH: f32 = 260.0;
 /// Height of the "no connections" row and the expand button on a phone.
-const FOOT_COMPACT: f32 = 52.0;
+pub(super) const FOOT_COMPACT: f32 = 52.0;
 
 /// Everything the parts of the screen share.
 #[derive(Clone, PartialEq)]
@@ -47,8 +45,7 @@ struct Screen {
     shown: State<Shown>,
     selected: State<Option<ItemId>>,
     list: State<bool>,
-    /// Bumped when cards are put somewhere else.
-    arranged: State<u64>,
+    placing: Placing,
     incoming: State<Option<Incoming>>,
 }
 
@@ -60,7 +57,7 @@ impl std::fmt::Debug for Screen {
     }
 }
 
-fn close_and(run: impl FnOnce()) {
+pub(super) fn close_and(run: impl FnOnce()) {
     ModalController::get().close();
     run();
 }
@@ -91,56 +88,10 @@ impl Screen {
             }
             Did::Select(Some(key)) => self.go(ItemId(key)),
             Did::Open(key) => close_and(|| crate::flows::open(ItemId(key))),
-            Did::Place(key, corner) => self.place(key, corner),
-            Did::Link(from, to) => self.link(ItemId(from), ItemId(to)),
+            Did::Place(key, corner) => self.placing.place(&self.map.corners, key, corner),
+            Did::Link(from, to, _) => self.link(ItemId(from), ItemId(to)),
             Did::Line(_) => {}
         }
-    }
-
-    /// Keep a card where it was dropped, and with the first one all the
-    /// others where they are, so none moves by itself later.
-    #[sismo::function("map::place")]
-    fn place(&self, key: Key, corner: (f32, f32)) {
-        let known: HashSet<Key> = places::of(MapId::Documents)
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect();
-        let settle = self
-            .map
-            .corners
-            .iter()
-            .filter(|(other, _)| *other != key && !known.contains(other))
-            .map(|&(other, at)| (other, Some(at)));
-        self.arrange(settle.chain([(key, Some(corner))]));
-    }
-
-    fn arrange(&self, to: impl IntoIterator<Item = (Key, Option<(f32, f32)>)>) {
-        if let Err(err) = places::put(MapId::Documents, to) {
-            tracing::error!("map places: {err}");
-            Toasts::get()
-                .show(Toast::new(tr!("map-places-failed")).tone(notin_ui_kit::ToastTone::Error));
-        }
-        let mut arranged = self.arranged;
-        let next = arranged.peek().wrapping_add(1);
-        arranged.set(next);
-    }
-
-    /// Let the app set the map out again; the toast brings back what
-    /// was there.
-    #[sismo::function("map::tidy")]
-    fn tidy(&self) {
-        let before = places::of(MapId::Documents);
-        self.arrange(before.iter().map(|&(key, _)| (key, None)));
-        self.nav.fit();
-        if before.is_empty() {
-            return;
-        }
-        let screen = self.clone();
-        Toasts::get().show(
-            Toast::new(tr!("map-tidied")).action(tr!("map-undo"), move |()| {
-                screen.arrange(before.iter().map(|&(key, at)| (key, Some(at))));
-            }),
-        );
     }
 
     #[sismo::function("map::link")]
@@ -189,9 +140,11 @@ impl Screen {
 }
 
 /// The screen.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Documents {
     pub(super) bottom_inset: f32,
+    pub(super) left: Left,
+    pub(super) tabs: MapTabs,
 }
 
 impl Component for Documents {
@@ -203,13 +156,13 @@ impl Component for Documents {
         // Room for the minimap and the tray beside the map.
         let wide = width_class() == WidthClass::Expanded;
         let window = *Platform::get().current_window().root_size.read();
-        let left = use_hook(|| Rc::new(RefCell::new(Left::load())));
+        let left = Rc::clone(&self.left.0);
         let LeftMap { list, .. } = left.borrow().documents.clone();
         let nav = use_navigator(left.borrow().documents.view());
         let list = use_state(move || list);
         let shown = use_state(Shown::default);
         let selected = use_state(|| None::<ItemId>);
-        let arranged = use_state(|| 0u64);
+        let placing = use_placing(MapId::Documents, &nav);
         let incoming = use_state(|| None::<Incoming>);
         let query = use_state(String::new);
         let searching = use_state(|| false);
@@ -224,8 +177,9 @@ impl Component for Documents {
             let of = graph.read().clone();
             Rc::new(of.build())
         });
+        let places = placing.clone();
         let map = use_memo(move || {
-            arranged.read();
+            places.watch();
             let graph = Rc::clone(&graph.read());
             Rc::new(graph.map(&shown.read(), &p))
         });
@@ -236,29 +190,17 @@ impl Component for Documents {
             shown,
             selected,
             list,
-            arranged,
+            placing,
             incoming,
         };
 
-        // How the map is left is kept as it changes and written once.
         {
-            let kept = Rc::clone(&left);
             let nav = nav.clone();
             use_side_effect(move || {
-                let view = nav.view();
-                kept.borrow_mut().documents = LeftMap {
-                    view: nav.chosen().map(|_| (view.tx, view.ty, view.scale)),
+                left.borrow_mut().documents = LeftMap {
                     list: *list.read(),
+                    ..LeftMap::of(&nav)
                 };
-            });
-            let opened = use_hook(|| left.borrow().clone());
-            use_drop(move || {
-                let left = left.borrow();
-                if *left != opened
-                    && let Err(err) = left.save()
-                {
-                    tracing::warn!("map view: {err}");
-                }
             });
         }
 
@@ -354,7 +296,9 @@ impl Component for Documents {
                 searching,
                 found,
                 field,
+                tabs: self.tabs,
             })
+            .maybe_child(compact.then(|| self.tabs.row()).flatten())
             .child(
                 rect()
                     .width(Size::fill())
@@ -430,7 +374,12 @@ impl Component for Documents {
 
 /// What covers the stage when the minimap sits in its corner: its column
 /// or its row, whichever leaves the map larger.
-fn around_minimap(content: &Bounds, window: Size2D, right: f32, edge: f32) -> (f32, f32, f32, f32) {
+pub(super) fn around_minimap(
+    content: &Bounds,
+    window: Size2D,
+    right: f32,
+    edge: f32,
+) -> (f32, f32, f32, f32) {
     let column = (MINIMAP.0 + edge, 0.0, right, 0.0);
     let row = (0.0, 0.0, right, MINIMAP.1 + 56.0 + edge);
     let scale = |(left, top, right, bottom): (f32, f32, f32, f32)| {
@@ -621,6 +570,7 @@ struct Header {
     /// Which match Enter shows next.
     found: State<usize>,
     field: AccessibilityId,
+    tabs: MapTabs,
 }
 
 impl Component for Header {
@@ -648,7 +598,7 @@ impl Component for Header {
             });
         let bar = rect()
             .width(Size::fill())
-            .height(Size::px(if compact { 60.0 } else { HEADER }))
+            .height(Size::px(if compact { HEADER_COMPACT } else { HEADER }))
             .padding((0.0, if compact { 8.0 } else { EDGE }))
             .horizontal()
             .cross_align(Alignment::Center)
@@ -700,6 +650,7 @@ impl Component for Header {
                     .lines(1),
                 ),
         )
+        .maybe_child((!compact).then(|| self.tabs.switch()).flatten())
         .child(if compact {
             IconButton::new(lucide::search(), tr!("map-search"))
                 .on_press(move |_| searching.set(true))
@@ -818,8 +769,11 @@ impl Component for ShowMenu {
                     } else {
                         lucide::list()
                     }),
-                    Action::new(tr!("map-tidy"), close(Box::new(move || tidy.tidy())))
-                        .icon(lucide::layout_grid()),
+                    Action::new(
+                        tr!("map-tidy"),
+                        close(Box::new(move || tidy.placing.tidy())),
+                    )
+                    .icon(lucide::layout_grid()),
                 ]
                 .into_iter()
                 .map(notin_ui_kit::ActionEntry::Item),
@@ -985,12 +939,36 @@ impl Relation {
     }
 }
 
-/// `words` with a capital first.
-fn sentence(words: &str) -> String {
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + chars.as_str()
-    })
+/// The card of what is selected: beside the map, or under it on a phone.
+pub(super) fn side_card(bottom_inset: f32, mut height: State<f32>) -> Rect {
+    let p = palette();
+    let compact = width_class().is_compact();
+    rect()
+        .width(if compact {
+            Size::fill()
+        } else {
+            Size::px(CARD_WIDTH)
+        })
+        .corner_radius(CornerRadius::new_symmetric(
+            tokens::radius::XL,
+            if compact { 0.0 } else { tokens::radius::XL },
+        ))
+        .background(p.s1)
+        .border(
+            Border::new()
+                .fill(p.line)
+                .width(1.0)
+                .alignment(BorderAlignment::Inner),
+        )
+        .shadow(Shadow::new().y(12.0).blur(32.0).color(p.shadow))
+        .padding((
+            20.0,
+            20.0,
+            20.0 + if compact { bottom_inset } else { 0.0 },
+            20.0,
+        ))
+        .spacing(16.0)
+        .on_sized(move |e: Event<SizedEventData>| height.set_if_modified(e.area.height()))
 }
 
 /// The card of the selected document.
@@ -1008,7 +986,6 @@ impl Component for Details {
         let p = palette();
         let compact = width_class().is_compact();
         let window = *Platform::get().current_window().root_size.read();
-        let mut height = self.height;
         let mut content = use_state(|| 0.0f32);
         let Some(doc) = self.screen.graph.docs.get(self.doc) else {
             return rect();
@@ -1033,7 +1010,7 @@ impl Component for Details {
                         .background(p.s2)
                         .child(
                             ListRow::new(other.name.clone())
-                                .subtitle(sentence(&relation.words(tie.count)))
+                                .subtitle(crate::format::capitalized(&relation.words(tie.count)))
                                 .kind(icon, color)
                                 .chevron()
                                 .on_press(move |_| screen.go(to)),
@@ -1089,32 +1066,7 @@ impl Component for Details {
             (window.height - 420.0).max(120.0)
         };
         let shown = (*content.read()).min(most);
-        rect()
-            .width(if compact {
-                Size::fill()
-            } else {
-                Size::px(CARD_WIDTH)
-            })
-            .corner_radius(CornerRadius::new_symmetric(
-                tokens::radius::XL,
-                if compact { 0.0 } else { tokens::radius::XL },
-            ))
-            .background(p.s1)
-            .border(
-                Border::new()
-                    .fill(p.line)
-                    .width(1.0)
-                    .alignment(BorderAlignment::Inner),
-            )
-            .shadow(Shadow::new().y(12.0).blur(32.0).color(p.shadow))
-            .padding((
-                20.0,
-                20.0,
-                20.0 + if compact { self.bottom_inset } else { 0.0 },
-                20.0,
-            ))
-            .spacing(16.0)
-            .on_sized(move |e: Event<SizedEventData>| height.set_if_modified(e.area.height()))
+        side_card(self.bottom_inset, self.height)
             .child(
                 rect()
                     .width(Size::fill())
