@@ -7,7 +7,7 @@ plugins-pdf-description = Import PDFs, write on them and search their text.
 plugins-missing-title = Needs a plugin
 # $kind: id of the missing plugin.
 plugins-missing-body = This document opens with a plugin that isn't installed or is turned off ({ $kind }). Install it from Settings › Plugins.
-plugins-navigate-bookmark-gone = That bookmark no longer exists
+plugins-navigate-bookmark-gone = That point no longer exists
 plugins-navigate-needs-plugin = That reference needs a plugin that isn't installed
 plugins-navigate-document-gone = The reference points to a document that no longer exists
 # $percent: whole number from 0 to 100.
@@ -16,18 +16,18 @@ plugins-progress-percent = { $percent }%
 ## Canvas kind (src/plugins/builtin/canvas.rs).
 plugins-canvas-label = Canvas
 plugins-canvas-plural = Canvases
-plugins-canvas-search-group = Bookmarks
-plugins-canvas-bookmark = Bookmark
+plugins-canvas-search-group = Points
+plugins-canvas-bookmark = Point
 # $name: the canvas a bookmark search hit is on.
 plugins-canvas-hit-snippet = Canvas · { $name }
 plugins-canvas-layer-hidden = hidden
 plugins-canvas-outline-layers = Layers
 plugins-canvas-summary = { $count ->
-    [one] { $count } bookmark
-   *[other] { $count } bookmarks
+    [one] { $count } point
+   *[other] { $count } points
 }
 # $name: the canvas the bookmark is on.
-plugins-canvas-chip-bookmark = { $name } · bookmark
+plugins-canvas-chip-bookmark = { $name }, point
 plugins-canvas-entry-canvas = Write by hand
 plugins-canvas-scratch = Draft
 plugins-canvas-entry-scratch = Discarded on close unless you save it

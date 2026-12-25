@@ -10,7 +10,7 @@ misc-selection-to-notebook = Al cuaderno
 
 ## Seleccionar texto en una página PDF (src/pdf_select_overlay.rs).
 misc-pdf-page = Página { $page }
-misc-pdf-bookmark = Marcador
+misc-pdf-bookmark = Punto
 
 ## El zip de exportación legible (src/readable.rs).
 misc-export-bookmarks-heading = Marcadores

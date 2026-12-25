@@ -1,9 +1,9 @@
 ## Reference chips, /ref suggestions and notebook hand-off
 ## (src/references.rs).
 
-references-bookmark = Bookmark
+references-bookmark = Point
 # $name: the canvas the bookmark lives on.
-references-bookmark-in = { $name } · bookmark
+references-bookmark-in = { $name }, point
 references-needs-plugin = Needs a plugin
 # $kind: the kind of document, e.g. "PDF document".
 references-suggest-reference = { $kind } · Reference

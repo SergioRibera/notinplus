@@ -12,7 +12,7 @@ misc-selection-to-notebook = To notebook
 ## Selecting text on a PDF page (src/pdf_select_overlay.rs).
 # $page: page number, starting at 1.
 misc-pdf-page = Page { $page }
-misc-pdf-bookmark = Bookmark
+misc-pdf-bookmark = Point
 
 ## The readable export zip (src/readable.rs).
 misc-export-bookmarks-heading = Bookmarks

@@ -6,7 +6,7 @@ plugins-canvas-description = Escribe y dibuja a mano en un lienzo infinito.
 plugins-pdf-description = Importa PDFs, escribe encima y busca en su texto.
 plugins-missing-title = Necesita un plugin
 plugins-missing-body = Este documento se abre con un plugin que no está instalado o está desactivado ({ $kind }). Instálalo desde Ajustes › Plugins.
-plugins-navigate-bookmark-gone = Ese marcador ya no existe
+plugins-navigate-bookmark-gone = Ese punto ya no existe
 plugins-navigate-needs-plugin = Esa referencia necesita un plugin que no está instalado
 plugins-navigate-document-gone = La referencia apunta a un documento que ya no existe
 plugins-progress-percent = { $percent } %
@@ -14,16 +14,16 @@ plugins-progress-percent = { $percent } %
 ## Tipo lienzo (src/plugins/builtin/canvas.rs).
 plugins-canvas-label = Lienzo
 plugins-canvas-plural = Lienzos
-plugins-canvas-search-group = Marcadores
-plugins-canvas-bookmark = Marcador
+plugins-canvas-search-group = Puntos
+plugins-canvas-bookmark = Punto
 plugins-canvas-hit-snippet = Lienzo · { $name }
 plugins-canvas-layer-hidden = oculta
 plugins-canvas-outline-layers = Capas
 plugins-canvas-summary = { $count ->
-    [one] { $count } marcador
-   *[other] { $count } marcadores
+    [one] { $count } punto
+   *[other] { $count } puntos
 }
-plugins-canvas-chip-bookmark = { $name } · marcador
+plugins-canvas-chip-bookmark = { $name }, punto
 plugins-canvas-entry-canvas = Escribir a mano
 plugins-canvas-scratch = Borrador
 plugins-canvas-entry-scratch = Se descarta al cerrar si no lo guardas

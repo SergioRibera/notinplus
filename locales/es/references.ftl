@@ -1,8 +1,8 @@
 ## Chips de referencia, sugerencias de /ref y envío al cuaderno
 ## (src/references.rs).
 
-references-bookmark = Marcador
-references-bookmark-in = { $name } · marcador
+references-bookmark = Punto
+references-bookmark-in = { $name }, punto
 references-needs-plugin = Necesita un plugin
 references-suggest-reference = { $kind } · Referencia
 references-suggest-insert-text = { $kind } · Insertar el texto
