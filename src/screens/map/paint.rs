@@ -22,6 +22,9 @@ use super::scene::{
 };
 use super::view::{Bounds, Frame, View};
 
+/// Widths a name is laid out for go in steps of this many pixels, so
+/// zooming does not lay out every name again on each frame.
+const WIDTH_STEP: f32 = 8.0;
 /// Corner radius of a card and of what is inside it.
 const CARD_RADIUS: f32 = 12.0;
 const INNER_RADIUS: f32 = 8.0;
@@ -351,7 +354,13 @@ impl Painter {
         if level == Level::Small {
             // Laid out in stage pixels, so it reads the same however
             // small the card is.
-            let title = self.text(on, Face::Small, &card.title, p.t1, (room * scale).floor());
+            let title = self.text(
+                on,
+                Face::Small,
+                &card.title,
+                p.t1,
+                (room * scale / WIDTH_STEP).floor() * WIDTH_STEP,
+            );
             canvas.save();
             canvas.translate((
                 x,

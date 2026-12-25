@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use freya::prelude::{Bytes, Color};
 
-use super::view::{Bounds, View};
+use super::view::{Bounds, Content, View};
 
 /// What a card stands for; the map only compares them.
 pub(super) type Key = [u8; 16];
@@ -274,13 +274,21 @@ impl Scene {
         }
     }
 
-    /// Area around every card.
+    /// The area around every card.
     #[must_use]
-    pub(super) fn extent(&self, moved: Moved) -> Bounds {
-        (0..self.cards.len())
-            .map(|card| self.area(card, moved))
+    pub(super) fn extent(&self) -> Bounds {
+        self.cards
+            .iter()
+            .map(Card::area)
             .reduce(|a, b| a.union(&b))
             .unwrap_or_default()
+    }
+
+    /// Where every card is, and the shape they make: worked out once per
+    /// map, not once per frame.
+    #[must_use]
+    pub(super) fn content(&self) -> Content {
+        Content::new(self.cards.iter().map(Card::area).collect())
     }
 
     /// Area a line's end touches: its row, or the whole card.

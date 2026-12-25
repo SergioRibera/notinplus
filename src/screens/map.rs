@@ -102,7 +102,16 @@ impl PartialEq for Left {
 }
 
 fn use_left() -> Left {
-    let left = use_hook(|| Left(Rc::new(RefCell::new(LeftMaps::load()))));
+    let left = use_hook(|| {
+        // Tests run at once over one scratch folder: each starts with a
+        // map nobody has moved.
+        let left = if cfg!(test) {
+            LeftMaps::default()
+        } else {
+            LeftMaps::load()
+        };
+        Left(Rc::new(RefCell::new(left)))
+    });
     let opened = use_hook(|| left.0.borrow().clone());
     let closing = left.clone();
     use_drop(move || {

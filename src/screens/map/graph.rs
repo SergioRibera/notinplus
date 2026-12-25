@@ -1,6 +1,7 @@
 //! The library as a graph: documents, and what connects them.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use notin_i18n::tr;
 use notin_ui_kit::theme::Palette;
@@ -107,7 +108,7 @@ pub(super) struct Shown {
 /// The map of a graph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct DocumentMap {
-    pub(super) scene: Scene,
+    pub(super) scene: Rc<Scene>,
     /// Documents nothing connects, as indices of the graph.
     pub(super) loose: Vec<usize>,
     /// Where every connected document is, hidden ones too.
@@ -303,11 +304,11 @@ impl Graph {
             })
             .collect();
         let mut map = DocumentMap {
-            scene: Scene {
+            scene: Rc::new(Scene {
                 cards,
                 lines,
                 groups,
-            },
+            }),
             loose,
             corners: settled
                 .iter()
@@ -316,7 +317,7 @@ impl Graph {
                 .collect(),
         };
         if let Some(centre) = shown.only.and_then(|id| map.scene.position(id.0)) {
-            map.scene = map.scene.only(centre);
+            map.scene = Rc::new(map.scene.only(centre));
             map.loose.clear();
         }
         map

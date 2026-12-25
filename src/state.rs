@@ -125,6 +125,14 @@ impl LibraryView {
     }
 }
 
+#[cfg(all(test, not(feature = "hotreload")))]
+impl LibraryView {
+    /// The library changed to `data`, as after an edit.
+    pub(crate) fn replace(mut self, data: LibraryData) {
+        self.state.set(LibraryState::Ready(Arc::new(data)));
+    }
+}
+
 /// A view over fixed data, for screen previews.
 #[cfg(all(test, not(feature = "hotreload")))]
 pub(crate) fn use_fixed_library(data: Arc<LibraryData>) -> LibraryView {

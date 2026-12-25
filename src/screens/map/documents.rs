@@ -37,7 +37,7 @@ const TRAY_WIDTH: f32 = 260.0;
 pub(super) const FOOT_COMPACT: f32 = 52.0;
 
 /// Everything the parts of the screen share.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Screen {
     graph: Rc<Graph>,
     map: Rc<DocumentMap>,
@@ -47,6 +47,22 @@ struct Screen {
     list: State<bool>,
     placing: Placing,
     incoming: State<Option<Incoming>>,
+}
+
+impl PartialEq for Screen {
+    /// The graph and its map are worked out once per change, so the same
+    /// one is the same place in memory; telling two apart by what they
+    /// hold would walk the whole library.
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.graph, &other.graph)
+            && Rc::ptr_eq(&self.map, &other.map)
+            && self.nav == other.nav
+            && self.shown == other.shown
+            && self.selected == other.selected
+            && self.list == other.list
+            && self.placing == other.placing
+            && self.incoming == other.incoming
+    }
 }
 
 impl std::fmt::Debug for Screen {
@@ -118,6 +134,12 @@ impl Screen {
         });
     }
 
+    /// The selected document, while the library still has it.
+    fn current(&self) -> Option<ItemId> {
+        let selected = *self.selected.peek();
+        selected.filter(|&id| self.graph.position(id).is_some())
+    }
+
     fn isolate(&self, only: Option<ItemId>) {
         let mut shown = self.shown;
         shown.write().only = only;
@@ -129,9 +151,10 @@ impl Screen {
     fn back(&self) {
         let mut selected = self.selected;
         let only = self.shown.peek().only.is_some();
+        let card = self.current().is_some();
         if only {
             self.isolate(None);
-        } else if selected.peek().is_some() {
+        } else if card {
             selected.set(None);
         } else {
             ModalController::get().close();
@@ -168,6 +191,7 @@ impl Component for Documents {
         let searching = use_state(|| false);
         let found = use_state(|| 0usize);
         let card_height = use_state(|| 0.0f32);
+        let mut stage_height = use_state(|| 0.0f32);
         let field = use_a11y();
         let typing = use_focus(field);
 
@@ -230,7 +254,7 @@ impl Component for Documents {
                 } else {
                     0.0
                 };
-                around_minimap(&screen.map.scene.extent(None), window, right, edge)
+                around_minimap(&screen.map.scene.extent(), window, right, edge)
             }
         };
 
@@ -250,7 +274,7 @@ impl Component for Documents {
             rect()
                 .expanded()
                 .child(Stage {
-                    scene: Rc::new(screen.map.scene.clone()),
+                    scene: Rc::clone(&screen.map.scene),
                     nav,
                     selected: selected.read().as_ref().map(|id| id.0),
                     lit,
@@ -282,7 +306,7 @@ impl Component for Documents {
                     keys.back();
                 } else if !typing.peek().is_focused() && !*keys.list.peek() {
                     if e.key == freya::prelude::Key::Named(NamedKey::Enter)
-                        && let Some(id) = *keys.selected.peek()
+                        && let Some(id) = keys.current()
                     {
                         close_and(|| crate::flows::open(id));
                     } else {
@@ -304,6 +328,9 @@ impl Component for Documents {
                     .width(Size::fill())
                     .height(Size::flex(1.0))
                     .overflow(Overflow::Clip)
+                    .on_sized(move |e: Event<SizedEventData>| {
+                        stage_height.set_if_modified(e.area.height());
+                    })
                     .child(body)
                     .maybe_child(
                         matches
@@ -329,7 +356,7 @@ impl Component for Documents {
                             .spacing(12.0)
                             .width(Size::px(MINIMAP.0))
                             .child(Minimap {
-                                scene: Rc::new(screen.map.scene.clone()),
+                                scene: Rc::clone(&screen.map.scene),
                                 nav: screen.nav.clone(),
                             })
                             .child(ZoomBar {
@@ -345,7 +372,7 @@ impl Component for Documents {
                             .child(Tray {
                                 screen: screen.clone(),
                                 matches: matches.clone(),
-                                room: bottom + 72.0,
+                                most: stage_height.read().max(0.0) - 12.0 - bottom - 72.0,
                             })
                     }))
                     .maybe_child((on_map && !wide && current.is_none()).then(|| {
@@ -436,6 +463,12 @@ fn matching(graph: &Graph, query: &str) -> Option<Vec<usize>> {
             .map(|(i, _)| i)
             .collect()
     })
+}
+
+/// Whether document `d` is one of `matches`, which go in order; without a
+/// search, all are.
+fn is_match(matches: Option<&[usize]>, d: usize) -> bool {
+    matches.is_none_or(|m| m.binary_search(&d).is_ok())
 }
 
 fn nothing_found(width: f32) -> Rect {
@@ -545,15 +578,19 @@ fn loose_sheet(screen: &Screen) {
         let (icon, color, kind) = look(doc, &p);
         let screen = screen.clone();
         let id = doc.id;
-        ListRow::new(doc.name.clone())
-            .subtitle(kind)
-            .kind(icon, color)
-            .chevron()
-            .on_press(move |_| {
-                ModalController::get().close();
-                screen.go(id);
-            })
-            .into_element()
+        Lazy::new(
+            ListRow::new(doc.name.clone())
+                .subtitle(kind)
+                .kind(icon, color)
+                .chevron()
+                .on_press(move |_| {
+                    ModalController::get().close();
+                    screen.go(id);
+                }),
+        )
+        .height_hint(tokens::size::ROW)
+        .key(id.0)
+        .into_element()
     });
     notin_ui_kit::Sheet::titled(tr!("map-loose"))
         .child(rect().width(Size::fill()).spacing(4.0).children(rows))
@@ -786,103 +823,151 @@ impl Component for ShowMenu {
 struct Tray {
     screen: Screen,
     matches: Option<Vec<usize>>,
-    /// Height the tray leaves free under it.
-    room: f32,
+    /// Tallest it may be.
+    most: f32,
+}
+
+/// Height of a row of the tray, and the space after it.
+const TRAY_ROW: f32 = 52.0;
+const TRAY_GAP: f32 = 8.0;
+/// Space around what is in the tray.
+const TRAY_PAD: (f32, f32) = (14.0, 12.0);
+
+/// The rows of the tray, built as they scroll into view.
+#[derive(Clone, PartialEq)]
+struct TrayRows {
+    screen: Screen,
+    docs: Vec<usize>,
+    /// The one on its way to the map.
+    dragged: Option<super::scene::Key>,
+}
+
+impl TrayRows {
+    fn row(&self, at: usize) -> Element {
+        let Some(doc) = self
+            .docs
+            .get(at)
+            .and_then(|&d| self.screen.graph.docs.get(d))
+        else {
+            return rect().into_element();
+        };
+        let p = palette();
+        let (icon, color, kind) = look(doc, &p);
+        let id = doc.id;
+        let screen = self.screen.clone();
+        let mut incoming = self.screen.incoming;
+        rect()
+            .key(id.0)
+            .width(Size::fill())
+            .height(Size::px(TRAY_ROW + TRAY_GAP))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(TRAY_ROW))
+                    .corner_radius(tokens::radius::MD)
+                    .background(p.s1)
+                    .border(
+                        Border::new()
+                            .fill(if self.dragged == Some(id.0) {
+                                p.accent
+                            } else {
+                                p.line
+                            })
+                            .width(1.0)
+                            .alignment(BorderAlignment::Inner),
+                    )
+                    .padding((0.0, 10.0))
+                    .horizontal()
+                    .content(Content::Flex)
+                    .cross_align(Alignment::Center)
+                    .spacing(10.0)
+                    .a11y_role(AccessibilityRole::Button)
+                    .a11y_alt(doc.name.clone())
+                    .on_mouse_down(move |e: Event<MouseEventData>| {
+                        if e.button == Some(MouseButton::Left) {
+                            incoming.set(Some(Incoming {
+                                key: id.0,
+                                from: e.global_location,
+                                at: e.global_location,
+                            }));
+                        }
+                    })
+                    .on_tap(move |_| screen.go(id))
+                    .child(tile(icon, color))
+                    .child(
+                        rect()
+                            .width(Size::flex(1.0))
+                            .child(Text::new(doc.name.clone()).role(TextRole::Strong).lines(1))
+                            .child(Text::new(kind).role(TextRole::Meta).lines(1)),
+                    ),
+            )
+            .into_element()
+    }
 }
 
 impl Component for Tray {
     #[sismo::function("map::tray")]
     fn render(&self) -> impl IntoElement {
-        let p = palette();
-        let window = *Platform::get().current_window().root_size.read();
-        let loose: Vec<usize> = self
+        let mut head = use_state(|| 0.0f32);
+        let incoming = self.screen.incoming;
+        // Only which one, not where it is: that changes with each move.
+        let dragged = use_memo(move || incoming.read().as_ref().map(|i| i.key));
+        let docs: Vec<usize> = self
             .screen
             .map
             .loose
             .iter()
             .copied()
-            .filter(|d| self.matches.as_ref().is_none_or(|m| m.contains(d)))
+            .filter(|&d| is_match(self.matches.as_deref(), d))
             .collect();
-        #[allow(clippy::cast_precision_loss)] // a count on screen
-        let wanted = loose.len() as f32 * 60.0;
-        let height = wanted.min((window.height - HEADER - 84.0 - self.room).max(120.0));
-        let mut incoming = self.screen.incoming;
-        let dragged = incoming.read().as_ref().map(|i| i.key);
-        let rows = loose.into_iter().map(|d| {
-            let doc = &self.screen.graph.docs[d];
-            let (icon, color, kind) = look(doc, &p);
-            let id = doc.id;
-            let screen = self.screen.clone();
-            rect()
-                .key(id.0)
-                .width(Size::fill())
-                .height(Size::px(52.0))
-                .margin((0.0, 0.0, 8.0, 0.0))
-                .corner_radius(tokens::radius::MD)
-                .background(p.s1)
-                .border(
-                    Border::new()
-                        .fill(if dragged == Some(id.0) {
-                            p.accent
-                        } else {
-                            p.line
-                        })
-                        .width(1.0)
-                        .alignment(BorderAlignment::Inner),
-                )
-                .padding((0.0, 10.0))
-                .horizontal()
-                .content(Content::Flex)
-                .cross_align(Alignment::Center)
-                .spacing(10.0)
-                .a11y_role(AccessibilityRole::Button)
-                .a11y_alt(doc.name.clone())
-                .on_mouse_down(move |e: Event<MouseEventData>| {
-                    if e.button == Some(MouseButton::Left) {
-                        incoming.set(Some(Incoming {
-                            key: id.0,
-                            from: e.global_location,
-                            at: e.global_location,
-                        }));
-                    }
-                })
-                .on_tap(move |_| screen.go(id))
-                .child(tile(icon, color))
-                .child(
-                    rect()
-                        .width(Size::flex(1.0))
-                        .child(Text::new(doc.name.clone()).role(TextRole::Strong).lines(1))
-                        .child(Text::new(kind).role(TextRole::Meta).lines(1)),
-                )
-                .into_element()
-        });
+        let length = docs.len();
+        let (pad_y, pad_x) = TRAY_PAD;
+        #[allow(clippy::cast_precision_loss)] // documents of one library
+        let wanted = length as f32 * (TRAY_ROW + TRAY_GAP);
+        let room = 2.0f32.mul_add(-pad_y, self.most - *head.read());
+        let list = VirtualScrollView::new_with_data(
+            TrayRows {
+                screen: self.screen.clone(),
+                docs,
+                dragged: *dragged.read(),
+            },
+            |at, rows: &TrayRows| rows.row(at.index),
+        )
+        .length(length)
+        .item_size(TRAY_ROW + TRAY_GAP)
+        .width(Size::fill())
+        .height(Size::fill());
         panel()
             .width(Size::px(TRAY_WIDTH))
-            .padding((14.0, 12.0, 6.0, 12.0))
-            .spacing(4.0)
+            .padding((pad_y, pad_x))
             .child(
                 rect()
                     .width(Size::fill())
-                    .horizontal()
-                    .content(Content::Flex)
+                    .padding((0.0, 0.0, 12.0, 0.0))
+                    .spacing(4.0)
+                    .on_sized(move |e: Event<SizedEventData>| {
+                        head.set_if_modified(e.area.height());
+                    })
                     .child(
                         rect()
-                            .width(Size::flex(1.0))
-                            .child(Text::new(tr!("map-loose")).role(TextRole::Strong)),
-                    )
-                    .child(Text::new(self.screen.map.loose.len().to_string()).role(TextRole::Meta)),
-            )
-            .child(Text::new(tr!("map-loose-hint")).role(TextRole::Meta))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::px(height + 8.0))
-                    .child(ScrollContent::new(
-                        rect()
                             .width(Size::fill())
-                            .padding((8.0, 0.0, 0.0, 0.0))
-                            .children(rows),
-                    )),
+                            .horizontal()
+                            .content(Content::Flex)
+                            .spacing(8.0)
+                            .child(
+                                rect().width(Size::flex(1.0)).child(
+                                    Text::new(tr!("map-loose")).role(TextRole::Strong).lines(1),
+                                ),
+                            )
+                            .child(Text::new(length.to_string()).role(TextRole::Meta)),
+                    )
+                    .child(Text::new(tr!("map-loose-hint")).role(TextRole::Meta)),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(wanted.min(room.max(TRAY_ROW + TRAY_GAP))))
+                    .child(ScrollContent::new(list).height(Size::fill())),
             )
     }
 }
@@ -1149,7 +1234,7 @@ impl Component for DocumentList {
         let seen = |d: usize| !shown.kinds_hidden.contains(&graph.docs[d].kind);
         let docs = (0..graph.docs.len())
             .filter(|&d| seen(d))
-            .filter(|d| self.matches.as_ref().is_none_or(|m| m.contains(d)))
+            .filter(|&d| is_match(self.matches.as_deref(), d))
             .map(|d| {
                 let doc = &graph.docs[d];
                 let id = doc.id;

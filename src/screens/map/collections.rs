@@ -48,7 +48,7 @@ fn proposal_key(proposal: &Proposal) -> Key {
 /// The collections set out, and what its lines stand for.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct CollectionMap {
-    scene: Scene,
+    scene: Rc<Scene>,
     corners: Vec<(Key, (f32, f32))>,
     lines: Vec<relations::Line>,
     proposals: Arc<Vec<Proposal>>,
@@ -146,11 +146,11 @@ impl CollectionMap {
             })
         });
         Self {
-            scene: Scene {
+            scene: Rc::new(Scene {
                 cards,
                 lines: drawn.iter().cloned().chain(proposed).collect(),
                 groups: Vec::new(),
-            },
+            }),
             corners: all.iter().map(|(id, _)| id.0).zip(corners).collect(),
             lines,
             proposals,
@@ -163,12 +163,24 @@ impl CollectionMap {
 }
 
 /// Everything the parts of the screen share.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Screen {
     map: Rc<CollectionMap>,
     nav: Navigator,
     placing: Placing,
     chosen: State<Option<Chosen>>,
+}
+
+impl PartialEq for Screen {
+    /// The map is worked out once per change, so the same one is the
+    /// same place in memory; telling two apart by what they hold would
+    /// walk every card.
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.map, &other.map)
+            && self.nav == other.nav
+            && self.placing == other.placing
+            && self.chosen == other.chosen
+    }
 }
 
 impl std::fmt::Debug for Screen {
@@ -220,9 +232,18 @@ impl Screen {
         }
     }
 
+    /// What is chosen, while the map still has it.
+    fn current(&self) -> Option<Chosen> {
+        let chosen = *self.chosen.peek();
+        chosen.filter(|chosen| match chosen {
+            Chosen::Collection(id) => self.map.scene.position(id.0).is_some(),
+            Chosen::Proposal(key) => self.map.proposal(*key).is_some(),
+        })
+    }
+
     fn back(&self) {
         let mut chosen = self.chosen;
-        if chosen.peek().is_some() {
+        if self.current().is_some() {
             chosen.set(None);
         } else {
             ModalController::get().close();
@@ -375,7 +396,7 @@ impl Component for Collections {
             (_, false) if !wide => (0.0, 0.0, 0.0, bottom + FOOT_COMPACT),
             (false, true) if !wide => (0.0, 0.0, CARD_WIDTH + edge, 0.0),
             (_, card) => around_minimap(
-                &scene.extent(None),
+                &scene.extent(),
                 window,
                 if card { CARD_WIDTH + edge } else { 0.0 },
                 edge,
@@ -395,7 +416,7 @@ impl Component for Collections {
         } else {
             let done = screen.clone();
             Stage {
-                scene: Rc::new(scene.clone()),
+                scene: Rc::clone(scene),
                 nav: nav.clone(),
                 selected: selected.map(|id| id.0),
                 lit,
@@ -445,8 +466,7 @@ impl Component for Collections {
                         keys.back();
                     }
                     freya::prelude::Key::Named(NamedKey::Enter) => {
-                        let chosen = *keys.chosen.peek();
-                        if let Some(Chosen::Collection(id)) = chosen {
+                        if let Some(Chosen::Collection(id)) = keys.current() {
                             close_and(|| crate::flows::open(id));
                         }
                     }
@@ -469,7 +489,7 @@ impl Component for Collections {
                             .spacing(12.0)
                             .width(Size::px(MINIMAP.0))
                             .child(Minimap {
-                                scene: Rc::new(scene.clone()),
+                                scene: Rc::clone(scene),
                                 nav: nav.clone(),
                             })
                             .child(ZoomBar { nav: nav.clone() })
