@@ -89,8 +89,19 @@ pub fn use_mask_slot() -> MaskSlot {
 /// mask.
 pub type Rect = (f32, f32, f32, f32);
 
+#[cfg(not(test))]
 static MASK: OnceLock<RwLock<HashMap<u64, Rect>>> = OnceLock::new();
 
+/// Tests share the process, each with a window of its own on its thread.
+#[cfg(test)]
+fn mask() -> &'static RwLock<HashMap<u64, Rect>> {
+    thread_local! {
+        static MASK: OnceLock<&'static RwLock<HashMap<u64, Rect>>> = const { OnceLock::new() };
+    }
+    MASK.with(|mask| *mask.get_or_init(|| Box::leak(Box::default())))
+}
+
+#[cfg(not(test))]
 fn mask() -> &'static RwLock<HashMap<u64, Rect>> {
     MASK.get_or_init(|| RwLock::new(HashMap::new()))
 }

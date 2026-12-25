@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn sync_problems_read_in_spanish_without_system_text() {
-        Lang::Es.make_current();
+        Lang::Es.on_this_thread();
         let err = std::io::Error::new(std::io::ErrorKind::StorageFull, "No space left on device");
         let message = SyncProblem::SharesSave(Arc::new(err)).user_message();
         assert!(message.contains("espacio"), "{message}");

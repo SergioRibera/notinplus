@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn names_drop_the_extension() {
-        notin_i18n::Lang::Es.make_current();
+        notin_i18n::Lang::Es.on_this_thread();
         assert_eq!(
             name_from_file("Comentario_Romanos.pdf"),
             "Comentario_Romanos"
@@ -1161,7 +1161,7 @@ mod tests {
     }
 
     fn indexed() -> PdfKind {
-        notin_i18n::Lang::Es.make_current();
+        notin_i18n::Lang::Es.on_this_thread();
         let kind = PdfKind::default();
         kind.store_text(
             DocId([3; 16]),

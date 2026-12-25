@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn sizes_use_the_language_decimal_mark() {
-        Lang::Es.make_current();
+        Lang::Es.on_this_thread();
         assert_eq!(size(512), "512 B");
         assert_eq!(size(13_002_342), "12,4 MB");
         assert_eq!(size(1_288_490_189), "1,2 GB");
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn recent_times_read_as_minutes_or_hours() {
-        Lang::Es.make_current();
+        Lang::Es.on_this_thread();
         let now = 1_800_000_000_000;
         assert_eq!(ago(now - 30_000, now), "Hace un momento");
         assert_eq!(ago(now - 5 * 60_000, now), "Hace 5 min");

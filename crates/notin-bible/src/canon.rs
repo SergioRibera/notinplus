@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn short_names_fall_back_to_the_id() {
-        notin_i18n::Lang::Es.make_current();
+        notin_i18n::Lang::Es.on_this_thread();
         assert_eq!(short_name("jhn"), "Jn");
         assert_eq!(short_name("1CO"), "1 Co");
         assert_eq!(short_name("TOB"), "TOB");

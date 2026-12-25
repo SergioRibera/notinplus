@@ -27,6 +27,7 @@
 pub mod build;
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use fluent::concurrent::FluentBundle;
@@ -44,6 +45,10 @@ pub enum Lang {
 }
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
+
+thread_local! {
+    static HERE: Cell<Option<Lang>> = const { Cell::new(None) };
+}
 
 impl Lang {
     /// Every supported language, in the order pickers list them.
@@ -84,6 +89,9 @@ impl Lang {
     /// Language the interface is showing.
     #[must_use]
     pub fn current() -> Self {
+        if let Some(here) = HERE.get() {
+            return here;
+        }
         let index = usize::from(CURRENT.load(Ordering::Relaxed));
         Self::ALL.get(index).copied().unwrap_or(Self::FALLBACK)
     }
@@ -91,6 +99,12 @@ impl Lang {
     /// Make `self` the language every catalog formats in.
     pub fn make_current(self) {
         CURRENT.store(self.index(), Ordering::Relaxed);
+    }
+
+    /// Use `self` on this thread only, whatever the rest shows: what tests
+    /// do, as they share the process.
+    pub fn on_this_thread(self) {
+        HERE.set(Some(self));
     }
 
     const fn index(self) -> u8 {

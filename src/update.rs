@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn update_failures_say_what_to_do_in_spanish() {
-        Lang::Es.make_current();
+        Lang::Es.on_this_thread();
         let disk = UpdateError::Io(std::io::ErrorKind::StorageFull.into());
         let message = disk.user_message();
         assert!(message.contains("descarga"), "{message}");

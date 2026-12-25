@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn library_errors_explain_themselves_in_spanish() {
-        Lang::Es.make_current();
+        Lang::Es.on_this_thread();
         let damaged = LibraryError::Codec("UnexpectedVariant".to_owned()).user_message();
         assert!(damaged.contains("no se pueden leer"), "{damaged}");
         assert!(!damaged.contains("UnexpectedVariant"), "{damaged}");
