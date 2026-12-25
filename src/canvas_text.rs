@@ -310,6 +310,8 @@ fn pass_canvas(board: &Arc<Mutex<Board>>, pass: PaintPass, index: usize, layer: 
     rect()
         .key(key)
         .layer(layer)
+        // Only paint: a press goes on to the text under the ink.
+        .interactive(false)
         .position(Position::new_absolute().top(0.).left(0.))
         .width(Size::fill())
         .height(Size::fill())
@@ -451,9 +453,9 @@ impl Component for CanvasTextBox {
             .position(Position::new_absolute().left(left).top(top))
             .width(Size::px(frame.width * view.scale))
             .rotate(frame.rotation)
-            // Idle boxes keep links and chips live, except in text mode,
-            // where a tap on a box means "edit it".
-            .interactive(self.editing || !self.outlined)
+            // Only the box under edit takes presses: over the others the
+            // tool in hand works as it does on the paper.
+            .interactive(self.editing)
             .on_sized(move |event: Event<SizedEventData>| {
                 lock(&board).set_text_height(id, event.area.height() / view.scale);
             })
