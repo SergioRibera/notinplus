@@ -303,13 +303,13 @@ pub fn save_open_documents_and_wait() {
 
 #[sismo::function("route::save")]
 fn save(id: ItemId, board: &Arc<Mutex<Board>>) {
-    let (snapshot, content, places) = {
+    let (snapshot, content, words) = {
         let guard = lock(board);
         let doc = guard.doc();
         let taken = (
             doc.saved_state(),
             crate::plugins::builtin::canvas::CanvasContent::of(doc),
-            doc.places().clone(),
+            crate::doc::Words::of(doc),
         );
         drop(guard);
         taken
@@ -330,7 +330,7 @@ fn save(id: ItemId, board: &Arc<Mutex<Board>>) {
         }
         Err(err) => tracing::error!("autosave open library: {err}"),
     }
-    crate::plugins::builtin::canvas::after_save(id, &content, &places, &bytes);
+    crate::plugins::builtin::canvas::after_save(id, &content, &words, &bytes);
     sync_siblings(id, board);
     crate::sync::doc_changed(id);
 }

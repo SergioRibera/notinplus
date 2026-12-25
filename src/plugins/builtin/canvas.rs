@@ -14,7 +14,7 @@ use notin_plugin::kind::{
 };
 use wincode::{SchemaRead, SchemaWrite};
 
-use crate::doc::Places;
+use crate::doc::Words;
 
 mod places;
 
@@ -98,6 +98,8 @@ impl Iterator for MarkHits<'_> {
     #[sismo::function("canvas_kind::mark_hits_next")]
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(canvas) = self.index.get(self.doc) {
+            let snippet = || tr!("plugins-canvas-hit-snippet", "name" => canvas.name.as_str());
+            // The places, then the texts.
             while let Some(place) = canvas.places.get(self.place) {
                 self.place += 1;
                 if notin_plugin::fold(&place.text()).contains(&self.needle) {
@@ -105,7 +107,22 @@ impl Iterator for MarkHits<'_> {
                         doc: Some(canvas.doc),
                         anchor: CanvasAnchor::place(place.id),
                         title: place.title(),
-                        snippet: tr!("plugins-canvas-hit-snippet", "name" => canvas.name.as_str()),
+                        snippet: snippet(),
+                        score: 1.0,
+                    });
+                }
+            }
+            while let Some(text) = canvas
+                .texts
+                .get(self.place.saturating_sub(canvas.places.len()))
+            {
+                self.place += 1;
+                if text.folded.contains(&self.needle) {
+                    return Some(Hit {
+                        doc: Some(canvas.doc),
+                        anchor: CanvasAnchor::place(text.id),
+                        title: text.line_with(&self.needle),
+                        snippet: snippet(),
                         score: 1.0,
                     });
                 }
@@ -162,7 +179,7 @@ impl CanvasKind {
 
     /// Index `content` with the names and zones the ink document keeps.
     #[sismo::function("canvas_kind::index_places")]
-    pub fn index_places(&self, doc: DocMeta<'_>, content: &CanvasContent, stored: &Places) {
+    pub fn index_places(&self, doc: DocMeta<'_>, content: &CanvasContent, stored: &Words) {
         let canvas = CanvasPlaces::new(doc.id, doc.name, content, stored);
         let mut index = self.index.write().unwrap_or_else(PoisonError::into_inner);
         index.retain(|held| held.doc != doc.id);
@@ -202,12 +219,12 @@ fn picture_of(
     })
 }
 
-/// Names, zones and traces the saved ink of `item` keeps.
-fn stored_places(item: crate::library::ItemId) -> Places {
+/// Names, zones, traces and texts the saved ink of `item` keeps.
+fn stored_words(item: crate::library::ItemId) -> Words {
     crate::library::bodies::read_doc_bytes(item)
         .and_then(|bytes| {
-            Places::read(&bytes)
-                .inspect_err(|err| tracing::warn!("places of {item}: {err}"))
+            Words::read(&bytes)
+                .inspect_err(|err| tracing::warn!("words of {item}: {err}"))
                 .ok()
         })
         .unwrap_or_default()
@@ -254,7 +271,7 @@ impl DocumentKind for CanvasKind {
         content: &CanvasContent,
         _attachment: Option<&[u8]>,
     ) -> IndexReport {
-        let stored = stored_places(crate::library::ItemId(doc.id.0));
+        let stored = stored_words(crate::library::ItemId(doc.id.0));
         self.index_places(doc, content, &stored);
         IndexReport::complete(1)
     }
@@ -614,7 +631,7 @@ static LAST_COVER: std::sync::LazyLock<
 pub fn after_save(
     item: crate::library::ItemId,
     content: &CanvasContent,
-    places: &Places,
+    words: &Words,
     snapshot: &[u8],
 ) {
     let due = {
@@ -640,7 +657,7 @@ pub fn after_save(
         crate::plugins::builtin::canvas_kind().index_places(
             crate::plugins::content::meta(found),
             content,
-            places,
+            words,
         );
     }
     crate::plugins::content::write(
@@ -669,6 +686,7 @@ pub fn after_save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::Places;
     use crate::ids::BookmarkId;
     use crate::place::{Frame, Trace, Zone};
 
@@ -712,6 +730,16 @@ mod tests {
         paper: notin_plugin::create::Paper::Blank,
     };
 
+    fn words() -> Words {
+        Words {
+            places: places(),
+            texts: vec![(
+                crate::text_box::TextBoxId([6; 16]),
+                "# Notas\n\nEl **evaporador** toma calor".to_owned(),
+            )],
+        }
+    }
+
     fn places() -> Places {
         Places {
             names: [(BookmarkId([1; 16]), "Cae la presión".to_owned())].into(),
@@ -742,7 +770,7 @@ mod tests {
             layers: Vec::new(),
             marks: vec![mark("Cae la presión\n\nSube el aire")],
         };
-        kind.index_places(META, &content, &places());
+        kind.index_places(META, &content, &words());
         let Some(Found::Here(point)) = kind.find_place([1; 16]) else {
             panic!("the point is there");
         };
@@ -764,11 +792,23 @@ mod tests {
             marks: vec![mark("Sube el aire")],
         };
         let kind = CanvasKind::default();
-        kind.index_places(META, &content, &places());
+        kind.index_places(META, &content, &words());
         let titles: Vec<_> = kind.places_of(META.id).iter().map(Place::title).collect();
         assert_eq!(titles, ["Cae la presión", "Ciclo"]);
         let query = SearchQuery::new("ciclo", 10);
         assert_eq!(kind.search(&query).count(), 1);
+    }
+
+    #[test]
+    fn the_texts_of_a_canvas_are_found_by_the_line_that_says_it() {
+        let kind = CanvasKind::default();
+        kind.index_places(META, &CanvasContent::default(), &words());
+        let query = SearchQuery::new("EVAPORADOR toma", 10);
+        let hits: Vec<_> = kind.search(&query).collect();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "El evaporador toma calor");
+        assert_eq!(hits[0].anchor, CanvasAnchor::place([6; 16]));
+        assert!(kind.find_place([6; 16]).is_none(), "it is no place");
     }
 
     #[test]

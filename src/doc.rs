@@ -119,14 +119,42 @@ pub struct Places {
     pub traces: BTreeMap<BookmarkId, Trace>,
 }
 
-impl Places {
-    /// The places in a saved document, without reading its ink.
+/// What a drawing can be searched by.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Words {
+    pub places: Places,
+    /// Markdown of the text boxes on its visible layers.
+    pub texts: Vec<(TextBoxId, String)>,
+}
+
+impl Words {
+    #[must_use]
+    #[sismo::function("doc::words")]
+    pub fn of(doc: &Doc) -> Self {
+        Self {
+            places: doc.places.clone(),
+            texts: doc
+                .layers
+                .iter()
+                .filter(|layer| layer.visible)
+                .flat_map(|layer| &layer.texts)
+                .filter(|text| !text.is_blank())
+                .map(|text| (text.id, text.markdown.clone()))
+                .collect(),
+        }
+    }
+
+    /// The words in a saved document, without reading its ink.
     ///
     /// # Errors
     /// Corrupt bytes.
-    #[sismo::function("doc::read_places")]
+    #[sismo::function("doc::read_words")]
     pub fn read(snapshot: &[u8]) -> Result<Self, DocError> {
-        Ok(DocStore::from_snapshot(snapshot)?.places())
+        let store = DocStore::from_snapshot(snapshot)?;
+        Ok(Self {
+            places: store.places(),
+            texts: store.texts()?,
+        })
     }
 }
 
@@ -1389,8 +1417,8 @@ mod tests {
         );
         assert_eq!(zone.frame, (1.0, 2.0, 30.0, 40.0).into());
         assert_eq!(doc.trace(BookmarkId([9; 16])).expect("trace").name, "Nube");
-        let read = Places::read(EDITED_BEFORE_PLACES).expect("read");
-        assert_eq!(read, doc.places);
+        let read = Words::read(EDITED_BEFORE_PLACES).expect("read");
+        assert_eq!(read, Words::of(&doc));
     }
 
     #[test]

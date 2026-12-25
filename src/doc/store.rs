@@ -50,7 +50,7 @@ use crate::doc_op::DocOp;
 use crate::ids::{BookmarkId, StrokeId};
 use crate::image_box::ImageBox;
 use crate::place::{Frame, Trace, Zone};
-use crate::text_box::TextBox;
+use crate::text_box::{TextBox, TextBoxId};
 
 // Bounded, so a forged length in what is read back is an error.
 
@@ -659,6 +659,25 @@ impl DocStore {
             }
         });
         places
+    }
+
+    /// Markdown of the text boxes on visible layers.
+    pub(super) fn texts(&self) -> Result<Vec<(TextBoxId, String)>, DocError> {
+        let mut all = Vec::new();
+        for pos in 0..self.doc.get_movable_list(LAYERS).len() {
+            let layer = self.layer_at(pos)?;
+            if !read_bool(&layer, LAYER_VISIBLE)? {
+                continue;
+            }
+            let texts = read_blobs::<TextBox>(&layer, LAYER_TEXTS)?;
+            all.extend(
+                texts
+                    .into_iter()
+                    .filter(|text| !text.is_blank())
+                    .map(|text| (text.id, text.markdown)),
+            );
+        }
+        Ok(all)
     }
 
     /// Read the plain state back from the containers.

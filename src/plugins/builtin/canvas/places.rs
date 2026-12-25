@@ -11,7 +11,7 @@ use notin_i18n::tr;
 use notin_plugin::doc::DocId;
 
 use super::{CanvasContent, CanvasMark};
-use crate::doc::Places;
+use crate::doc::Words;
 use crate::ids::BookmarkId;
 use crate::place::{Frame, PLACE_COLORS, Trace, Zone};
 
@@ -80,6 +80,36 @@ pub enum Found {
     Gone(Trace),
 }
 
+/// A text box, as search reads it.
+#[derive(Clone, Debug)]
+pub(super) struct Said {
+    pub(super) id: [u8; 16],
+    plain: String,
+    /// `plain` as queries are compared.
+    pub(super) folded: String,
+}
+
+impl Said {
+    fn new(id: [u8; 16], markdown: &str) -> Self {
+        let plain = crate::collections::live::said(markdown).join("\n");
+        Self {
+            id,
+            folded: notin_plugin::fold(&plain),
+            plain,
+        }
+    }
+
+    /// The line that says `needle` (folded), else the first.
+    pub(super) fn line_with(&self, needle: &str) -> String {
+        self.plain
+            .lines()
+            .find(|line| notin_plugin::fold(line).contains(needle))
+            .map(|line| line.trim().to_owned())
+            .or_else(|| first_line(&self.plain))
+            .unwrap_or_default()
+    }
+}
+
 /// The places of one canvas.
 #[derive(Clone, Debug, Default)]
 pub struct CanvasPlaces {
@@ -87,6 +117,8 @@ pub struct CanvasPlaces {
     /// Name of the canvas.
     pub name: String,
     pub places: Vec<Place>,
+    /// What its text boxes say.
+    pub(super) texts: Vec<Said>,
     traces: Vec<([u8; 16], Trace)>,
 }
 
@@ -94,7 +126,8 @@ impl CanvasPlaces {
     /// The points of `content` with what `stored` adds to them, then the
     /// zones.
     #[must_use]
-    pub fn new(doc: DocId, name: &str, content: &CanvasContent, stored: &Places) -> Self {
+    pub fn new(doc: DocId, name: &str, content: &CanvasContent, words: &Words) -> Self {
+        let stored = &words.places;
         let points = content
             .marks
             .iter()
@@ -107,6 +140,11 @@ impl CanvasPlaces {
             doc,
             name: name.to_owned(),
             places: points.chain(stored.zones.iter().map(zone)).collect(),
+            texts: words
+                .texts
+                .iter()
+                .map(|(id, markdown)| Said::new(id.0, markdown))
+                .collect(),
             traces: stored
                 .traces
                 .iter()
@@ -117,7 +155,7 @@ impl CanvasPlaces {
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.places.is_empty() && self.traces.is_empty()
+        self.places.is_empty() && self.traces.is_empty() && self.texts.is_empty()
     }
 
     #[must_use]

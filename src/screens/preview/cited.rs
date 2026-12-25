@@ -61,7 +61,7 @@ fn make(name: &str) -> Cited {
     crate::plugins::builtin::canvas::after_save(
         canvas,
         &crate::plugins::builtin::canvas::CanvasContent::of(&doc),
-        doc.places(),
+        &crate::doc::Words::of(&doc),
         &doc.snapshot_bytes().expect("exported"),
     );
     Cited {
@@ -450,7 +450,7 @@ fn a_new_name_reaches_the_note_that_is_open() {
     crate::plugins::builtin::canvas::after_save(
         c.canvas,
         &crate::plugins::builtin::canvas::CanvasContent::of(board.doc()),
-        board.doc().places(),
+        &crate::doc::Words::of(board.doc()),
         &board.doc().snapshot_bytes().expect("exported"),
     );
     note.until("the new name", |note| note.at("Entrada").is_some());
@@ -490,4 +490,49 @@ fn places_are_kept_in_collections() {
     assert_eq!(live::plain(&shown(old.clone()).text), "Entra la turbina");
     assert!(same_place(&old, &link(c.point)), "one place, two links");
     assert!(!same_place(&old, &link(c.zone)));
+}
+
+/// The library finds what a canvas says; `/ref` offers nothing it could not
+/// link to.
+#[test]
+fn texts_on_a_canvas_are_found_but_not_cited() {
+    use crate::plugins::builtin::canvas;
+    use crate::text_box::{AUTO_TEXT_COLOR, TextBox, TextBoxId, TextFrame};
+
+    let c = make("Motores");
+    let handle = scratch::enter();
+    let mut lib = pollster::block_on(handle.lock());
+    let mut doc = crate::library::bodies::read_doc(c.canvas).expect("open");
+    let id = TextBoxId::new_v4();
+    doc.emit(crate::doc_op::DocOp::AddText {
+        layer_id: doc.active_layer,
+        text: TextBox {
+            id,
+            frame: TextFrame::at(10.0, 20.0),
+            markdown: "Cigüeñal **reforzado**".to_owned(),
+            color: AUTO_TEXT_COLOR,
+        },
+    });
+    pollster::block_on(lib.save_doc(c.canvas, &doc)).expect("saved");
+    let data = LibraryData::clone(&lib);
+    drop(lib);
+    canvas::after_save(
+        c.canvas,
+        &canvas::CanvasContent::of(&doc),
+        &crate::doc::Words::of(&doc),
+        &doc.snapshot_bytes().expect("exported"),
+    );
+    let found = crate::search::run("ciguenal reforz", &data);
+    let hits: Vec<_> = found.groups.iter().flat_map(|group| &group.hits).collect();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].title, "Cigüeñal reforzado");
+    assert_eq!(hits[0].target, references::canvas_place(c.canvas, id.0));
+    assert_eq!(
+        references::suggestions("ciguenal", Some(&data), Vec::new()),
+        []
+    );
+    let mut board = crate::canvas::Board::default();
+    board.set_surface_size(800.0, 600.0);
+    board.replace_doc(doc);
+    assert!(board.view_on_place(crate::ids::BookmarkId(id.0)).is_some());
 }

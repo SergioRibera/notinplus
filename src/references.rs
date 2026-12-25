@@ -278,6 +278,14 @@ pub fn suggestions(
                 selection: None,
             };
             let place = place_of(&target);
+            // The texts of a canvas are found, but nothing links to them.
+            if place.is_some_and(|id| {
+                crate::plugins::builtin::canvas_kind()
+                    .find_place(id)
+                    .is_none()
+            }) {
+                continue;
+            }
             if place.is_some_and(|id| listed.contains(&id)) {
                 continue;
             }

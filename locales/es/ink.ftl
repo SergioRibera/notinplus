@@ -104,3 +104,13 @@ ink-choose-hint-read-only = Toca un punto o una zona
 ink-choose-zone = Citar zona
 ink-choose-point = Citar punto
 ink-choose-failed = No se pudo usar este lienzo
+
+## Finding words on the canvas.
+ink-find = Buscar palabras
+ink-find-hint = Buscar en el lienzo
+# $at: the one that shows, $count: how many there are.
+ink-find-count = { $at } de { $count }
+ink-find-none = Nada
+ink-find-previous = Anterior
+ink-find-next = Siguiente
+ink-find-close = Cerrar la búsqueda

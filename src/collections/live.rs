@@ -189,18 +189,24 @@ pub fn capture(source: &SourceRef, selected: Option<&str>, data: Option<&Library
 #[must_use]
 #[sismo::function("collections::plain")]
 pub fn plain(markdown: &str) -> String {
-    let document = freya_markdown_editor::document::Document::parse(markdown);
-    let text = document
-        .targets()
-        .into_iter()
-        .filter_map(|target| document.inline(target))
-        .map(freya_markdown_editor::document::Inline::plain_text)
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let text = said(markdown).join(" ");
     if text.is_empty() {
         tr!("collections-empty-piece")
     } else {
         text
     }
+}
+
+/// What each block of `markdown` says, without its marks.
+#[must_use]
+#[sismo::function("collections::said")]
+pub fn said(markdown: &str) -> Vec<String> {
+    let document = freya_markdown_editor::document::Document::parse(markdown);
+    document
+        .targets()
+        .into_iter()
+        .filter_map(|target| document.inline(target))
+        .map(freya_markdown_editor::document::Inline::plain_text)
+        .filter(|text| !text.trim().is_empty())
+        .collect()
 }

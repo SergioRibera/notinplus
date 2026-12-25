@@ -706,6 +706,9 @@ impl Board {
         let (x, y) = if let Some(point) = self.doc.bookmark(id) {
             let at = self.bookmark_world_position(point);
             (at.x, at.y)
+        } else if self.doc.trace(id).is_none() {
+            // A search leads to texts too.
+            return self.view_on_found(super::Found::Text(crate::text_box::TextBoxId(id.0)));
         } else {
             let frame = self.doc.trace(id)?.frame;
             if frame.x1 > frame.x0 && frame.y1 > frame.y0 {

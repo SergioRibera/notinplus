@@ -105,3 +105,13 @@ ink-choose-hint-read-only = Tap a point or a zone
 ink-choose-zone = Cite zone
 ink-choose-point = Cite point
 ink-choose-failed = This canvas could not be used
+
+## Finding words on the canvas.
+ink-find = Find words
+ink-find-hint = Search the canvas
+# $at: the one that shows, $count: how many there are.
+ink-find-count = { $at } of { $count }
+ink-find-none = Nothing
+ink-find-previous = Previous
+ink-find-next = Next
+ink-find-close = Close the search

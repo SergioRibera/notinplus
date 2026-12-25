@@ -280,7 +280,7 @@ async fn keep(item: ItemId, chosen: Chosen) -> Result<(), LibraryError> {
         crate::plugins::builtin::canvas_kind().index_places(
             crate::plugins::content::meta(&found),
             &content,
-            doc.places(),
+            &crate::doc::Words::of(&doc),
         );
     }
     if closed {

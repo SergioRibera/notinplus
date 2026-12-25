@@ -52,6 +52,7 @@ use notin_beautify::Pt;
 mod beautify;
 mod choose;
 mod connect;
+mod find;
 mod guides;
 mod ink_cache;
 mod picture;
@@ -65,6 +66,7 @@ mod tools;
 mod touch;
 
 pub use choose::Chosen;
+pub use find::Found;
 pub use place::{Ask, Picked, PlaceFace};
 pub use press::{HeldTool, OwnTool, Pointer, Refusal, RefusedBy};
 pub use select::{Bounds, Clip, Selection};
@@ -320,6 +322,8 @@ pub struct Board {
     connecting: connect::Connecting,
     /// What a move in progress lines up with.
     guides: guides::Guides,
+    /// What a search shows.
+    found: Option<find::Found>,
     /// Background layer painted underneath every stroke. Default is a
     /// [`SolidColorBackground`] matching the historical off-white fill;
     /// swap via [`Board::set_background`] to plug in PDF pages, image
@@ -533,6 +537,7 @@ impl Default for Board {
             two_point_active: false,
             connecting: connect::Connecting::default(),
             guides: guides::Guides::default(),
+            found: None,
             background: Arc::new(SolidColorBackground::new(SkColor::from_rgb(250, 250, 248))),
             redraw_handle: RedrawHandle::new(move || {
                 paper.fetch_add(1, Ordering::Relaxed);
@@ -2736,6 +2741,7 @@ impl Board {
             draw_pointer_overlay(canvas, px, py, self.viewport.scale, style);
         }
 
+        self.paint_found(canvas);
         self.paint_guides(canvas);
         self.paint_selection(canvas);
         self.paint_holds(canvas);

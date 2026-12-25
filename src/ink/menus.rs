@@ -104,23 +104,28 @@ pub(super) struct Zoom {
     pub(super) board: Arc<Mutex<Board>>,
     pub(super) state: InkState,
     pub(super) mask: MaskSlot,
+    /// Whether the bar that looks for words is open.
+    pub(super) find: State<bool>,
 }
 
 impl PartialEq for Zoom {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.board, &other.board) && self.state == other.state
+        Arc::ptr_eq(&self.board, &other.board)
+            && self.state == other.state
+            && self.find == other.find
     }
 }
 
 impl Zoom {
-    fn open(board: &Arc<Mutex<Board>>, at: Area) {
+    fn open(board: &Arc<Mutex<Board>>, find: State<bool>, at: Area) {
         use freya::icons::lucide;
-        let (selected, places, hidden) = {
+        let (selected, places, hidden, words) = {
             let board = lock(board);
             (
                 board.selection().is_some(),
                 board.has_places(),
                 board.places_hidden(),
+                board.cites_places(),
             )
         };
         let fit = |fit: Fit| {
@@ -145,9 +150,21 @@ impl Zoom {
                     .shortcut(ctrl("0")),
             ),
         ];
+        if places || words {
+            entries.push(ActionEntry::Divider);
+        }
+        if words {
+            entries.push(ActionEntry::Item(
+                Action::closing(tr!("ink-find"), move || {
+                    let mut find = find;
+                    find.set_if_modified(true);
+                })
+                .icon(lucide::text_search())
+                .shortcut(ctrl("F")),
+            ));
+        }
         if places {
             let board = Arc::clone(board);
-            entries.push(ActionEntry::Divider);
             entries.push(ActionEntry::Item(
                 Action::closing(hide_label(hidden), move || {
                     lock(&board).set_places_hidden(!hidden);
@@ -166,6 +183,7 @@ impl Component for Zoom {
         let percent = (*self.state.zoom.read() * 100.0).round() as i32;
         let board = Arc::clone(&self.board);
         let mask = self.mask;
+        let find = self.find;
         // Only read when the menu opens under it.
         let mut pill = use_state(Area::default);
         floating()
@@ -178,7 +196,9 @@ impl Component for Zoom {
                 mask.publish(e.area);
                 pill.set_if_modified(e.area);
             })
-            .on_tap(move |e: Event<PressEventData>| Self::open(&board, beside(*pill.peek(), &e)))
+            .on_tap(move |e: Event<PressEventData>| {
+                Self::open(&board, find, beside(*pill.peek(), &e))
+            })
             .child(Text::new(tr!("ink-zoom-percent", "percent" => percent)).role(TextRole::Meta))
     }
 }

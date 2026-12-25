@@ -18,6 +18,7 @@ mod brush;
 pub(crate) mod choose;
 pub(crate) mod clipboard;
 mod dock;
+mod find;
 mod keys;
 mod layers;
 mod menus;
@@ -351,6 +352,7 @@ impl Component for Chrome {
         let finger_draws = settings.pen.finger_draws.finger_draws(*pen_seen.read());
         lock(&self.board).set_finger_draws(finger_draws);
         let read_only = *self.state.read_only.read();
+        let finding = use_state(|| false);
         let focused = self.slot.is_none_or(|slot| {
             crate::state::LibraryView::get()
                 .data()
@@ -376,6 +378,11 @@ impl Component for Chrome {
             .maybe_child(focused.then(|| keys::Keys {
                 board: Arc::clone(&self.board),
                 item: self.item,
+                find: finding,
+            }))
+            .maybe_child((focused && *finding.read()).then(|| find::FindBar {
+                board: Arc::clone(&self.board),
+                open: finding,
             }))
             .child(selection::Actions {
                 board: Arc::clone(&self.board),
@@ -393,6 +400,7 @@ impl Component for Chrome {
                 board: Arc::clone(&self.board),
                 state: self.state,
                 mask: self.zoom_mask,
+                find: finding,
             })
     }
 }

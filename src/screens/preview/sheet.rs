@@ -14,6 +14,7 @@ use crate::brush::{BrushPreset, InkPoint};
 use crate::canvas::{Board, HeldTool, Pointer, lock};
 use crate::library::{ItemId, ScratchId};
 
+mod find;
 mod places;
 
 const DESKTOP: (f32, f32) = (1440.0, 860.0);
