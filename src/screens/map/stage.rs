@@ -672,8 +672,9 @@ impl Component for Stage {
                 cancel.act(Some(Act::Settle));
             })
             .on_wheel(move |e: Event<WheelEventData>| {
-                #[allow(clippy::cast_possible_truncation, reason = "a wheel delta")]
-                let factor = (-(e.delta_y as f32) * WHEEL).exp();
+                // Up is closer, as on a canvas. Only up and down zoom.
+                #[expect(clippy::cast_possible_truncation, reason = "a wheel delta")]
+                let factor = (e.delta_y as f32 * WHEEL).exp();
                 wheel.nav.zoom_at(wheel.local(e.global_location), factor);
             })
     }

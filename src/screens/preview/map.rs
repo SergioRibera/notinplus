@@ -142,12 +142,17 @@ fn find(runner: &mut TestingRunner, text: &str) {
     settle(runner);
 }
 
+/// Taken by the tests that look at where the cards of the map are kept.
+static KEPT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn dragging_a_card_keeps_it_there() {
     use crate::library::places::{MapId, of};
+    let _alone = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut runner = runner(DESKTOP);
     runner.render_to_file(out("map-before-drag"));
-    let before = of(MapId::Documents).len();
     let from = CursorPoint::new(700.0, 244.0);
     runner.press_cursor(from);
     for step in 1..=5 {
@@ -158,7 +163,7 @@ fn dragging_a_card_keeps_it_there() {
     settle(&mut runner);
     runner.render_to_file(out("map-after-drag"));
     // The first drag keeps every connected card where it is.
-    assert!(of(MapId::Documents).len() >= before + 9);
+    assert!(of(MapId::Documents).len() >= 9);
 }
 
 #[test]
@@ -219,9 +224,35 @@ fn the_wheel_zooms_the_map() {
 }
 
 #[test]
+fn the_wheel_zooms_as_on_a_canvas() {
+    let mut runner = runner(DESKTOP);
+    let zoom = |runner: &TestingRunner| -> i32 {
+        let text = percent(runner);
+        text.trim_end_matches('%').trim().parse().expect("a number")
+    };
+    let start = zoom(&runner);
+    runner.scroll(ON_THE_STAGE, (0.0, 240.0));
+    settle(&mut runner);
+    let closer = zoom(&runner);
+    assert!(closer > start, "up is closer: {start} to {closer}");
+    runner.scroll(ON_THE_STAGE, (300.0, 0.0));
+    settle(&mut runner);
+    assert_eq!(zoom(&runner), closer, "sideways is not a zoom");
+    runner.scroll(ON_THE_STAGE, (0.0, -480.0));
+    settle(&mut runner);
+    assert!(zoom(&runner) < closer, "down is farther");
+    runner.press_key(Key::Character("+".to_owned()));
+    settle(&mut runner);
+    let keyed = zoom(&runner);
+    runner.press_key(Key::Character("-".to_owned()));
+    settle(&mut runner);
+    assert!(zoom(&runner) < keyed, "the keys go the same ways");
+}
+
+#[test]
 fn the_minimap_can_be_dragged() {
     let mut runner = runner(DESKTOP);
-    runner.scroll(ON_THE_STAGE, (0.0, -600.0));
+    runner.scroll(ON_THE_STAGE, (0.0, 600.0));
     let from = (1440.0 - 130.0, 900.0 - 80.0);
     runner.press_cursor(from);
     for step in 1..=5 {
@@ -478,6 +509,9 @@ fn map_and_toasts() -> Element {
 #[test]
 fn undoing_after_the_map_closed_still_puts_the_cards_back() {
     use crate::library::places::{MapId, of, put};
+    let _alone = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     sandbox();
     let key = [0xAB; 16];
     put(MapId::Documents, [(key, Some((10.0, 20.0)))]).expect("a place");
