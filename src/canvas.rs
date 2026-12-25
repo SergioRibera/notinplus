@@ -3151,7 +3151,8 @@ pub fn glide(board: &Arc<Mutex<Board>>, target: Viewport) {
         return;
     }
     let board = Arc::clone(board);
-    spawn(async move {
+    // The menu that asked for it is gone before the first step.
+    spawn_in_window(async move {
         let mut last = from;
         for step in 1..=GLIDE_STEPS {
             timer(GLIDE / u32::from(GLIDE_STEPS)).await;

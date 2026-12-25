@@ -32,7 +32,7 @@ pub fn show() {
 /// [`show`] once the caret a button just placed has landed in its field.
 #[sismo::function("soft_keyboard::show_soon")]
 pub fn show_soon() {
-    spawn(traced!("task::soft_keyboard::show_soon", async {
+    spawn_in_window(traced!("task::soft_keyboard::show_soon", async {
         async_io::Timer::after(std::time::Duration::from_millis(60)).await;
         show();
     }));

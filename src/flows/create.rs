@@ -1203,7 +1203,7 @@ fn prepare_attachment(item: ItemId, kind_id: &str, bytes: Vec<u8>, progress: boo
 /// notebooks stay: they belong to the document, not to the file.
 #[sismo::function("flows::replace_attachment")]
 pub fn replace_attachment(item: ItemId, kind_id: String) {
-    spawn(traced!("task::flows::replace_attachment", async move {
+    spawn_in_window(traced!("task::flows::replace_attachment", async move {
         let Some(kind) = crate::plugins::kind(&kind_id) else {
             return;
         };
