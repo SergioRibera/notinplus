@@ -30,6 +30,7 @@ use notin_ui_kit::{Lazy, RefChip, press_anchor, tokens};
 
 use crate::broken::menu::Link;
 use crate::broken::{self, Home, Standing};
+use crate::cite::CiteForm;
 use crate::deep_link;
 use crate::references::{self, Insert};
 use crate::state::LibraryView;
@@ -224,7 +225,6 @@ pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEdi
                         .collect();
                     references::suggestions(query, data.as_deref(), near)
                         .into_iter()
-                        .filter(|found| found.insert != Insert::Image || sink.takes_pictures())
                         .map(|found| suggestion(found, &sink))
                         .collect()
                 },
@@ -239,63 +239,47 @@ pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEdi
     editor
 }
 
+/// Entry for one thing to cite. Picking it asks how it goes in when its
+/// kind has more than one way, and else leaves a reference.
 #[sismo::function("editor::suggestion")]
 fn suggestion(found: references::Suggestion, sink: &SnapshotSink) -> Suggestion {
-    match found.insert {
-        Insert::Reference if references::pictured(&found.target) => {
-            return place_suggestion(found, sink.clone());
-        }
-        Insert::Reference => {}
-        Insert::Choose => return choose_suggestion(found, sink.clone()),
-        Insert::Text => return quote_suggestion(found),
-        Insert::Image => return snapshot_suggestion(found, sink.clone()),
+    if found.insert == Insert::Choose {
+        return choose_suggestion(found, sink.clone());
     }
-    let label = found.label.clone();
-    let url = found.target.to_url();
-    let action = match &found.target {
-        SourceRef::Plugin {
-            plugin_id,
-            item,
-            anchor,
-            ..
-        } => {
-            let (kind, doc, anchor) = (
-                plugin_id.clone(),
-                notin_plugin::DocId(*item),
-                anchor.clone(),
-            );
-            SuggestionAction::Run(SuggestionRun::new(move |controller| {
-                sismo::scope!("editor::insert_reference");
-                if let Some(kind) = crate::plugins::kind(&kind) {
-                    kind.cited(doc, &anchor);
-                }
-                controller.insert_embed(&label, &url);
-            }))
-        }
-        SourceRef::External { url } => SuggestionAction::InsertLink {
-            label: found.label.clone(),
-            url: url.clone(),
-        },
-        SourceRef::Canvas { .. } => SuggestionAction::InsertEmbed {
-            label: found.label.clone(),
-            url,
-        },
-    };
-    Suggestion::new(found.label, action).detail(found.subtitle)
-}
-
-/// Entry for a place that is drawn: picking it asks how it goes in.
-fn place_suggestion(found: references::Suggestion, sink: SnapshotSink) -> Suggestion {
     let data = LibraryView::get().peek_data();
     let shown = references::display(&found.target, data.as_deref());
-    let target = found.target;
-    let run = SuggestionRun::new(move |controller| {
-        forms::offer(target.clone(), controller, sink.clone());
-    });
-    let entry = Suggestion::new(found.label, SuggestionAction::Run(run))
+    let reference = cite_as(found.target.clone(), CiteForm::Reference, sink.clone());
+    let entry = Suggestion::new(found.label, reference.clone())
         .detail(found.subtitle)
-        .picture(shown.icon, shown.color.resolve(&palette()));
+        .picture(shown.icon, shown.color.resolve(&palette()))
+        .ways({
+            let quoted = found.whole.unwrap_or(found.target);
+            let sink = sink.clone();
+            move || {
+                let pictured = references::pictured(&quoted);
+                forms::possible(&quoted, &sink)
+                    .into_iter()
+                    .map(|form| {
+                        let action = if form == CiteForm::Reference {
+                            reference.clone()
+                        } else {
+                            cite_as(quoted.clone(), form, sink.clone())
+                        };
+                        Suggestion::new(form.label(pictured), action)
+                            .detail(form.hint(pictured))
+                            .picture(form.icon(pictured), palette().t2)
+                    })
+                    .collect()
+            }
+        });
     if found.nested { entry.nested() } else { entry }
+}
+
+/// Put `target` in the document as `form`.
+fn cite_as(target: SourceRef, form: CiteForm, sink: SnapshotSink) -> SuggestionAction {
+    SuggestionAction::Run(SuggestionRun::new(move |controller| {
+        forms::insert(&target, form, controller, &sink);
+    }))
 }
 
 /// Entry that opens the canvas `found` to choose a place on it.
@@ -315,62 +299,6 @@ fn choose_suggestion(found: references::Suggestion, sink: SnapshotSink) -> Sugge
     Suggestion::new(found.label, SuggestionAction::Run(run))
         .detail(found.subtitle)
         .picture(freya::icons::lucide::crosshair(), palette().accent_text)
-}
-
-/// Entry that inserts what `found` points at as a block quote.
-#[sismo::function("editor::quote_suggestion")]
-fn quote_suggestion(found: references::Suggestion) -> Suggestion {
-    let target = found.target;
-    let kind_lives = match &target {
-        SourceRef::Plugin { plugin_id, .. } => {
-            crate::plugins::kind(plugin_id).is_none_or(|kind| kind.quotes_live())
-        }
-        SourceRef::Canvas { .. } | SourceRef::External { .. } => true,
-    };
-    let live = live_quotes() && kind_lives;
-    let run = SuggestionRun::new(move |controller| {
-        sismo::scope!("editor::insert_quote");
-        let data = LibraryView::get().data();
-        let Some(quote) = references::quote(&target, data.as_deref()) else {
-            return;
-        };
-        if let SourceRef::Plugin {
-            plugin_id,
-            item,
-            anchor,
-            ..
-        } = &target
-            && let Some(kind) = crate::plugins::kind(plugin_id)
-        {
-            kind.cited(notin_plugin::DocId(*item), anchor);
-        }
-        let markdown = if live {
-            references::live_quote_markdown(&quote, &target)
-        } else {
-            references::quote_markdown(&quote, &target)
-        };
-        controller.insert_markdown(&markdown);
-    });
-    let detail = if live {
-        tr!("editor-quote-live", "source" => found.subtitle)
-    } else {
-        tr!("editor-quote-copy", "source" => found.subtitle)
-    };
-    Suggestion::new(found.label, SuggestionAction::Run(run))
-        .detail(detail)
-        .icon("❝")
-}
-
-/// Entry that puts what `found` points at in the document as pictures.
-#[sismo::function("editor::snapshot_suggestion")]
-fn snapshot_suggestion(found: references::Suggestion, sink: SnapshotSink) -> Suggestion {
-    let target = found.target;
-    let run = SuggestionRun::new(move |controller| {
-        snapshot::insert(target.clone(), &sink, controller);
-    });
-    Suggestion::new(found.label, SuggestionAction::Run(run))
-        .detail(tr!("editor-snapshot-copy", "source" => found.subtitle))
-        .icon("▣")
 }
 
 /// Close the surface the editor sits in before a chip navigates away

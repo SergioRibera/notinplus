@@ -131,8 +131,10 @@ MarkdownEditor::new(value)
 Implement `SuggestionSource` for richer sources. Actions: insert text,
 rich inline, link, embed, change block type, insert a block, or
 `SuggestionAction::Run` to do anything through the controller (e.g. update
-what the link points to before inserting it). Arrow keys
-navigate, Enter/Tab pick, Escape closes. The list is virtualized and the
+what the link points to before inserting it). A suggestion that can go in
+in more than one way lists them with `Suggestion::ways`: the menu asks
+once it is picked, and Escape, Backspace or more text bring the list
+back. Arrow keys navigate, Enter/Tab pick, Escape closes. The list is virtualized and the
 query results are cached, so large sources stay fast; on touch screens it
 scrolls by dragging and only a tap picks.
 

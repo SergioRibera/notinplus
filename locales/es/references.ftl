@@ -3,9 +3,8 @@
 
 references-bookmark = Punto
 references-needs-plugin = Necesita un plugin
-references-suggest-reference = { $kind } · Referencia
-references-suggest-insert-text = { $kind } · Insertar el texto
-references-suggest-insert-image = { $kind } · Insertar como imagen
 references-notebook-failed = No se pudo usar el cuaderno
 references-added-to-notebook = Agregado al cuaderno
+# $name: the document it is in. $snippet: the text around what was found.
+references-suggest-in = { $name }: { $snippet }
 references-choose-place = Elegir en el lienzo

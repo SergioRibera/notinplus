@@ -48,7 +48,7 @@ impl Component for Add {
         let rows: Vec<Element> =
             references::suggestions(&query.read(), data.as_deref(), Vec::new())
                 .into_iter()
-                .filter(|found| found.insert == Insert::Reference && !is_self(&found.target, item))
+                .filter(|found| found.insert == Insert::Target && !is_self(&found.target, item))
                 .enumerate()
                 .map(|(i, found)| {
                     let shown = references::display(&found.target, data.as_deref());

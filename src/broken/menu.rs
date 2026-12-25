@@ -277,10 +277,7 @@ impl Component for Targets {
         let typed = query.read().trim().to_owned();
         let rows: Vec<Element> = references::suggestions(&typed, data.as_deref(), Vec::new())
             .into_iter()
-            .filter(|found| {
-                matches!(found.insert, Insert::Reference | Insert::Choose)
-                    && found.target != self.link.target
-            })
+            .filter(|found| found.target != self.link.target)
             .map(|found| {
                 let link = self.link.clone();
                 let shown = references::display(&found.target, data.as_deref());

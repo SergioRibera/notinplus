@@ -19,10 +19,7 @@ use crate::state::LibraryView;
 /// without choosing leaves the reference, what pasting a link always did.
 #[sismo::function("editor::offer_forms")]
 pub(super) fn offer(target: SourceRef, controller: EditorController, sink: SnapshotSink) {
-    let mut forms = vec![CiteForm::Live, CiteForm::Reference];
-    if sink.takes_pictures() {
-        forms.push(CiteForm::Picture);
-    }
+    let forms = possible(&target, &sink);
     let at = controller.caret_area().unwrap_or_else(|| {
         let size = *Platform::get().current_window().root_size.peek();
         Area::new(
@@ -50,9 +47,38 @@ pub(super) fn offer(target: SourceRef, controller: EditorController, sink: Snaps
     });
 }
 
+/// The ways `target` can go in now, the one to start with first: those of
+/// its kind that have something to show, and a picture where the document
+/// can keep one.
+#[sismo::function("editor::possible_forms")]
+pub(super) fn possible(target: &SourceRef, sink: &SnapshotSink) -> Vec<CiteForm> {
+    let mut forms = CiteForm::offered(target);
+    if !references::pictured(target) {
+        let data = LibraryView::get().peek_data();
+        // A page without text, an original that is not downloaded.
+        if references::quote(target, data.as_deref()).is_none() {
+            forms.retain(|form| *form == CiteForm::Reference);
+        }
+        // Whoever prefers copies finds them first.
+        if !super::live_quotes() {
+            forms.sort_by_key(|form| *form == CiteForm::Live);
+            forms.sort_by_key(|form| *form != CiteForm::Copy);
+        }
+    }
+    if sink.takes_pictures() && references::snapshots(target) {
+        forms.push(CiteForm::Picture);
+    }
+    forms
+}
+
 /// Put `target` in as `form`.
 #[sismo::function("editor::insert_form")]
-fn insert(target: &SourceRef, form: CiteForm, controller: EditorController, sink: &SnapshotSink) {
+pub(super) fn insert(
+    target: &SourceRef,
+    form: CiteForm,
+    controller: EditorController,
+    sink: &SnapshotSink,
+) {
     references::pin(target);
     match form {
         CiteForm::Picture => snapshot::insert(target.clone(), sink, controller),
@@ -64,7 +90,10 @@ fn insert(target: &SourceRef, form: CiteForm, controller: EditorController, sink
         CiteForm::Reference => {
             let data = LibraryView::get().peek_data();
             let shown = references::display(target, data.as_deref());
-            controller.insert_embed(&shown.label, &target.to_url());
+            match target {
+                SourceRef::External { url } => controller.insert_link(&shown.label, url),
+                _ => controller.insert_embed(&shown.label, &target.to_url()),
+            }
         }
     }
 }

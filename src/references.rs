@@ -23,8 +23,6 @@ const SUGGESTIONS_PER_KIND: usize = 6;
 const SUGGESTED_DOCS: usize = 8;
 /// Most places listed under a canvas.
 const PLACES_PER_CANVAS: usize = 12;
-/// Places per kind offered with their content too.
-const QUOTED_PER_KIND: usize = 3;
 
 /// Resolve a kind colour family against the palette.
 #[must_use]
@@ -191,6 +189,14 @@ pub fn pictured(target: &SourceRef) -> bool {
         }))
 }
 
+/// Whether the kind of `target` can draw the place it points at.
+#[must_use]
+pub fn snapshots(target: &SourceRef) -> bool {
+    matches!(target, SourceRef::Plugin { plugin_id, anchor, .. }
+    if !anchor.is_empty()
+        && crate::plugins::kind(plugin_id).is_some_and(|kind| kind.snapshots()))
+}
+
 /// What the link alone in `markdown`, as "Copiar cita" writes it, points at.
 #[must_use]
 pub fn pasted_link(markdown: &str) -> Option<SourceRef> {
@@ -200,15 +206,11 @@ pub fn pasted_link(markdown: &str) -> Option<SourceRef> {
     (alone && url.starts_with(crate::deep_link::SCHEME)).then(|| SourceRef::from_link(url))
 }
 
-/// What picking a `/ref` suggestion puts in the document.
+/// What a `/ref` suggestion leads to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Insert {
-    /// A chip linking to the target.
-    Reference,
-    /// The target's text, as a quote.
-    Text,
-    /// The target as pictures (a PDF page).
-    Image,
+    /// The target itself, cited in any of the ways its kind allows.
+    Target,
     /// A place chosen on the canvas `target`.
     Choose,
 }
@@ -219,6 +221,9 @@ pub struct Suggestion {
     pub label: String,
     pub subtitle: String,
     pub target: SourceRef,
+    /// The same document as its kind quotes it, when `target` is a whole
+    /// document that can be quoted.
+    pub whole: Option<SourceRef>,
     pub insert: Insert,
     /// It is inside the document listed above it.
     pub nested: bool,
@@ -231,7 +236,8 @@ impl Suggestion {
             label,
             subtitle,
             target,
-            insert: Insert::Reference,
+            whole: None,
+            insert: Insert::Target,
             nested: false,
         }
     }
@@ -239,8 +245,8 @@ impl Suggestion {
 
 /// What `/ref query` offers: documents by name, then places inside them
 /// from every kind's search, ranked by each kind around `near` (what the
-/// document being written already cites). The first places of a kind that can quote
-/// them come with a second entry that inserts their content.
+/// document being written already cites). Each one comes once, however many
+/// ways there are to cite it.
 #[must_use]
 #[sismo::function("references::suggestions")]
 pub fn suggestions(
@@ -267,10 +273,7 @@ pub fn suggestions(
     for found in results {
         let label = crate::plugins::kind_info(&found.kind)
             .map_or_else(String::new, |k| k.label.into_owned());
-        let kind = crate::plugins::kind(&found.kind);
-        let quotes = kind.as_ref().is_some_and(|kind| kind.quotes());
-        let snapshots = kind.as_ref().is_some_and(|kind| kind.snapshots());
-        for (rank, hit) in found.hits.into_iter().enumerate() {
+        for hit in found.hits {
             let target = SourceRef::Plugin {
                 plugin_id: found.kind.clone(),
                 item: hit.doc.map_or([0; 16], |d| d.0),
@@ -286,45 +289,34 @@ pub fn suggestions(
             }) {
                 continue;
             }
-            if place.is_some_and(|id| listed.contains(&id)) {
+            if place.is_some_and(|id| listed.contains(&id))
+                || out.iter().any(|listed| listed.target == target)
+            {
                 continue;
             }
-            // A pictured place asks how it goes in once it is picked.
-            let several = (quotes || snapshots) && !pictured(&target);
-            if several && rank < QUOTED_PER_KIND {
-                out.push(Suggestion::link(
-                    hit.title.clone(),
-                    tr!("references-suggest-reference", "kind" => label.as_str()),
-                    target.clone(),
-                ));
-                if quotes {
-                    out.push(Suggestion {
-                        insert: Insert::Text,
-                        ..Suggestion::link(
-                            hit.title.clone(),
-                            tr!("references-suggest-insert-text", "kind" => label.as_str()),
-                            target.clone(),
-                        )
-                    });
-                }
-                if snapshots {
-                    out.push(Suggestion {
-                        insert: Insert::Image,
-                        ..Suggestion::link(
-                            hit.title,
-                            tr!("references-suggest-insert-image", "kind" => label.as_str()),
-                            target,
-                        )
-                    });
-                }
-            } else {
-                let subtitle = if place.is_some() {
-                    hit.snippet
-                } else {
-                    format!("{label} · {}", hit.snippet)
-                };
-                out.push(Suggestion::link(hit.title, subtitle, target));
+            // The document itself, found by its kind too.
+            if let Some(document) = out
+                .iter_mut()
+                .find(|listed| is_whole(&target, listed, data))
+            {
+                document.whole.get_or_insert(target);
+                continue;
             }
+            // Pages are called alike in every document: say whose it is.
+            let of = hit
+                .doc
+                .and_then(|doc| data?.item(ItemId(doc.0)))
+                .map(|item| item.name.as_str())
+                .filter(|name| !hit.title.contains(name) && !hit.snippet.contains(name));
+            let subtitle = match (of, hit.snippet.trim()) {
+                (None, "") => label.clone(),
+                (None, _) => hit.snippet,
+                (Some(name), "") => name.to_owned(),
+                (Some(name), snippet) => {
+                    tr!("references-suggest-in", "name" => name, "snippet" => snippet)
+                }
+            };
+            out.push(Suggestion::link(hit.title, subtitle, target));
         }
     }
     // Last, a place the first canvas does not have yet.
@@ -344,6 +336,46 @@ pub fn suggestions(
     out
 }
 
+/// Whether `target`, found by its kind, is the whole document `listed`: a
+/// link to it reads like the document alone.
+fn is_whole(target: &SourceRef, listed: &Suggestion, data: Option<&LibraryData>) -> bool {
+    let (
+        SourceRef::Plugin {
+            plugin_id, item, ..
+        },
+        SourceRef::Plugin {
+            plugin_id: kind,
+            item: document,
+            anchor,
+            ..
+        },
+    ) = (target, &listed.target)
+    else {
+        return false;
+    };
+    anchor.is_empty()
+        && plugin_id == kind
+        && item == document
+        && place_of(target).is_none()
+        && display(target, data).label == listed.label
+}
+
+/// Document `item` as its kind quotes it, for the kinds that quote whole
+/// documents.
+fn whole(kind: &str, item: ItemId) -> Option<SourceRef> {
+    let anchor = match kind {
+        notin_notes::kind::KIND => notin_notes::anchor::NoteAnchor::default().to_bytes(),
+        crate::collections::KIND => crate::collections::CollectionAnchor::Whole.to_bytes(),
+        _ => return None,
+    };
+    Some(SourceRef::Plugin {
+        plugin_id: kind.to_owned(),
+        item: item.0,
+        anchor,
+        selection: None,
+    })
+}
+
 /// Documents called like `needle` (folded), each canvas followed by its
 /// points and zones. An empty one lists documents alone.
 fn named(needle: &str, data: Option<&LibraryData>) -> Vec<Suggestion> {
@@ -356,17 +388,20 @@ fn named(needle: &str, data: Option<&LibraryData>) -> Vec<Suggestion> {
         .filter(|i| needle.is_empty() || notin_plugin::fold(&i.name).contains(needle))
         .take(SUGGESTED_DOCS);
     for item in found {
-        out.push(Suggestion::link(
-            item.name.clone(),
-            crate::plugins::kind_info(&item.kind.plugin_id)
-                .map_or_else(String::new, |k| k.label.into_owned()),
-            SourceRef::Plugin {
-                plugin_id: item.kind.plugin_id.clone(),
-                item: item.id.0,
-                anchor: Vec::new(),
-                selection: None,
-            },
-        ));
+        out.push(Suggestion {
+            whole: whole(&item.kind.plugin_id, item.id),
+            ..Suggestion::link(
+                item.name.clone(),
+                crate::plugins::kind_info(&item.kind.plugin_id)
+                    .map_or_else(String::new, |k| k.label.into_owned()),
+                SourceRef::Plugin {
+                    plugin_id: item.kind.plugin_id.clone(),
+                    item: item.id.0,
+                    anchor: Vec::new(),
+                    selection: None,
+                },
+            )
+        });
         if needle.is_empty() || !item.kind.is(canvas::KIND) {
             continue;
         }

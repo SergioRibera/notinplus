@@ -35,7 +35,7 @@ pub use decorator::{
 };
 pub use editor::{
     BlockShell, BlockSuggestions, InputContext, MarkdownEditor, Suggestion, SuggestionAction,
-    SuggestionGroup, SuggestionRun, SuggestionSource,
+    SuggestionGroup, SuggestionRun, SuggestionSource, SuggestionWays,
 };
 pub use labels::{Label, Labels};
 pub use picture::MarkdownPicture;
@@ -58,7 +58,8 @@ pub mod prelude {
         EditorColors, EditorController, EditorTheme, EmbedContext, ImageContext, ImagePicker,
         ImageRequest, InputContext, Label, Labels, MarkdownEditor, MarkdownPicture, MathContext,
         OuterHistory, PopupReporter, PrefixTokens, RemoteCaret, SchemeEmbed, Selection, SpanStyle,
-        Suggestion, SuggestionAction, SuggestionGroup, SuggestionRun, SuggestionSource, TextMatch,
-        TextPosition, TransclusionContext, use_editor_controller, use_editor_controller_with,
+        Suggestion, SuggestionAction, SuggestionGroup, SuggestionRun, SuggestionSource,
+        SuggestionWays, TextMatch, TextPosition, TransclusionContext, use_editor_controller,
+        use_editor_controller_with,
     };
 }

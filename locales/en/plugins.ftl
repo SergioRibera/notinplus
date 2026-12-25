@@ -20,7 +20,7 @@ plugins-canvas-search-group = Points
 plugins-canvas-bookmark = Point
 plugins-canvas-zone = Zone
 # $name: the canvas a bookmark search hit is on.
-plugins-canvas-hit-snippet = Canvas · { $name }
+plugins-canvas-hit-snippet = Canvas: { $name }
 plugins-canvas-layer-hidden = hidden
 plugins-canvas-outline-layers = Layers
 plugins-canvas-summary = { $count ->

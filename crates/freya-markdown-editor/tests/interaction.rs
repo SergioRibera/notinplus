@@ -69,6 +69,19 @@ fn app() -> impl IntoElement {
                     })
                     .keyword("run"),
                 )
+                .suggestions(
+                    SuggestionGroup::new("Books", |query| {
+                        let way = |text: &str| {
+                            Suggestion::new(text, SuggestionAction::InsertText(text.into()))
+                        };
+                        let several = move || vec![way("link"), way("quote"), way("picture")];
+                        vec![
+                            way("Alone").ways(move || vec![way("never asked")]),
+                            way(&format!("Book {query}")).ways(several),
+                        ]
+                    })
+                    .keyword("book"),
+                )
                 .decorator(SchemeEmbed::new("app", |embed| {
                     rect()
                         .height(Size::px(20.))
@@ -772,6 +785,64 @@ fn a_tap_on_a_suggestion_picks_it_and_stays_in_the_menu() {
     tap(&mut harness, (100., 65.));
     assert_eq!(harness.value(), "see [Doc](app://doc)\n");
     assert_eq!(below.map(|touches| *touches.peek()), Some(0));
+}
+
+#[test]
+fn a_suggestion_with_several_ways_asks_once_it_is_picked() {
+    let mut harness = Harness::new("see");
+    let first = harness.block(0);
+    harness.focus(first, 3);
+    harness.type_text(" /book");
+    harness.named(NamedKey::ArrowDown);
+    harness.named(NamedKey::Enter);
+    assert_eq!(harness.value(), "see /book\n", "it asks first");
+    harness.snapshot("suggestion_ways");
+
+    // Back to the list, on the entry it left.
+    for back in [NamedKey::Escape, NamedKey::Backspace] {
+        harness.named(back);
+        assert_eq!(harness.value(), "see /book\n", "nothing was deleted");
+        harness.named(NamedKey::Enter);
+    }
+    harness.named(NamedKey::ArrowDown);
+    harness.named(NamedKey::Enter);
+    assert_eq!(harness.value(), "see quote\n");
+
+    // More text filters the list again, from its first entry.
+    harness.type_text(" /book");
+    harness.named(NamedKey::ArrowDown);
+    harness.named(NamedKey::Enter);
+    harness.type_text(" x");
+    harness.named(NamedKey::Backspace);
+    harness.named(NamedKey::Backspace);
+    assert_eq!(harness.value(), "see quote /book\n", "the list deletes");
+    harness.named(NamedKey::ArrowUp);
+    harness.named(NamedKey::Enter);
+    assert_eq!(harness.value(), "see quote Alone\n", "one way, no question");
+
+    // Escape twice leaves the menu and the text.
+    harness.type_text(" /book");
+    harness.named(NamedKey::ArrowDown);
+    harness.named(NamedKey::Enter);
+    harness.named(NamedKey::Escape);
+    harness.named(NamedKey::Escape);
+    harness.named(NamedKey::Backspace);
+    assert_eq!(harness.value(), "see quote Alone /boo\n");
+}
+
+#[test]
+fn ways_are_tapped_and_left_by_their_title() {
+    let mut harness = Harness::new("see");
+    let first = harness.block(0);
+    harness.focus(first, 3);
+    harness.type_text(" /book");
+    // The second entry, then the title that leads back, then a way.
+    tap(&mut harness, (100., 105.));
+    assert_eq!(harness.value(), "see /book\n");
+    tap(&mut harness, (100., 65.));
+    tap(&mut harness, (100., 105.));
+    tap(&mut harness, (100., 145.));
+    assert_eq!(harness.value(), "see quote\n");
 }
 
 /// Centre of the paragraph showing `text`, in window coordinates.

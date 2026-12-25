@@ -20,6 +20,7 @@ use crate::controller::ImageRequest;
 use crate::document::{BlockKind, BlockType, CalloutKind, Document, HeadingLevel, Inline, Table};
 use crate::labels::{Label, Labels};
 use crate::theme::EditorTheme;
+use freya::icons::lucide;
 
 /// What picking a suggestion does. The `/` and the typed query are removed
 /// first.
@@ -70,6 +71,24 @@ impl fmt::Debug for SuggestionRun {
     }
 }
 
+/// The ways one suggestion can go in, see [`Suggestion::ways`].
+#[derive(Clone)]
+pub struct SuggestionWays(Rc<dyn Fn() -> Vec<Suggestion>>);
+
+impl PartialEq for SuggestionWays {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SuggestionWays {}
+
+impl fmt::Debug for SuggestionWays {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SuggestionWays")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
     pub label: String,
@@ -80,6 +99,8 @@ pub struct Suggestion {
     pub picture: Option<(Bytes, Color)>,
     /// Whether it belongs to the entry above it.
     pub nested: bool,
+    /// What the menu asks once it is picked.
+    pub ways: Option<SuggestionWays>,
     pub action: SuggestionAction,
 }
 
@@ -92,6 +113,7 @@ impl Suggestion {
             icon: None,
             picture: None,
             nested: false,
+            ways: None,
             action,
         }
     }
@@ -120,6 +142,22 @@ impl Suggestion {
     pub const fn nested(mut self) -> Self {
         self.nested = true;
         self
+    }
+
+    /// Ask how it goes in once it is picked: `ways` is called then, and
+    /// what it returns takes the place of the list until one is picked,
+    /// or Escape, Backspace or more text bring the list back. With fewer
+    /// than two ways there is nothing to ask and its own action runs.
+    #[must_use]
+    pub fn ways(mut self, ways: impl Fn() -> Vec<Self> + 'static) -> Self {
+        self.ways = Some(SuggestionWays(Rc::new(ways)));
+        self
+    }
+
+    /// The ways to ask about, when there is a choice.
+    fn choices(&self) -> Option<Vec<Self>> {
+        let ways = (self.ways.as_ref()?.0)();
+        (ways.len() > 1).then_some(ways)
     }
 
     fn matches(&self, query: &str) -> bool {
@@ -430,7 +468,34 @@ const SECTION_LIMIT: usize = 60;
 #[expect(clippy::large_enum_variant, reason = "a menu has a handful of headers")]
 pub(crate) enum MenuRow {
     Header(String),
+    /// The suggestion whose ways are listed below; it leads back.
+    Back(String),
     Item(Suggestion),
+}
+
+/// The ways of the suggestion picked, listed in place of the suggestions.
+#[derive(Clone, Debug)]
+pub(crate) struct Ways {
+    /// Text typed when it was picked: with any other the list is back.
+    query: String,
+    pub(crate) rows: Rc<Vec<MenuRow>>,
+}
+
+impl Ways {
+    /// The ways of `picked`, when it has to be asked about.
+    pub(crate) fn of(picked: &Suggestion, query: &str) -> Option<Self> {
+        let rows = std::iter::once(MenuRow::Back(picked.label.clone()))
+            .chain(picked.choices()?.into_iter().map(MenuRow::Item))
+            .collect();
+        Some(Self {
+            query: query.to_owned(),
+            rows: Rc::new(rows),
+        })
+    }
+
+    pub(crate) fn asked_for(&self, query: &str) -> bool {
+        self.query == query
+    }
 }
 
 impl SlashMenu {
@@ -506,6 +571,8 @@ pub(crate) struct OpenMenu {
     pub(crate) at: usize,
     /// Index among selectable items (headers excluded).
     pub(crate) selected: usize,
+    /// Index among the ways of the suggestion picked, while they are asked.
+    pub(crate) way: Option<usize>,
     /// Popup position relative to the paragraph, fixed when it opens so it
     /// does not move while typing.
     pub(crate) top: f32,
@@ -526,7 +593,7 @@ pub(crate) fn item(rows: &[MenuRow], index: usize) -> Option<&Suggestion> {
     rows.iter()
         .filter_map(|row| match row {
             MenuRow::Item(item) => Some(item),
-            MenuRow::Header(_) => None,
+            MenuRow::Header(_) | MenuRow::Back(_) => None,
         })
         .nth(index)
 }
@@ -548,6 +615,8 @@ pub(crate) struct SuggestionMenu {
     pub(crate) selected: usize,
     pub(crate) theme: Rc<EditorTheme>,
     pub(crate) on_pick: EventHandler<usize>,
+    /// Leave the ways of a suggestion for the list.
+    pub(crate) on_back: EventHandler<()>,
 }
 
 impl Component for SuggestionMenu {
@@ -555,7 +624,7 @@ impl Component for SuggestionMenu {
     fn render(&self) -> impl IntoElement {
         let mut scroll = use_scroll_controller(ScrollConfig::default);
         let pressed_at = use_hook(|| Rc::new(Cell::new(i32::MIN)));
-        let shown_selected = use_hook(|| Rc::new(Cell::new(usize::MAX)));
+        let shown_selected = use_hook(|| Rc::new(Cell::new((false, usize::MAX))));
         let colors = self.theme.colors.on_popup();
         let rows = self.rows.clone();
 
@@ -567,8 +636,9 @@ impl Component for SuggestionMenu {
             .mul_add(ROW_HEIGHT, 8.)
             .min(MENU_MAX_HEIGHT);
 
-        if shown_selected.get() != self.selected {
-            shown_selected.set(self.selected);
+        let asking = matches!(rows.first(), Some(MenuRow::Back(_)));
+        if shown_selected.get() != (asking, self.selected) {
+            shown_selected.set((asking, self.selected));
             keep_visible(&mut scroll, row_of_item(&rows, self.selected), height);
         }
 
@@ -587,6 +657,7 @@ impl Component for SuggestionMenu {
 
         let selected_row = row_of_item(&rows, self.selected);
         let on_pick = self.on_pick.clone();
+        let on_back = self.on_back.clone();
         let item_indices: Rc<Vec<Option<usize>>> = Rc::new({
             let mut next = 0;
             rows.iter()
@@ -595,7 +666,7 @@ impl Component for SuggestionMenu {
                         next += 1;
                         Some(next - 1)
                     }
-                    MenuRow::Header(_) => None,
+                    MenuRow::Header(_) | MenuRow::Back(_) => None,
                 })
                 .collect()
         });
@@ -618,6 +689,16 @@ impl Component for SuggestionMenu {
                                 .text(title.to_uppercase()),
                         )
                         .into_element(),
+                    MenuRow::Back(title) => {
+                        let on_back = on_back.clone();
+                        back_row(title, &row_colors)
+                            .key(index)
+                            .on_press(move |event: Event<PressEventData>| {
+                                event.stop_propagation();
+                                on_back.call(());
+                            })
+                            .into_element()
+                    }
                     MenuRow::Item(entry) => {
                         let item = item_indices[index].unwrap_or_default();
                         let on_pick = on_pick.clone();
@@ -699,6 +780,39 @@ fn frame(colors: &crate::EditorColors, height: f32) -> Rect {
         )
 }
 
+/// What is being asked about, leading back to the list.
+fn back_row(title: &str, colors: &crate::EditorColors) -> Rect {
+    rect()
+        .width(Size::fill())
+        .height(Size::px(ROW_HEIGHT))
+        .padding((4., 10.))
+        .horizontal()
+        .content(Content::flex())
+        .cross_align(Alignment::center())
+        .spacing(10.)
+        .cursor(CursorIcon::Pointer)
+        .a11y_role(AccessibilityRole::Button)
+        .a11y_alt(title.to_owned())
+        .child(
+            rect().width(Size::px(26.)).center().child(
+                SvgViewer::new(lucide::chevron_left())
+                    .color(colors.muted)
+                    .width(Size::px(16.))
+                    .height(Size::px(16.)),
+            ),
+        )
+        .child(
+            label()
+                .width(Size::flex(1.))
+                .color(colors.muted)
+                .font_size(12.5)
+                .font_weight(FontWeight::BOLD)
+                .max_lines(1)
+                .text_overflow(TextOverflow::Ellipsis)
+                .text(title.to_owned()),
+        )
+}
+
 fn menu_row(entry: &Suggestion, selected: bool, colors: &crate::EditorColors) -> Rect {
     rect()
         .width(Size::fill())
@@ -737,6 +851,7 @@ fn menu_row(entry: &Suggestion, selected: bool, colors: &crate::EditorColors) ->
                         .color(colors.text)
                         .font_size(13.5)
                         .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
                         .text(entry.label.clone()),
                 )
                 .maybe_child(entry.detail.clone().map(|detail| {
@@ -744,6 +859,7 @@ fn menu_row(entry: &Suggestion, selected: bool, colors: &crate::EditorColors) ->
                         .color(colors.muted)
                         .font_size(11.5)
                         .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
                         .text(detail)
                 })),
         )

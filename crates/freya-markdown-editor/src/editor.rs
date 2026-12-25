@@ -21,7 +21,7 @@ use freya::prelude::*;
 
 pub use suggest::{
     BlockSuggestions, Suggestion, SuggestionAction, SuggestionGroup, SuggestionRun,
-    SuggestionSource,
+    SuggestionSource, SuggestionWays,
 };
 
 use self::block::{BlockView, TocEntry};

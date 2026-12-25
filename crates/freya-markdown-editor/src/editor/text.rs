@@ -20,8 +20,8 @@ use super::math::MathAtom;
 use super::paint::{Decor, DecorKind, PaintContext, Piece};
 use super::reveal::{Reveal, RevealEdit};
 use super::suggest::{
-    MENU_WIDTH, MenuKind, MenuRow, OpenMenu, Suggestion, SuggestionAction, SuggestionMenu, item,
-    item_count,
+    MENU_WIDTH, MenuKind, MenuRow, OpenMenu, Suggestion, SuggestionAction, SuggestionMenu, Ways,
+    item, item_count,
 };
 use super::{InputContext, Shared};
 use crate::controller::AtomSlot;
@@ -85,6 +85,7 @@ impl Component for TextBlock {
         let mut menu = use_state(|| None::<OpenMenu>);
         // Title of the `<abbr>` last pressed and where, in element coordinates.
         let mut abbreviation = use_state(|| None::<(String, f32, f32)>);
+        let ways_shown = use_hook(|| Rc::new(RefCell::new(None::<Ways>)));
         let menu_cache = use_hook(|| Rc::new(RefCell::new(None::<(String, Rc<Vec<MenuRow>>)>)));
         let applied_caret = use_hook(|| Rc::new(Cell::new(0u64)));
         let command_held = use_hook(|| Rc::new(Cell::new(false)));
@@ -192,7 +193,16 @@ impl Component for TextBlock {
         let query = open_menu
             .filter(|open| open.kind == MenuKind::Slash)
             .and_then(|open| menu_query(&rope_text, open.at, cursor));
-        let entries = match (open_menu, query) {
+        let asked = open_menu.filter(|open| open.way.is_some()).and_then(|_| {
+            let query = query.as_deref()?;
+            let mut ways = ways_shown.borrow_mut();
+            // More text goes back to filtering, for good.
+            ways.take_if(|ways| !ways.asked_for(query));
+            ways.as_ref().map(|ways| ways.rows.clone())
+        });
+        let asking = asked.is_some();
+        let entries = match (open_menu, query.clone()) {
+            (Some(open), Some(_)) if asking => asked.map(|rows| (open, rows)),
             (Some(open), None) if open.kind == MenuKind::Calc => {
                 calc_rows(&rope_text, cursor, open.at, &shared.theme.labels)
                     .map(|rows| (open, Rc::new(rows)))
@@ -221,7 +231,44 @@ impl Component for TextBlock {
             _ => None,
         };
 
+        // Pick the entry `index` of the menu: ask how it goes in when there
+        // are several ways, else put it in place of what was typed.
+        let pick = {
+            let reveal = reveal.clone();
+            let ways_shown = ways_shown.clone();
+            let query = query.unwrap_or_default();
+            move |open: OpenMenu, entries: &[MenuRow], index: usize| {
+                let Some(entry) = item(entries, index) else {
+                    return;
+                };
+                let mut menu = menu;
+                if !asking && let Some(ways) = Ways::of(entry, &query) {
+                    *ways_shown.borrow_mut() = Some(ways);
+                    menu.set(Some(OpenMenu {
+                        selected: index,
+                        way: Some(0),
+                        ..open
+                    }));
+                    return;
+                }
+                let range = {
+                    let editor = editable.editor().peek();
+                    pick_range(
+                        &open,
+                        index,
+                        &editor.rope().to_string(),
+                        editor.cursor_pos(),
+                    )
+                };
+                let action = entry.action.clone();
+                menu.set(None);
+                let range = model_offset(&reveal, range.start)..model_offset(&reveal, range.end);
+                controller.commit_suggestion(target, range, action);
+            }
+        };
+
         let content_for_keys = content.clone();
+        let pick_for_keys = pick.clone();
         let entries_for_keys = entries.clone();
         let shared_for_keys = shared.clone();
         let command_for_keys = command_held.clone();
@@ -253,6 +300,7 @@ impl Component for TextBlock {
                             armed: false,
                             at: hit.at,
                             selected: 0,
+                            way: None,
                             top,
                             left: left.min(width - MENU_WIDTH).max(0.),
                         }));
@@ -282,7 +330,24 @@ impl Component for TextBlock {
                 #[cfg(feature = "sismo")]
                 sismo::scope!("markdown::slash_menu_key");
                 let count = item_count(entries);
+                let selected = open.way.filter(|_| asking).unwrap_or(open.selected);
+                let select = |index: usize| {
+                    let mut next = OpenMenu {
+                        armed: true,
+                        ..*open
+                    };
+                    if asking {
+                        next.way = Some(index);
+                    } else {
+                        next.selected = index;
+                    }
+                    Some(next)
+                };
                 match &key {
+                    Key::Named(NamedKey::Escape | NamedKey::Backspace) if asking => {
+                        menu.set(Some(OpenMenu { way: None, ..*open }));
+                        return;
+                    }
                     Key::Named(NamedKey::Escape) => {
                         if open.kind == MenuKind::Calc {
                             // Not this expression again until it changes.
@@ -296,41 +361,15 @@ impl Component for TextBlock {
                         return;
                     }
                     Key::Named(NamedKey::ArrowDown) if count > 0 => {
-                        menu.set(Some(OpenMenu {
-                            selected: (open.selected + 1) % count,
-                            armed: true,
-                            ..*open
-                        }));
+                        menu.set(select((selected + 1) % count));
                         return;
                     }
                     Key::Named(NamedKey::ArrowUp) if count > 0 => {
-                        menu.set(Some(OpenMenu {
-                            selected: (open.selected + count - 1) % count,
-                            armed: true,
-                            ..*open
-                        }));
+                        menu.set(select((selected + count - 1) % count));
                         return;
                     }
                     Key::Named(NamedKey::Enter | NamedKey::Tab) if count > 0 && open.armed => {
-                        let index = open.selected.min(count - 1);
-                        if let Some(pick) = item(entries, index) {
-                            let range = {
-                                let editor = editable.editor().peek();
-                                pick_range(
-                                    open,
-                                    index,
-                                    &editor.rope().to_string(),
-                                    editor.cursor_pos(),
-                                )
-                            };
-                            let action = pick.action.clone();
-                            menu.set(None);
-                            controller.commit_suggestion(
-                                target,
-                                model(range.start)..model(range.end),
-                                action,
-                            );
-                        }
+                        pick_for_keys(*open, entries, selected.min(count - 1));
                         return;
                     }
                     _ => {}
@@ -603,6 +642,7 @@ impl Component for TextBlock {
                             armed: true,
                             at: start,
                             selected: 0,
+                            way: None,
                             top,
                             left: left.min(width - MENU_WIDTH).max(0.),
                         }
@@ -1079,25 +1119,10 @@ impl Component for TextBlock {
 
         let popup = entries.map(|(open, rows)| {
             let pick_rows = rows.clone();
-            let reveal = reveal.clone();
-            let on_pick = EventHandler::new(move |index: usize| {
-                let Some(entry) = item(&pick_rows, index) else {
-                    return;
-                };
-                let range = {
-                    let editor = editable.editor().peek();
-                    pick_range(
-                        &open,
-                        index,
-                        &editor.rope().to_string(),
-                        editor.cursor_pos(),
-                    )
-                };
-                let action = entry.action.clone();
+            let on_pick = EventHandler::new(move |index: usize| pick(open, &pick_rows, index));
+            let on_back = EventHandler::new(move |()| {
                 let mut menu = menu;
-                menu.set(None);
-                let range = model_offset(&reveal, range.start)..model_offset(&reveal, range.end);
-                controller.commit_suggestion(target, range, action);
+                menu.set(Some(OpenMenu { way: None, ..open }));
             });
             rect()
                 .layer(Layer::Overlay)
@@ -1115,12 +1140,13 @@ impl Component for TextBlock {
                     child: SuggestionMenu {
                         rows,
                         selected: if open.armed {
-                            open.selected
+                            open.way.filter(|_| asking).unwrap_or(open.selected)
                         } else {
                             usize::MAX
                         },
                         theme: theme.clone(),
                         on_pick,
+                        on_back,
                     }
                     .into_element(),
                 })

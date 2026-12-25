@@ -987,6 +987,10 @@ pub trait DocumentKind: Send + Sync + 'static {
 
     /// Whether [`Self::quote`] can return content. Kinds that cannot never
     /// get asked, and nobody is offered to quote them.
+    ///
+    /// A place is listed once wherever it can be cited; the ways this,
+    /// [`Self::quotes_live`] and [`Self::snapshots`] allow are asked about
+    /// once it is picked.
     fn quotes(&self) -> bool {
         false
     }
