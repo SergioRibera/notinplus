@@ -36,6 +36,13 @@ fn app() -> impl IntoElement {
                 .controller(controller)
                 .syntax_reveal(reveal)
                 .slash_menu()
+                .on_paste(|text, controller| {
+                    let taken = text == "[ask](app://ask)";
+                    if taken {
+                        controller.insert_text("asked");
+                    }
+                    taken
+                })
                 .suggestions(
                     SuggestionGroup::new("Docs", |query| {
                         vec![
@@ -164,6 +171,27 @@ impl Harness {
         let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.png"));
         self.runner.render_to_file(path);
     }
+}
+
+#[test]
+fn the_host_takes_the_pastes_it_wants_and_only_those() {
+    let mut harness = Harness::new("see");
+    let first = harness.block(0);
+    harness.focus(first, 3);
+    let area = {
+        let controller = harness.controller;
+        harness.runner.run_in(|| controller.caret_area())
+    };
+    let area = area.expect("a focused caret has a place");
+    assert!(area.min_x() > 12.0 && area.height() > 0.0, "{area:?}");
+    // A soft keyboard commits what it pastes as one text.
+    harness.key(
+        Key::Character("[ask](app://ask)".to_owned()),
+        Modifiers::empty(),
+    );
+    assert_eq!(harness.value().trim_end(), "seeasked");
+    harness.key(Key::Character(" two words".to_owned()), Modifiers::empty());
+    assert_eq!(harness.value().trim_end(), "seeasked two words");
 }
 
 #[test]

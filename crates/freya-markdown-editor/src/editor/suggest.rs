@@ -76,6 +76,10 @@ pub struct Suggestion {
     pub detail: Option<String>,
     /// Short glyph shown before the label.
     pub icon: Option<String>,
+    /// Icon and its colour, in place of the glyph.
+    pub picture: Option<(Bytes, Color)>,
+    /// Whether it belongs to the entry above it.
+    pub nested: bool,
     pub action: SuggestionAction,
 }
 
@@ -86,6 +90,8 @@ impl Suggestion {
             label: label.into(),
             detail: None,
             icon: None,
+            picture: None,
+            nested: false,
             action,
         }
     }
@@ -99,6 +105,20 @@ impl Suggestion {
     #[must_use]
     pub fn icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// Show `icon` (an SVG) in `color` before the label.
+    #[must_use]
+    pub fn picture(mut self, icon: Bytes, color: Color) -> Self {
+        self.picture = Some((icon, color));
+        self
+    }
+
+    /// Show it as part of the entry above it.
+    #[must_use]
+    pub const fn nested(mut self) -> Self {
+        self.nested = true;
         self
     }
 
@@ -682,7 +702,7 @@ fn menu_row(entry: &Suggestion, selected: bool, colors: &crate::EditorColors) ->
     rect()
         .width(Size::fill())
         .height(Size::px(ROW_HEIGHT))
-        .padding((4., 10.))
+        .padding((4., 10., 4., if entry.nested { 34. } else { 10. }))
         .corner_radius(6.)
         .background(if selected {
             colors.popup_selected
@@ -694,6 +714,14 @@ fn menu_row(entry: &Suggestion, selected: bool, colors: &crate::EditorColors) ->
         .cross_align(Alignment::center())
         .spacing(10.)
         .cursor(CursorIcon::Pointer)
+        .maybe_child(entry.picture.clone().map(|(icon, color)| {
+            rect().width(Size::px(26.)).center().child(
+                SvgViewer::new(icon)
+                    .color(color)
+                    .width(Size::px(16.))
+                    .height(Size::px(16.)),
+            )
+        }))
         .maybe_child(entry.icon.clone().map(|icon| {
             rect()
                 .width(Size::px(26.))

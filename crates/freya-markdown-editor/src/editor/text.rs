@@ -25,7 +25,7 @@ use super::suggest::{
 };
 use super::{InputContext, Shared};
 use crate::controller::AtomSlot;
-use crate::controller::{CaretRequest, Selection};
+use crate::controller::{CaretRequest, CaretSpot, Selection};
 use crate::decorator::EmbedContext;
 use crate::document::{
     Atom, BlockType, HeadingLevel, Inline, MarkFamily, MarkKind, OBJECT_REPLACEMENT, TextRole,
@@ -113,10 +113,13 @@ impl Component for TextBlock {
                 sismo::scope!("markdown::caret_probe");
                 let editor = editable.editor().try_peek()?;
                 let holder = holder.try_peek()?;
-                let (top, bottom) =
-                    caret_rect(&holder, &editor.rope().to_string(), editor.cursor_pos())?;
-                let origin = area.try_peek()?.min_y();
-                Some((origin + top, origin + bottom))
+                let caret = caret_rect(&holder, &editor.rope().to_string(), editor.cursor_pos())?;
+                let origin = area.try_peek()?.origin;
+                Some(CaretSpot {
+                    left: origin.x + caret.left,
+                    top: origin.y + caret.top,
+                    bottom: origin.y + caret.bottom,
+                })
             });
             controller.track_focus(target, focus().is_focused(), probe);
         });
@@ -347,7 +350,8 @@ impl Component for TextBlock {
                 && role == TextRole::Rich
                 && let Key::Character(text) = &key
                 && is_committed_paste(text)
-                && paste_markdown(&shared_for_keys, place, text)
+                && (taken_by_host(&shared_for_keys, place, text)
+                    || paste_markdown(&shared_for_keys, place, text))
             {
                 return;
             }
@@ -1579,7 +1583,13 @@ fn paste(shared: &Shared, role: TextRole, place: TextPlace) -> bool {
         shared.controller.insert_inline(rich);
         return true;
     }
-    paste_markdown(shared, place, &text)
+    taken_by_host(shared, place, &text) || paste_markdown(shared, place, &text)
+}
+
+/// Whether the host inserts the pasted `text` its own way. A table cell
+/// only takes text, so nobody is asked there.
+fn taken_by_host(shared: &Shared, place: TextPlace, text: &str) -> bool {
+    place != TextPlace::Cell && shared.on_paste.call(text, shared.controller)
 }
 
 /// Insert `text` as parsed markdown when it looks like markdown.
@@ -1683,9 +1693,9 @@ fn input_context(editable: &freya_edit::UseEditable) -> InputContext {
     }
 }
 
-/// Top and bottom edge of the caret at `cursor`, relative to the paragraph.
+/// The caret at `cursor`, relative to the paragraph.
 #[cfg_attr(feature = "sismo", sismo::function("markdown::caret_rect"))]
-fn caret_rect(holder: &ParagraphHolder, text: &str, cursor: usize) -> Option<(f32, f32)> {
+fn caret_rect(holder: &ParagraphHolder, text: &str, cursor: usize) -> Option<CaretSpot> {
     let inner = holder.0.borrow();
     let inner = inner.as_ref()?;
     #[allow(clippy::cast_possible_truncation, reason = "scale factors are small")]
@@ -1694,7 +1704,11 @@ fn caret_rect(holder: &ParagraphHolder, text: &str, cursor: usize) -> Option<(f3
         return None;
     }
     let rect = inner.paragraph.cursor_rect(text, cursor, TextAlign::Left);
-    Some((rect.top / scale, rect.bottom / scale))
+    Some(CaretSpot {
+        left: rect.left / scale,
+        top: rect.top / scale,
+        bottom: rect.bottom / scale,
+    })
 }
 
 #[cfg_attr(feature = "sismo", sismo::function("markdown::paint_decor"))]

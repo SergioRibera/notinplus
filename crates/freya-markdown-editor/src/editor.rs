@@ -95,6 +95,30 @@ impl LinkHandler {
     }
 }
 
+/// Offered every paste before the editor inserts it.
+#[derive(Clone, Default)]
+pub(crate) struct PasteHandler(Option<PasteCallback>);
+
+type PasteCallback = Rc<dyn Fn(&str, EditorController) -> bool>;
+
+impl PartialEq for PasteHandler {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl PasteHandler {
+    pub(crate) fn call(&self, text: &str, controller: EditorController) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|handler| handler(text, controller))
+    }
+}
+
 /// Called when a button of the editor put the caret in a text field, so a
 /// soft keyboard that only opens for taps on the field itself can be asked
 /// for.
@@ -175,6 +199,7 @@ pub(crate) struct Shared {
     pub(crate) decorators: Decorators,
     pub(crate) slash: SlashMenu,
     pub(crate) on_link: LinkHandler,
+    pub(crate) on_paste: PasteHandler,
     pub(crate) request_keyboard: KeyboardRequest,
     pub(crate) on_input_context: InputContextHandler,
     pub(crate) read_only: bool,
@@ -223,6 +248,7 @@ pub struct MarkdownEditor {
     reorderable: bool,
     syntax_reveal: bool,
     on_link: LinkHandler,
+    on_paste: PasteHandler,
     request_keyboard: KeyboardRequest,
     on_input_context: InputContextHandler,
     block_shell: BlockShellHandler,
@@ -260,6 +286,7 @@ impl Default for MarkdownEditor {
             reorderable: false,
             syntax_reveal: false,
             on_link: LinkHandler::default(),
+            on_paste: PasteHandler::default(),
             request_keyboard: KeyboardRequest::default(),
             on_input_context: InputContextHandler::default(),
             block_shell: BlockShellHandler::default(),
@@ -423,6 +450,15 @@ impl MarkdownEditor {
         self
     }
 
+    /// Offer `on_paste` the text about to be pasted, with the controller
+    /// to insert something else for it. Returning `true` means the host
+    /// takes care of it and the editor inserts nothing.
+    #[must_use]
+    pub fn on_paste(mut self, on_paste: impl Fn(&str, EditorController) -> bool + 'static) -> Self {
+        self.on_paste = PasteHandler(Some(Rc::new(on_paste)));
+        self
+    }
+
     /// Called with the focused text field's text and selection when they
     /// change other than by typing: on focus, when the caret jumps, after
     /// edits the editor makes itself. Platform input methods that keep their
@@ -514,6 +550,7 @@ impl Component for MarkdownEditor {
             decorators: self.decorators.clone(),
             slash: self.slash.clone(),
             on_link: self.on_link.clone(),
+            on_paste: self.on_paste.clone(),
             request_keyboard: self.request_keyboard.clone(),
             on_input_context: self.on_input_context.clone(),
             read_only,

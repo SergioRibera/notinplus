@@ -231,7 +231,15 @@ struct BlockLayout {
 }
 
 /// Top and bottom edge of the caret, measured on the latest layout.
-pub(crate) type CaretProbe = Rc<dyn Fn() -> Option<(f32, f32)>>;
+pub(crate) type CaretProbe = Rc<dyn Fn() -> Option<CaretSpot>>;
+
+/// The caret in the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CaretSpot {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+}
 
 impl EditorState {
     /// The document to edit, copied first if a render still reads it.
@@ -1926,8 +1934,23 @@ impl EditorController {
             let layout = state.layout.borrow();
             Some((layout.caret.as_ref()?.1.clone(), layout.root?))
         })?;
-        let (top, bottom) = probe()?;
-        Some((top - root, bottom - root))
+        let caret = probe()?;
+        Some((caret.top - root, caret.bottom - root))
+    }
+
+    /// The caret in window coordinates while the editor has the focus, for
+    /// hosts that open something of their own there.
+    #[must_use]
+    pub fn caret_area(&self) -> Option<Area> {
+        let probe = self.peek(|state| {
+            let layout = state.layout.borrow();
+            Some(layout.caret.as_ref()?.1.clone())
+        })?;
+        let caret = probe()?;
+        Some(Area::new(
+            (caret.left, caret.top).into(),
+            (1.0, caret.bottom - caret.top).into(),
+        ))
     }
 
     /// Whether one of the editor's text fields holds the keyboard focus.
