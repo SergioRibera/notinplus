@@ -5,38 +5,19 @@
 //! source, `**like this**`. Every edit re-parses the run, so deleting a `*`
 //! turns the bold back into plain text and typing after the closing `**`
 //! never inherits it. Styling that only exists as HTML (underline, colors,
-//! fonts) keeps being edited visually.
+//! fonts, named highlights) keeps being edited visually.
 
 use std::ops::Range;
 
-use crate::document::{Inline, MarkFamily, MarkKind, Rgba, byte_index, diff, utf16_len};
+use crate::document::{Inline, MarkKind, Rgba, byte_index, diff, utf16_len};
 use crate::markdown::{ParseOptions, inline_source, parse_inline};
-
-const VISUAL_FAMILIES: [MarkFamily; 5] = [
-    MarkFamily::Underline,
-    MarkFamily::Color,
-    MarkFamily::Background,
-    MarkFamily::FontFamily,
-    MarkFamily::FontSize,
-];
-
-const SYNTAX_FAMILIES: [MarkFamily; 9] = [
-    MarkFamily::Strong,
-    MarkFamily::Emphasis,
-    MarkFamily::Strikethrough,
-    MarkFamily::Code,
-    MarkFamily::Highlight,
-    MarkFamily::Superscript,
-    MarkFamily::Subscript,
-    MarkFamily::Spoiler,
-    MarkFamily::Link,
-];
 
 /// Whether the mark is written with markdown syntax rather than HTML.
 const fn has_syntax(kind: &MarkKind) -> bool {
     !matches!(
         kind,
         MarkKind::Underline
+            | MarkKind::NamedHighlight(_)
             | MarkKind::Color(_)
             | MarkKind::Background(_)
             | MarkKind::FontFamily(_)
@@ -72,9 +53,7 @@ impl Reveal {
             return None;
         }
         let mut syntax_only = model.clone();
-        for family in VISUAL_FAMILIES {
-            syntax_only.remove_family(0..syntax_only.len(), family);
-        }
+        syntax_only.retain_marks(has_syntax);
         let source = inline_source(&syntax_only);
         Some(Self::new(range.start, model, source))
     }
@@ -374,9 +353,7 @@ fn reparse(source: &str, old: &Inline, options: &ParseOptions) -> Inline {
     if kept.text() != new.text() {
         return new;
     }
-    for family in SYNTAX_FAMILIES {
-        kept.remove_family(0..kept.len(), family);
-    }
+    kept.retain_marks(|kind| !has_syntax(kind) || matches!(kind, MarkKind::Abbreviation(_)));
     for mark in new.marks() {
         kept.add_mark(mark.range.clone(), mark.kind.clone());
     }
@@ -398,6 +375,7 @@ fn escape_block_start(source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::MarkFamily;
 
     fn parse(markdown: &str) -> Inline {
         parse_inline(markdown, &ParseOptions::default()).expect("a paragraph")
@@ -419,6 +397,22 @@ mod tests {
             }
             None => (content.clone(), reveal.clone()),
         }
+    }
+
+    #[test]
+    fn a_named_highlight_never_shows_its_tag_and_survives_edits_inside() {
+        let content = parse("La <mark id=\"a1\">energía **total**</mark> fin");
+        assert!(Reveal::open(&content, 5).is_none(), "nothing to reveal");
+        let reveal = Reveal::open(&content, 13).expect("the bold inside");
+        assert_eq!(reveal.display_text(&content), "La energía **total** fin");
+        let (edited, _) = edit(&reveal, &content, "La energía **totales** fin");
+        assert_eq!(edited.text(), "La energía totales fin");
+        let named = edited
+            .marks()
+            .iter()
+            .find(|mark| matches!(&mark.kind, MarkKind::NamedHighlight(id) if id == "a1"))
+            .expect("the highlight");
+        assert_eq!(named.range, 3..18);
     }
 
     #[test]

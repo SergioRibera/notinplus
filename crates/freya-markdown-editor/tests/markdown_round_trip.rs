@@ -370,3 +370,26 @@ fn a_hand_written_check_column_is_adopted() {
     };
     assert!(!plain.has_check_column());
 }
+
+/// A highlight others point at keeps its name through a round trip, and
+/// reads as a plain highlight where names mean nothing.
+#[test]
+fn a_named_highlight_round_trips() {
+    let written = "La <mark id=\"a1\">energía **total**</mark> se conserva.";
+    let document = Document::parse(written);
+    assert_eq!(document.to_markdown(Dialect::Rich).trim(), written);
+    assert_eq!(document.highlight_names(), ["a1"]);
+    let found = document.named_highlight("a1");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1, 3..16);
+    assert_eq!(
+        document.to_markdown(Dialect::Portable).trim(),
+        "La energía **total** se conserva."
+    );
+    assert_eq!(
+        Document::parse("<mark>uno</mark>")
+            .to_markdown(Dialect::Rich)
+            .trim(),
+        "==uno=="
+    );
+}

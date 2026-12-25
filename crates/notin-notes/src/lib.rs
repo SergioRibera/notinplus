@@ -10,6 +10,7 @@ use notin_sdk::tr;
 
 pub mod anchor;
 mod face;
+mod highlight;
 pub mod index;
 pub mod kind;
 pub mod plugin;
@@ -80,6 +81,24 @@ pub fn pin_heading(markdown: &str, slug: &str) -> Option<String> {
     Some(document.to_markdown(Dialect::Rich))
 }
 
+/// What `markdown` holds where `anchor` points: the text of a highlight,
+/// else the [`section`] of a heading.
+#[must_use]
+pub fn passage(markdown: &str, anchor: &NoteAnchor) -> Option<String> {
+    use freya_markdown_editor::document::Document;
+    use freya_markdown_editor::markdown::Dialect;
+
+    let Some(name) = anchor.highlight_name() else {
+        return section(markdown, anchor.heading.as_deref());
+    };
+    let text = Document::parse(markdown)
+        .highlighted(name)?
+        .to_markdown(Dialect::Rich)
+        .trim()
+        .to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
 /// What `markdown` holds under the heading `slug` names, up to the next
 /// heading of the same or a higher level; the whole note without a slug.
 /// `None` when the heading is missing or nothing sits under it.
@@ -116,6 +135,28 @@ pub fn section(markdown: &str, slug: Option<&str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_highlight_is_followed_through_edits() {
+        let anchor = NoteAnchor::highlight("a1");
+        let quote = |note: &str| passage(note, &anchor);
+        assert_eq!(
+            quote("La <mark id=\"a1\">energía **total**</mark> se conserva.\n").as_deref(),
+            Some("energía **total**")
+        );
+        assert_eq!(
+            quote("# Otro\n\n- más <mark id=\"a1\">energía</mark>\n").as_deref(),
+            Some("energía")
+        );
+        assert_eq!(quote("La energía total se conserva.\n"), None);
+    }
+
+    #[test]
+    fn a_pasted_copy_is_not_part_of_a_highlight() {
+        let anchor = NoteAnchor::highlight("a1");
+        let split = "<mark id=\"a1\">uno</mark>\n\n<mark id=\"a1\">dos</mark> x\n\nfin <mark id=\"a1\">uno</mark>\n";
+        assert_eq!(passage(split, &anchor).as_deref(), Some("uno\n\ndos"));
+    }
 
     #[test]
     fn a_section_runs_to_the_next_heading_of_its_level() {

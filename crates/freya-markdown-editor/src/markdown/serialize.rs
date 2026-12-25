@@ -614,6 +614,10 @@ impl<'i> InlineWriter<'i> {
             MarkKind::Strikethrough => pair("<del>", "</del>"),
             MarkKind::Highlight if flanking => pair("==", "=="),
             MarkKind::Highlight => pair("<mark>", "</mark>"),
+            MarkKind::NamedHighlight(id) => (
+                format!("<mark id=\"{}\">", html_attribute(id)),
+                "</mark>".to_owned(),
+            ),
             MarkKind::Spoiler => pair("||", "||"),
             MarkKind::Underline => match self.dialect {
                 Dialect::Rich => pair("<u>", "</u>"),
@@ -735,7 +739,7 @@ const fn priority(kind: &MarkKind) -> u8 {
         MarkKind::Emphasis => 3,
         MarkKind::Underline => 4,
         MarkKind::Strikethrough => 5,
-        MarkKind::Highlight => 6,
+        MarkKind::Highlight | MarkKind::NamedHighlight(_) => 6,
         MarkKind::Spoiler => 7,
         MarkKind::Superscript => 8,
         MarkKind::Subscript => 9,

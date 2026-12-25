@@ -199,7 +199,9 @@ impl PaintContext<'_> {
                     style.color = style.color.or(Some(colors.code_text));
                     style.background = style.background.or(Some(colors.code_background));
                 }
-                MarkKind::Highlight => style.background = Some(colors.highlight),
+                MarkKind::Highlight | MarkKind::NamedHighlight(_) => {
+                    style.background = Some(colors.highlight);
+                }
                 MarkKind::Superscript | MarkKind::Subscript => {
                     style.font_size = Some(self.base_size * 0.72);
                 }

@@ -833,6 +833,36 @@ impl EditorController {
         });
     }
 
+    /// Mark `range` of `target`, wherever the selection is.
+    #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_mark_range"))]
+    pub fn mark_range(&self, target: TextTarget, range: Range<usize>, kind: MarkKind) {
+        self.edit_marks(target, |inline| inline.add_mark(range, kind));
+    }
+
+    /// Take the marks of `families` away from `range` of `target`.
+    #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_unmark_range"))]
+    pub fn unmark_range(&self, target: TextTarget, range: Range<usize>, families: &[MarkFamily]) {
+        self.edit_marks(target, |inline| {
+            for family in families {
+                inline.remove_family(range.clone(), *family);
+            }
+        });
+    }
+
+    fn edit_marks(&self, target: TextTarget, edit: impl FnOnce(&mut Inline)) {
+        self.update(|state| {
+            if state.document.role(target) != Some(TextRole::Rich) {
+                return;
+            }
+            state.record(None);
+            if let Some(inline) = state.document_mut().inline_mut(target) {
+                edit(inline);
+            }
+            state.changed();
+            state.refresh_caret();
+        });
+    }
+
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_clear_mark"))]
     pub fn clear_mark(&self, family: MarkFamily) {
         self.update(|state| {

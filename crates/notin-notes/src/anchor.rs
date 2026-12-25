@@ -2,9 +2,14 @@
 
 use wincode::{SchemaRead, SchemaWrite};
 
-/// Where a reference into a note points: the note itself, or one of its
+/// What a heading named after a highlight starts with. No slug holds a
+/// colon, and an app from before highlights had names reads it as a
+/// heading that is gone, so the reference still opens the note there.
+const HIGHLIGHT: &str = "mark:";
+
+/// Where a reference into a note points: the note itself, one of its
 /// headings by its [`freya_markdown_editor::document::Document::outline`]
-/// slug.
+/// slug, or a highlight by its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, SchemaWrite, SchemaRead)]
 pub struct NoteAnchor {
     pub heading: Option<String>,
@@ -16,6 +21,18 @@ impl NoteAnchor {
         Self {
             heading: Some(slug.into()),
         }
+    }
+
+    /// The highlight called `name`.
+    #[must_use]
+    pub fn highlight(name: &str) -> Self {
+        Self::heading(format!("{HIGHLIGHT}{name}"))
+    }
+
+    /// Name of the highlight it points at, if it does.
+    #[must_use]
+    pub fn highlight_name(&self) -> Option<&str> {
+        self.heading.as_deref()?.strip_prefix(HIGHLIGHT)
     }
 
     #[must_use]

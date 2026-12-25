@@ -388,7 +388,9 @@ impl Layout<'_> {
                     color = colors.code_text;
                     background = Some(colors.code_background);
                 }
-                MarkKind::Highlight => background = Some(colors.highlight),
+                MarkKind::Highlight | MarkKind::NamedHighlight(_) => {
+                    background = Some(colors.highlight)
+                }
                 MarkKind::Spoiler => {
                     color = colors.spoiler;
                     background = Some(colors.spoiler);

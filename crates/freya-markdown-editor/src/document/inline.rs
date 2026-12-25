@@ -33,6 +33,9 @@ pub enum MarkKind {
     Strikethrough,
     Code,
     Highlight,
+    /// `<mark id="...">`: a highlight other documents point at, found by
+    /// its name however its text changes.
+    NamedHighlight(String),
     Superscript,
     Subscript,
     Spoiler,
@@ -76,7 +79,7 @@ impl MarkKind {
             Self::Underline => MarkFamily::Underline,
             Self::Strikethrough => MarkFamily::Strikethrough,
             Self::Code => MarkFamily::Code,
-            Self::Highlight => MarkFamily::Highlight,
+            Self::Highlight | Self::NamedHighlight(_) => MarkFamily::Highlight,
             Self::Superscript => MarkFamily::Superscript,
             Self::Subscript => MarkFamily::Subscript,
             Self::Spoiler => MarkFamily::Spoiler,
@@ -526,6 +529,11 @@ impl Inline {
         self.remove_family(range.clone(), kind.family());
         self.marks.push(Mark { range, kind });
         self.normalize();
+    }
+
+    /// Take away the marks `keep` refuses.
+    pub(crate) fn retain_marks(&mut self, keep: impl Fn(&MarkKind) -> bool) {
+        self.marks.retain(|mark| keep(&mark.kind));
     }
 
     #[cfg_attr(feature = "sismo", sismo::function("markdown::inline_remove_family"))]

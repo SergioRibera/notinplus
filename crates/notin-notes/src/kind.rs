@@ -330,7 +330,7 @@ impl DocumentKind for NotesKind {
             .map(|host| host.body(doc.id).text())
             .filter(|text| !text.is_empty());
         let markdown = live.or_else(|| self.index.body(doc.id.0))?;
-        let body = crate::section(&markdown, anchor.heading.as_deref())?;
+        let body = crate::passage(&markdown, anchor)?;
         Some(Quote::new(body, source))
     }
 
@@ -535,11 +535,15 @@ impl DocumentKind for NotesKind {
         Ok(vec![ExportFile::new("pdf", "application/pdf", pdf)])
     }
 
-    /// Fix the anchor of the cited heading, so the link survives the
-    /// heading being renamed: in the open editor when the note is on
+    /// Name the cited highlight, or fix the anchor of the cited heading,
+    /// so the link survives their text changing: in the open editor when the note is on
     /// screen, in its body otherwise.
     #[cfg_attr(feature = "sismo", sismo::function("notes::kind_cited"))]
     fn cited(&self, doc: DocId, anchor: &NoteAnchor) {
+        if let Some(name) = anchor.highlight_name() {
+            crate::highlight::keep(doc, name);
+            return;
+        }
         let Some(slug) = anchor.heading.as_deref() else {
             return;
         };

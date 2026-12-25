@@ -11,6 +11,7 @@ mod properties;
 mod table;
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -709,6 +710,72 @@ impl Document {
         if needs_tail {
             self.blocks.push(Rc::new(Block::paragraph("")));
         }
+    }
+
+    /// Where the highlight `name` is: its range, and those of the texts
+    /// right after it when splitting a paragraph split it. A copy of it
+    /// pasted further down is not part of it.
+    #[must_use]
+    #[cfg_attr(feature = "sismo", sismo::function("markdown::doc_named_highlight"))]
+    pub fn named_highlight(&self, name: &str) -> Vec<(TextTarget, Range<usize>)> {
+        let mut found: Vec<(TextTarget, Range<usize>)> = Vec::new();
+        let mut open = false;
+        for target in self.targets() {
+            let Some(inline) = self.inline(target) else {
+                continue;
+            };
+            let mark = inline
+                .marks()
+                .iter()
+                .find(|mark| matches!(&mark.kind, MarkKind::NamedHighlight(id) if id == name));
+            match mark {
+                Some(mark) if found.is_empty() || (open && mark.range.start == 0) => {
+                    open = mark.range.end == inline.len();
+                    found.push((target, mark.range.clone()));
+                }
+                None if found.is_empty() => {}
+                _ => break,
+            }
+        }
+        found
+    }
+
+    /// The text of the highlight `name` as a document of its own, without
+    /// the highlight; `None` when it is gone.
+    #[must_use]
+    #[cfg_attr(feature = "sismo", sismo::function("markdown::doc_highlighted"))]
+    pub fn highlighted(&self, name: &str) -> Option<Self> {
+        let blocks: Vec<Block> = self
+            .named_highlight(name)
+            .into_iter()
+            .filter_map(|(target, range)| {
+                let mut text = self.inline(target)?.slice(range);
+                text.retain_marks(|kind| {
+                    !matches!(
+                        kind.family(),
+                        MarkFamily::Highlight | MarkFamily::Background
+                    )
+                });
+                Some(Block::paragraph(text))
+            })
+            .collect();
+        (!blocks.is_empty()).then(|| Self::from(blocks))
+    }
+
+    /// Names of the highlights in reading order, each once.
+    #[must_use]
+    pub fn highlight_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for target in self.targets() {
+            for mark in self.inline(target).map_or(&[][..], Inline::marks) {
+                if let MarkKind::NamedHighlight(id) = &mark.kind
+                    && !names.contains(id)
+                {
+                    names.push(id.clone());
+                }
+            }
+        }
+        names
     }
 
     /// Every editable target in reading order (table cells row by row).

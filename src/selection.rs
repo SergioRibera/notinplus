@@ -1,5 +1,6 @@
-//! The bar over a text selection, the same in the Bible and PDFs: five
-//! highlighters one tap away, a note and send to the notebook. Notes get the editor's formatting bar instead.
+//! The bar over a text selection, the same in the Bible, PDFs and notes:
+//! five highlighters one tap away, a note, send to the notebook and add to
+//! a collection.
 //!
 //! A sticky bar (a selection that grows tap by tap) docks at the bottom
 //! without a backdrop, so taps keep reaching the text under it.
@@ -33,6 +34,12 @@ fn sticky() -> State<Option<SelectionMenu>> {
             provide_root_context(Sticky(State::create_in_scope(None, ScopeId::ROOT)))
         })
         .0
+}
+
+/// The sticky bar on screen.
+#[cfg(test)]
+pub(crate) fn showing() -> Option<SelectionMenu> {
+    sticky().peek().clone()
 }
 
 /// Show the bar for `menu`.

@@ -55,7 +55,12 @@ fn marks_for(name: &str, attributes: &[(String, String)]) -> Option<Vec<MarkKind
         "s" | "del" | "strike" => vec![MarkKind::Strikethrough],
         "b" | "strong" => vec![MarkKind::Strong],
         "i" | "em" => vec![MarkKind::Emphasis],
-        "mark" => vec![MarkKind::Highlight],
+        "mark" => vec![
+            attribute("id")
+                .map(unescape)
+                .filter(|id| !id.is_empty())
+                .map_or(MarkKind::Highlight, MarkKind::NamedHighlight),
+        ],
         "sup" => vec![MarkKind::Superscript],
         "sub" => vec![MarkKind::Subscript],
         "code" | "kbd" => vec![MarkKind::Code],

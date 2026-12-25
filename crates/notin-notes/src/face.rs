@@ -181,6 +181,7 @@ impl Component for NotePage {
                 HistoryStep::Redo => controller.redo(),
             }
         });
+        crate::highlight::use_bar(controller, doc, &ctx.ui, locked);
         let host = Arc::clone(&ctx.host);
         ctx.use_header_presses(move |press| {
             #[cfg(feature = "sismo")]
@@ -481,22 +482,27 @@ fn follow(
     });
 }
 
-/// Scroll to the heading the anchor names, or to the top for the whole
+/// Scroll to the heading or highlight the anchor names, or to the top for the whole
 /// note. Waits for the layout when the note was just opened.
 #[cfg_attr(feature = "sismo", sismo::function("notes::jump"))]
 fn jump(controller: EditorController, mut scroll: ScrollController, anchor: NoteAnchor) {
     spawn(async move {
-        let Some(slug) = anchor.heading else {
+        if anchor.heading.is_none() {
             scroll.scroll_to_y(0);
             return;
-        };
+        }
         for _ in 0..JUMP_ATTEMPTS {
             #[cfg(feature = "sismo")]
             sismo::instant!("notes::jump_attempt");
-            let offset = controller
-                .document()
-                .heading_by_slug(&slug)
-                .and_then(|block| controller.block_offset(block));
+            let document = controller.document();
+            let place = match (anchor.highlight_name(), anchor.heading.as_deref()) {
+                (Some(name), _) => document
+                    .named_highlight(name)
+                    .first()
+                    .map(|(target, _)| target.block),
+                (None, slug) => slug.and_then(|slug| document.heading_by_slug(slug)),
+            };
+            let offset = place.and_then(|block| controller.block_offset(block));
             if let Some(offset) = offset {
                 #[allow(clippy::cast_possible_truncation, reason = "pixel offsets")]
                 scroll.scroll_to_y(-(offset as i32));
@@ -504,7 +510,7 @@ fn jump(controller: EditorController, mut scroll: ScrollController, anchor: Note
             }
             async_io::Timer::after(JUMP_RETRY).await;
         }
-        tracing::info!("notes: heading {slug} not found");
+        tracing::info!("notes: {anchor:?} not found");
     });
 }
 

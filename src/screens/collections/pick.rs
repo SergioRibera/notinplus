@@ -86,11 +86,15 @@ impl Place {
 
     fn piece(&self, topic: Option<TopicId>, note: String) -> Piece {
         let data = LibraryView::try_get().and_then(|view| view.peek_data());
+        let selected = self.text.as_deref().or(match &self.source {
+            SourceRef::Plugin { selection, .. } => selection.as_deref(),
+            SourceRef::Canvas { .. } | SourceRef::External { .. } => None,
+        });
         Piece {
             id: PieceId::fresh(),
             source: self.source.clone(),
             topic,
-            saved: live::capture(&self.source, self.text.as_deref(), data.as_deref()),
+            saved: live::capture(&self.source, selected, data.as_deref()),
             color: self.color,
             note,
             added_at: crate::format::now(),
@@ -114,6 +118,7 @@ impl Place {
                 }
             });
         }
+        crate::references::pin(&self.source);
         let piece = self.piece(topic, note.trim().to_owned());
         collections::edit(item, |c| {
             c.add(piece);

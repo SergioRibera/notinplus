@@ -124,6 +124,10 @@ fn library() -> LibraryData {
                     id,
                     ..item(name, KIND, ROOT_FOLDER, days)
                 })
+                .chain([crate::library::Item {
+                    id: NOTE,
+                    ..item("Apuntes", notin_notes::kind::KIND, ROOT_FOLDER, 4)
+                }])
                 .collect(),
         );
         let held = thermo(&data);
@@ -232,4 +236,57 @@ fn a_place_is_kept_moved_to_a_topic_and_let_go() {
     assert_eq!(held.pieces[0].note, "porque sí");
     assert!(place.toggle(id, Some(topic), ""));
     assert_eq!(collections::get(id).pieces, []);
+}
+
+const NOTE: ItemId = ItemId([0x51; 16]);
+
+fn note() -> Element {
+    crate::plugins::faces::render(NOTE, &DocKind::plugin(notin_notes::kind::KIND), None)
+}
+
+/// Selecting text in a note offers to keep it; kept, the piece follows the
+/// phrase as it changes and stays as a copy once the highlight is gone.
+#[test]
+fn text_of_a_note_is_kept_as_a_live_piece() {
+    use notin_plugin::services::TextBody;
+    sandbox();
+    let body = crate::plugins::body::SharedBody::open(NOTE);
+    body.set("La energía total se conserva.\n\nOtro párrafo.\n");
+    let library_now = library();
+    crate::plugins::content::index(library_now.item(NOTE).unwrap());
+    let size = (900.0, 600.0);
+    let app = shell_with(library, note, size, notin_ui_kit::Gutters::default());
+    let (mut runner, ()) = TestingRunner::new(app, size.into(), |_| (), 1.0);
+    runner.poll_n(Duration::from_millis(40), 12);
+    runner.sync_and_update();
+    let line = (127.0, 112.0);
+    runner.press_cursor(line);
+    runner.sync_and_update();
+    runner.move_cursor((212.0, 112.0));
+    runner.sync_and_update();
+    runner.release_cursor((212.0, 112.0));
+    runner.poll_n(Duration::from_millis(40), 20);
+    runner.sync_and_update();
+    runner.render_to_file(out("collections-note-bar"));
+    let menu = runner
+        .run_in(crate::selection::showing)
+        .expect("the bar over the selection");
+    let place = Place::new(menu.reference.expect("a place to keep"));
+    runner.run_in(|| place.toggle(CODE, None, ""));
+    runner.poll_n(Duration::from_millis(40), 6);
+    runner.sync_and_update();
+    let written = body.text();
+    assert!(written.contains("<mark id="), "{written}");
+    let piece = collections::get(CODE).pieces[0].clone();
+    assert!(!piece.saved.text.is_empty());
+    let shown = |text: &str| {
+        body.set(text);
+        crate::collections::live::show(&piece, Some(&library_now))
+    };
+    let edited = shown(&written.replace("</mark>", " siempre</mark>"));
+    assert_eq!(edited.standing, crate::collections::live::Standing::Current);
+    assert!(edited.text.ends_with("siempre"), "{}", edited.text);
+    let gone = shown("La energía total se conserva.\n");
+    assert_eq!(gone.standing, crate::collections::live::Standing::Copy);
+    assert_eq!(gone.text, piece.saved.text);
 }

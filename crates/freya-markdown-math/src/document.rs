@@ -420,7 +420,7 @@ fn wrap(mut expr: String, marks: &[&MarkKind]) -> String {
             MarkKind::Emphasis => format!("emph({expr})"),
             MarkKind::Underline => format!("underline({expr})"),
             MarkKind::Strikethrough => format!("strike({expr})"),
-            MarkKind::Highlight => format!("highlight({expr})"),
+            MarkKind::Highlight | MarkKind::NamedHighlight(_) => format!("highlight({expr})"),
             MarkKind::Background(color) => {
                 format!(
                     "highlight(fill: {}, {expr})",

@@ -107,16 +107,7 @@ pub fn copy(target: &SourceRef, form: CiteForm) -> bool {
         Toasts::get().show(Toast::new(tr!("cite-gone")).tone(ToastTone::Error));
         return false;
     };
-    if let SourceRef::Plugin {
-        plugin_id,
-        item,
-        anchor,
-        ..
-    } = target
-        && let Some(kind) = crate::plugins::kind(plugin_id)
-    {
-        kind.cited(notin_plugin::DocId(*item), anchor);
-    }
+    crate::references::pin(target);
     match freya::clipboard::Clipboard::set(markdown) {
         Ok(()) => {
             Toasts::get().show(Toast::new(tr!("cite-copied")).tone(ToastTone::Done));

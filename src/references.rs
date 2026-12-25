@@ -384,10 +384,28 @@ pub fn chip_markdown(label: &str, target: &SourceRef) -> String {
     format!("[{}]({})", label.replace(['[', ']'], ""), target.to_url())
 }
 
+/// Tell the kind of `target` that something points at it now, so it keeps
+/// the place findable when the document changes.
+#[sismo::function("references::pin")]
+pub fn pin(target: &SourceRef) {
+    if let SourceRef::Plugin {
+        plugin_id,
+        item,
+        anchor,
+        ..
+    } = target
+        && !anchor.is_empty()
+        && let Some(kind) = crate::plugins::kind(plugin_id)
+    {
+        kind.cited(notin_plugin::DocId(*item), anchor);
+    }
+}
+
 /// Insert a chip for `target` in `from`'s notebook, creating the
 /// notebook when `from` has none, and show it beside.
 #[sismo::function("references::insert_in_notebook")]
 pub fn insert_in_notebook(from: ItemId, target: SourceRef) {
+    pin(&target);
     spawn_in_window(async move {
         let Ok(handle) = crate::library::shared().await else {
             return;

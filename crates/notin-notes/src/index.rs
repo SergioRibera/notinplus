@@ -12,8 +12,29 @@ pub struct IndexedNote {
     pub title: String,
     /// `(slug, text)` in document order.
     pub headings: Vec<(String, String)>,
+    /// `(name, text)` of the highlights other documents point at.
+    pub highlights: Vec<(String, String)>,
     /// Plain text of the body, for full-text search.
     pub body: String,
+}
+
+/// Characters of a highlight a reference to it shows.
+const EXCERPT: usize = 40;
+
+/// The start of `text` on one line.
+fn excerpt(text: &Document) -> String {
+    let plain = text
+        .targets()
+        .into_iter()
+        .filter_map(|target| Some(text.inline(target)?.plain_text()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if plain.chars().count() <= EXCERPT {
+        return plain;
+    }
+    let cut: String = plain.chars().take(EXCERPT).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// Shared, thread safe map of library item id to note title + headings.
@@ -24,7 +45,16 @@ impl NotesIndex {
     /// Store (or refresh) the note `item`.
     #[cfg_attr(feature = "sismo", sismo::function("notes::index_update"))]
     pub fn update(&self, item: [u8; 16], title: &str, markdown: &str) {
-        let headings = Document::parse(markdown)
+        let document = Document::parse(markdown);
+        let highlights = document
+            .highlight_names()
+            .into_iter()
+            .filter_map(|name| {
+                let text = excerpt(&document.highlighted(&name)?);
+                (!text.is_empty()).then_some((name, text))
+            })
+            .collect();
+        let headings = document
             .outline()
             .into_iter()
             .filter(|heading| !heading.text.trim().is_empty())
@@ -33,6 +63,7 @@ impl NotesIndex {
         let note = IndexedNote {
             title: title.to_owned(),
             headings,
+            highlights,
             body: markdown.to_owned(),
         };
         self.0
@@ -85,8 +116,8 @@ impl NotesIndex {
     }
 
     /// Current label of a reference to `item`: the note title, plus the
-    /// heading text when the anchor names one. `None` when the note is
-    /// gone; a heading that no longer exists falls back to the title.
+    /// heading or the start of the highlight the anchor names. `None` when
+    /// the note is gone; a heading that no longer exists falls back to the title.
     #[must_use]
     #[cfg_attr(feature = "sismo", sismo::function("notes::index_label"))]
     pub fn label(&self, item: [u8; 16], anchor: &NoteAnchor) -> Option<String> {
@@ -96,12 +127,18 @@ impl NotesIndex {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&item)?
             .clone();
-        let heading = anchor.heading.as_deref().and_then(|slug| {
-            note.headings
-                .iter()
-                .find(|(candidate, _)| candidate == slug)
-                .map(|(_, text)| text)
-        });
+        let named = |list: &[(String, String)], name: &str| {
+            list.iter()
+                .find(|(candidate, _)| candidate == name)
+                .map(|(_, text)| text.clone())
+        };
+        let heading = match anchor.highlight_name() {
+            Some(name) => named(&note.highlights, name),
+            None => anchor
+                .heading
+                .as_deref()
+                .and_then(|slug| named(&note.headings, slug)),
+        };
         Some(heading.map_or_else(
             || note.title.clone(),
             |text| format!("{} › {text}", note.title),
