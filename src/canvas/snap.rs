@@ -75,8 +75,16 @@ fn pivot(geom: &ShapeGeom) -> Pt {
 fn anchors(geom: &ShapeGeom) -> Vec<Pt> {
     match geom {
         ShapeGeom::Line { a, b } | ShapeGeom::Arrow { a, b, .. } => vec![*a, *b],
-        ShapeGeom::Polygon { points } => points.clone(),
-        ShapeGeom::Ellipse { center, .. } => vec![*center],
+        ShapeGeom::Polygon { points } => {
+            let mut all = super::connect::middles(geom);
+            all.extend(points);
+            all
+        }
+        ShapeGeom::Ellipse { center, .. } => {
+            let mut all = super::connect::middles(geom);
+            all.push(*center);
+            all
+        }
     }
 }
 

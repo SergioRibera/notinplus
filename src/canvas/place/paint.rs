@@ -100,6 +100,27 @@ fn name(text: &str) -> Name {
     laid
 }
 
+/// Write `number` at a point in surface pixels: centred on it, or starting
+/// there.
+pub(in crate::canvas) fn paint_number(
+    canvas: &Canvas,
+    number: f32,
+    (x, y): (f32, f32),
+    centred: bool,
+    color: SkColor,
+) {
+    let laid = name(&format!("{:.0}", number.round()));
+    if let Some(blob) = &laid.blob {
+        let left = if centred {
+            laid.width.mul_add(-0.5, x)
+        } else {
+            x
+        };
+        let top = TAG_HEIGHT.mul_add(-0.5, y);
+        canvas.draw_text_blob(blob, (left, top + laid.base), &fill(color));
+    }
+}
+
 /// How far an offset from the tip of a drop is from the drop.
 pub(super) fn from_drop((dx, dy): (f32, f32)) -> f32 {
     // Nearest of the line from the tip to the middle of the round part.

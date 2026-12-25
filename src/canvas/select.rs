@@ -13,6 +13,7 @@ use freya_engine::prelude::{Canvas, Color as SkColor, Paint, PaintStyle, PathBui
 use notin_beautify::ShapeGeom;
 
 pub(super) use self::reshape::Reshape;
+use super::connect::Follower;
 use super::{Board, InputMode, stroke_touches};
 use crate::brush::Stroke;
 use crate::doc_op::DocOp;
@@ -73,9 +74,20 @@ pub struct Selection {
     drag: Option<Reshape>,
     /// Zones the drag in progress takes along.
     pub(super) zones: Vec<BookmarkId>,
+    /// Lines that hold on to what the drag in progress moves.
+    followers: Vec<Follower>,
 }
 
 impl Selection {
+    /// Strokes alone.
+    #[cfg(test)]
+    pub(super) fn strokes(strokes: Vec<StrokeId>) -> Self {
+        Self {
+            strokes,
+            ..Self::default()
+        }
+    }
+
     /// One picture alone; its bounds are found when it is selected.
     pub(super) fn picture(id: ImageBoxId) -> Self {
         Self {
@@ -92,6 +104,14 @@ impl Selection {
     #[must_use]
     pub const fn len(&self) -> usize {
         self.strokes.len() + self.texts.len() + self.images.len()
+    }
+
+    /// Strokes the drag in progress draws apart from the rest.
+    pub(super) fn off_the_page(&self) -> impl Iterator<Item = StrokeId> + '_ {
+        self.strokes
+            .iter()
+            .copied()
+            .chain(self.followers.iter().map(|follower| follower.id))
     }
 
     pub(super) fn holds(&self, item: Item) -> bool {
@@ -272,6 +292,7 @@ impl Board {
         let held = self.select.selection.take();
         let looping = !std::mem::take(&mut self.select.path).is_empty();
         self.select.press = None;
+        self.guides_end();
         if held.as_ref().is_some_and(|s| s.drag.is_some()) {
             self.ink_rev += 1;
             self.touch_text_scene();
@@ -342,6 +363,20 @@ impl Board {
         });
     }
 
+    /// Find what a drag that starts takes along and lines up with.
+    #[sismo::function("select::start_drag")]
+    fn start_drag(&mut self, grip: Grip) {
+        let Some(mut selection) = self.select.selection.take() else {
+            return;
+        };
+        selection.zones = self.zones_carried(&selection);
+        selection.followers = self.followers(&selection);
+        if grip == Grip::Inside {
+            self.guides_begin(&selection);
+        }
+        self.select.selection = Some(selection);
+    }
+
     #[sismo::function("select::move")]
     pub fn lasso_move(&mut self, sx: f32, sy: f32) {
         let Some(mut press) = self.select.press else {
@@ -359,19 +394,22 @@ impl Board {
         let from = self.screen_to_world(press.start.0, press.start.1);
         let to = self.screen_to_world(sx, sy);
         if let Some(grip) = press.grip {
-            let zones = self
-                .select
-                .selection
-                .as_ref()
-                .filter(|_| first)
-                .map(|selection| self.zones_carried(selection));
+            if first {
+                self.start_drag(grip);
+            }
+            let Some(bounds) = self.select.selection.as_ref().map(|s| s.bounds) else {
+                return;
+            };
+            let by = if grip == Grip::Inside {
+                let (dx, dy) = self.guided(bounds, (to.0 - from.0, to.1 - from.1));
+                Reshape::shift(dx, dy)
+            } else {
+                reshape(grip, bounds, from, to)
+            };
             let Some(selection) = self.select.selection.as_mut() else {
                 return;
             };
-            if let Some(zones) = zones {
-                selection.zones = zones;
-            }
-            selection.drag = Some(reshape(grip, selection.bounds, from, to));
+            selection.drag = Some(by);
             if !selection.texts.is_empty() {
                 // Text boxes are laid out by the UI from the scene.
                 self.touch_text_scene();
@@ -414,6 +452,7 @@ impl Board {
             return;
         }
         if press.grip.is_some() {
+            self.guides_end();
             let drag = self
                 .select
                 .selection
@@ -447,6 +486,7 @@ impl Board {
 
     #[sismo::function("select::cancel")]
     pub fn lasso_cancel(&mut self) {
+        self.guides_end();
         self.select.press = None;
         self.select.path.clear();
         if let Some(selection) = self.select.selection.as_mut()
@@ -744,8 +784,12 @@ impl Board {
         let Some(selection) = self.select.selection.clone() else {
             return Vec::new();
         };
-        let mut ops: Vec<DocOp> = Vec::with_capacity(selection.len());
+        let followers = self.followers(&selection);
+        let mut ops: Vec<DocOp> = Vec::with_capacity(selection.len() + followers.len());
         for id in &selection.strokes {
+            if followers.iter().any(|follower| follower.id == *id) {
+                continue;
+            }
             if let Some((dx, dy)) = by.as_shift() {
                 ops.push(DocOp::MoveStroke { id: *id, dx, dy });
                 continue;
@@ -775,6 +819,7 @@ impl Board {
                 height,
             })
         }));
+        ops.extend(self.follow_ops(&followers, by));
         // Worked out before anything moves.
         ops.extend(self.carry_places(&selection, by));
         ops
@@ -1035,6 +1080,7 @@ impl Board {
         let mut strokes: Vec<(u32, usize)> = selection
             .strokes
             .iter()
+            .filter(|id| !selection.followers.iter().any(|f| f.id == **id))
             .filter_map(|id| self.stroke_index.get(id).copied())
             .collect();
         strokes.sort_unstable();
@@ -1068,6 +1114,26 @@ impl Board {
             }
         }
         canvas.restore();
+        // Drawn again as they will be: only their ends move.
+        for layer in layers.iter().filter(|l| l.visible) {
+            for follower in &selection.followers {
+                let Some(stroke) = self
+                    .stroke_index
+                    .get(&follower.id)
+                    .filter(|(id, _)| *id == layer.id)
+                    .and_then(|(_, index)| layer.strokes.get(*index))
+                else {
+                    continue;
+                };
+                let moved = follower.follow(&by).stroke(stroke);
+                if let (Some((_, paint)), Some(preset)) = (
+                    self.stroke_look(stroke, layer.opacity.clamp(0.0, 1.0)),
+                    self.doc.preset(stroke.brush),
+                ) {
+                    canvas.draw_path(&self.brush_registry.stroke_path(preset, &moved), &paint);
+                }
+            }
+        }
     }
 }
 

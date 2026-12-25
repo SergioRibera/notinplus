@@ -51,6 +51,8 @@ use notin_beautify::Pt;
 
 mod beautify;
 mod choose;
+mod connect;
+mod guides;
 mod ink_cache;
 mod picture;
 mod place;
@@ -314,6 +316,10 @@ pub struct Board {
     /// [`Board::extend`] into "replace last point" mode so the live
     /// preview follows the cursor.
     two_point_active: bool,
+    /// What a line being drawn can hold on to.
+    connecting: connect::Connecting,
+    /// What a move in progress lines up with.
+    guides: guides::Guides,
     /// Background layer painted underneath every stroke. Default is a
     /// [`SolidColorBackground`] matching the historical off-white fill;
     /// swap via [`Board::set_background`] to plug in PDF pages, image
@@ -525,6 +531,8 @@ impl Default for Board {
             brush_registry: Arc::new(brush_registry),
             highlighter_state,
             two_point_active: false,
+            connecting: connect::Connecting::default(),
+            guides: guides::Guides::default(),
             background: Arc::new(SolidColorBackground::new(SkColor::from_rgb(250, 250, 248))),
             redraw_handle: RedrawHandle::new(move || {
                 paper.fetch_add(1, Ordering::Relaxed);
@@ -1145,6 +1153,7 @@ impl Board {
         // toggle does not switch a live stroke between rubber-band and
         // freehand halfway through.
         self.two_point_active = self.is_two_point_stroke_mode();
+        self.connect_begin();
         self.snap_reset();
         self.snap_track(point);
         self.live_sent = 0;
@@ -1175,6 +1184,13 @@ impl Board {
             BrushKind::Shape(mode) => Some(mode),
             _ => None,
         };
+        let held = self
+            .active
+            .as_ref()
+            .and_then(|active| active.points.first())
+            .map(|a| Pt::new(a.x, a.y))
+            .filter(|_| self.two_point_active)
+            .map(|a| self.connect(a, Pt::new(point.x, point.y)));
         let Some(active) = self.active.as_mut() else {
             return;
         };
@@ -1187,8 +1203,8 @@ impl Board {
                 let last = active.points.len() - 1;
                 active.points[last] = point;
             }
-            if let (Some(mode), Some(a)) = (shape_mode, active.points.first()) {
-                active.shape = mode.figure(Pt::new(a.x, a.y), Pt::new(point.x, point.y));
+            if let (Some(mode), Some((a, b))) = (shape_mode, held) {
+                active.shape = mode.figure(a, b);
             }
         } else {
             active.points.push(point);
@@ -1249,6 +1265,7 @@ impl Board {
             self.notify_commit();
             return;
         }
+        self.connect_end();
         if let Some(mut active) = self.active.take() {
             self.emit_live_ink_for(&active, true);
             let shape_tool = matches!(self.current_kind(), BrushKind::Shape(_));
@@ -1295,6 +1312,7 @@ impl Board {
             return;
         }
         self.snap_reset();
+        self.connect_end();
         if let Some(active) = self.active.take() {
             self.emit_live_ink_for(&active, true);
             self.active_layer_at_begin = None;
@@ -2518,7 +2536,7 @@ impl Board {
         let dragged = self.dragged();
         let held: HashSet<StrokeId> = dragged
             .iter()
-            .flat_map(|(selection, _)| selection.strokes.iter().copied())
+            .flat_map(|(selection, _)| selection.off_the_page())
             .collect();
 
         for (offset, layer) in layers.iter().enumerate() {
@@ -2718,7 +2736,9 @@ impl Board {
             draw_pointer_overlay(canvas, px, py, self.viewport.scale, style);
         }
 
+        self.paint_guides(canvas);
         self.paint_selection(canvas);
+        self.paint_holds(canvas);
 
         for (device, hand) in &self.remote {
             if let Some((wx, wy)) = hand.pointer {

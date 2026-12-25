@@ -69,6 +69,37 @@ impl Reshape {
         }
     }
 
+    /// The move, turn and scaling that takes one line onto another.
+    pub(in crate::canvas) fn between((a, b): (Pt, Pt), (to_a, to_b): (Pt, Pt)) -> Self {
+        /// Shortest line it makes, so it can always grow back.
+        const LEAST: f32 = 1.0;
+        let (long, next) = (a.distance(b), to_a.distance(to_b));
+        if long < f32::EPSILON {
+            return Self::shift(to_a.x - a.x, to_a.y - a.y);
+        }
+        let angle = |a: Pt, b: Pt| (b.y - a.y).atan2(b.x - a.x);
+        let turn = if next < LEAST {
+            0.0
+        } else {
+            angle(to_a, to_b) - angle(a, b)
+        };
+        let scale = next.max(LEAST) / long;
+        let (sin, cos) = turn.sin_cos();
+        let (sin, cos) = (sin * scale, cos * scale);
+        Self {
+            scale,
+            turn,
+            map: Affine {
+                a: cos,
+                b: sin,
+                c: -sin,
+                d: cos,
+                tx: sin.mul_add(a.y, cos.mul_add(-a.x, to_a.x)),
+                ty: (-sin).mul_add(a.x, cos.mul_add(-a.y, to_a.y)),
+            },
+        }
+    }
+
     /// The offset, when this only moves.
     pub(in crate::canvas) fn as_shift(&self) -> Option<(f32, f32)> {
         (self.turn == 0.0 && (self.scale - 1.0).abs() < f32::EPSILON)

@@ -20,6 +20,8 @@ use crate::place::{Frame, Trace, Zone};
 
 mod paint;
 
+pub(super) use paint::paint_number;
+
 /// How near a tap has to land to be on a point (surface pixels).
 const TAP_RADIUS: f32 = 20.0;
 /// World distance at which a new point sticks to a stroke and follows it.
