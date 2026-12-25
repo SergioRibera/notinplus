@@ -8,10 +8,11 @@
 
 use std::time::{Duration, Instant};
 
+use super::select::Item;
 use super::{Board, InputMode};
 use crate::doc_op::DocOp;
 use crate::image_box::{ImageBox, ImageBoxId};
-use crate::text_box::{TEXT_FALLBACK_HEIGHT, TextBox, TextBoxId, TextFrame};
+use crate::text_box::{TEXT_FALLBACK_HEIGHT, TEXT_MIN_WIDTH, TextBox, TextBoxId, TextFrame};
 
 /// Longest press that still counts as a tap.
 const TAP_MAX_DURATION: Duration = Duration::from_millis(300);
@@ -20,6 +21,9 @@ const TAP_SLOP_PX: f32 = 8.0;
 /// Screen distance around the edited box that belongs to its handles, so a
 /// tap on a handle does not end the session.
 const SESSION_HANDLE_MARGIN_PX: f32 = 28.0;
+
+/// Share of a figure's width the text written in it takes.
+const FIGURE_TEXT_SHARE: f32 = 0.8;
 
 /// A press that may still turn out to be a tap.
 #[derive(Debug, Clone, Copy)]
@@ -56,6 +60,9 @@ pub(super) struct TextSession {
     original: Option<TextBox>,
     layer_id: u32,
     current: TextBox,
+    /// Height the middle of the box stays at as it grows, when it is
+    /// written in a figure (world).
+    middle: Option<f32>,
 }
 
 /// Text boxes and images of one layer, as the UI lays them out above the
@@ -159,14 +166,11 @@ impl Board {
             .filter_map(|(index, layer)| {
                 let scene_text = |text: &TextBox| {
                     let mut text = text.clone();
-                    if let Some((dx, dy)) = self.drag_offset_of_text(text.id) {
-                        text.frame.x += dx;
-                        text.frame.y += dy;
+                    let height = self.text_height(text.id);
+                    if let Some(by) = self.drag_of(Item::Text(text.id)) {
+                        text.frame = by.text(text.frame, height);
                     }
-                    SceneText {
-                        height: self.text_height(text.id),
-                        text,
-                    }
+                    SceneText { text, height }
                 };
                 let mut texts: Vec<SceneText> = layer
                     .texts
@@ -214,6 +218,15 @@ impl Board {
         }
         let previous = self.text_heights.insert(id, height);
         if previous.is_none_or(|previous| (previous - height).abs() > 0.25) {
+            if let Some(session) = self.text_session.as_mut()
+                && session.current.id == id
+                && let Some(middle) = session.middle
+            {
+                session.current.frame.y = height.mul_add(-0.5, middle);
+            }
+            if !self.dragging_selection() {
+                self.settle_selection();
+            }
             self.touch_text_scene();
             self.notify();
         }
@@ -256,10 +269,13 @@ impl Board {
             return;
         };
         let text = text.clone();
+        let (_, middle) = text.frame.center(self.text_height(id));
+        let centred = self.texts_share_a_middle(id, middle);
         self.text_session = Some(TextSession {
             original: Some(text.clone()),
             layer_id,
             current: text,
+            middle: centred.then_some(middle),
         });
         self.touch_text_scene();
         self.notify();
@@ -269,6 +285,13 @@ impl Board {
     /// the world point. Ignored when the active layer is hidden or locked.
     #[sismo::function("canvas_text::begin_draft")]
     pub fn begin_text_draft(&mut self, wx: f32, wy: f32) {
+        self.begin_draft(
+            TextFrame::at(wx, TEXT_FALLBACK_HEIGHT.mul_add(-0.5, wy)),
+            None,
+        );
+    }
+
+    fn begin_draft(&mut self, frame: TextFrame, middle: Option<f32>) {
         self.end_text_session();
         if self.is_read_only() {
             return;
@@ -278,7 +301,7 @@ impl Board {
         };
         let text = TextBox {
             id: TextBoxId::new_v4(),
-            frame: TextFrame::at(wx, TEXT_FALLBACK_HEIGHT.mul_add(-0.5, wy)),
+            frame,
             markdown: String::new(),
             color: self.text_color.unwrap_or(crate::text_box::AUTO_TEXT_COLOR),
         };
@@ -286,9 +309,83 @@ impl Board {
             original: None,
             layer_id,
             current: text,
+            middle,
         });
         self.touch_text_scene();
         self.notify();
+    }
+
+    /// Whether the edited box is new and goes centred in a figure.
+    #[must_use]
+    pub fn drafts_in_figure(&self) -> bool {
+        self.text_session
+            .as_ref()
+            .is_some_and(|s| s.original.is_none() && s.middle.is_some())
+    }
+
+    /// Whether text box `id`, whose middle is at `middle`, sits in the
+    /// middle of the figure around it.
+    fn texts_share_a_middle(&self, id: TextBoxId, middle: f32) -> bool {
+        let Some(text) = self.doc.text(id) else {
+            return false;
+        };
+        let (x, y) = text.frame.center(self.text_height(id));
+        self.figure_around(x, y)
+            .and_then(|figure| self.figure_box(figure))
+            .is_some_and(|b| (f32::midpoint(b.1, b.3) - middle).abs() < 2.0)
+    }
+
+    /// Open for writing what is at the world point: the text there, or the
+    /// middle of the figure around it. `false` when there is nothing.
+    #[sismo::function("canvas_text::write_at")]
+    pub(super) fn write_at(&mut self, (wx, wy): (f32, f32)) -> bool {
+        if self.is_read_only() {
+            return false;
+        }
+        if let Some(id) = self.editable_text_at(wx, wy) {
+            self.clear_selection();
+            self.begin_text_edit(id);
+            return true;
+        }
+        let figure = match self.item_at(wx, wy) {
+            Some(Item::Stroke(id)) => id,
+            _ => return false,
+        };
+        let Some(b) = self.figure_box(figure) else {
+            return false;
+        };
+        if let Some(id) = self.texts_inside(figure).first().copied() {
+            self.clear_selection();
+            self.begin_text_edit(id);
+            return true;
+        }
+        let width = ((b.2 - b.0) * FIGURE_TEXT_SHARE).max(TEXT_MIN_WIDTH);
+        let middle = f32::midpoint(b.1, b.3);
+        self.clear_selection();
+        self.begin_draft(
+            TextFrame {
+                width,
+                ..TextFrame::at(
+                    width.mul_add(-0.5, f32::midpoint(b.0, b.2)),
+                    TEXT_FALLBACK_HEIGHT.mul_add(-0.5, middle),
+                )
+            },
+            Some(middle),
+        );
+        self.text_session.is_some()
+    }
+
+    /// Whether the surface point belongs to the edited box or its handles.
+    pub(super) fn on_text_session(&self, sx: f32, sy: f32) -> bool {
+        let (wx, wy) = self.viewport.screen_to_world(sx, sy);
+        self.text_session.as_ref().is_some_and(|session| {
+            session.current.frame.contains(
+                self.text_height(session.current.id),
+                wx,
+                wy,
+                SESSION_HANDLE_MARGIN_PX / self.viewport.scale,
+            )
+        })
     }
 
     /// Keep the edited body. Does not touch the doc until the session ends.
@@ -366,6 +463,7 @@ impl Board {
             original,
             layer_id,
             current,
+            middle: _,
         } = session;
         let ops = match original {
             None if current.is_blank() => Vec::new(),
@@ -432,10 +530,8 @@ impl Board {
     #[sismo::function("canvas_text::tap")]
     pub fn text_tap(&mut self, sx: f32, sy: f32) {
         let (wx, wy) = self.viewport.screen_to_world(sx, sy);
-        if let Some(session) = &self.text_session {
-            let height = self.text_height(session.current.id);
-            let margin = SESSION_HANDLE_MARGIN_PX / self.viewport.scale;
-            if session.current.frame.contains(height, wx, wy, margin) {
+        if self.text_session.is_some() {
+            if self.on_text_session(sx, sy) {
                 return;
             }
             self.end_text_session();
@@ -468,9 +564,8 @@ impl Board {
         self.tap = None;
     }
 
-    /// Finish the tracked press. Runs [`Self::text_tap`] (or
-    /// [`Self::image_tap`]) when it was a tap and the board is still in
-    /// text (or image) mode.
+    /// Finish the tracked press: when it was a tap, do what a tap of the
+    /// tool in hand does. With any tool, a double tap on text edits it.
     #[sismo::function("canvas_text::press_up")]
     pub fn text_press_up(&mut self, sx: f32, sy: f32) {
         let Some(mut tap) = self.tap.take() else {
@@ -483,7 +578,22 @@ impl Board {
         match self.input_mode {
             InputMode::Text => self.text_tap(tap.start.0, tap.start.1),
             InputMode::Image => self.image_tap(tap.start.0, tap.start.1),
-            InputMode::Draw | InputMode::Pan | InputMode::Select | InputMode::Lasso => {}
+            InputMode::Lasso | InputMode::Draw | InputMode::Pan => {
+                let (sx, sy) = tap.start;
+                if self.on_text_session(sx, sy) {
+                    return;
+                }
+                self.end_text_session();
+                if self.input_mode == InputMode::Lasso {
+                    self.select_tap(sx, sy);
+                } else if self.is_second_tap(sx, sy) {
+                    let (wx, wy) = self.viewport.screen_to_world(sx, sy);
+                    if let Some(id) = self.editable_text_at(wx, wy) {
+                        self.begin_text_edit(id);
+                    }
+                }
+            }
+            InputMode::Select => {}
         }
     }
 

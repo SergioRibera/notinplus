@@ -1,20 +1,18 @@
-//! Fingers on the canvas. One finger pans, two pinch-zoom, a quick
-//! two-finger double tap undoes. Where no pen has been seen (or the
-//! user asked for it) one finger writes instead, and "Mover" held in
-//! the dock turns it back into panning.
+//! Fingers on the canvas. One finger pans, two pinch and pan, a tap with
+//! two undoes and with three redoes. Where no pen has been seen (or the
+//! user asked for it) one finger uses the tool in hand instead.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::press::{HeldTool, Pointer};
 use super::{Board, InputMode};
 use crate::brush::InkPoint;
 
-/// Longest two-finger touch that still counts as a tap.
-const TAP_TIME: Duration = Duration::from_millis(280);
-/// Most a two-finger tap may move (surface pixels).
+/// Longest touch of several fingers that still counts as a tap.
+const TAP_TIME: Duration = Duration::from_millis(300);
+/// Most each finger of a tap may move (surface pixels).
 const TAP_SLOP: f32 = 14.0;
-/// Two taps closer than this are a double tap.
-const DOUBLE_TAP: Duration = Duration::from_millis(450);
 /// Pressure a finger draws with.
 const FINGER_PRESSURE: u8 = 140;
 
@@ -23,19 +21,30 @@ const FINGER_PRESSURE: u8 = 140;
 pub(super) struct TouchState {
     /// A single finger writes instead of panning.
     finger_draws: bool,
-    /// "Mover" is held: fingers pan even when they would write.
+    /// Whoever drags pans, whatever the tool in hand.
     pan_hold: bool,
-    /// A two-finger contact in progress: when it started, where, and
-    /// whether it moved enough to be a pinch.
-    two: Option<(Instant, (f32, f32), f32, bool)>,
-    last_two_tap: Option<Instant>,
+    /// Several fingers down at once, until all of them lift.
+    contact: Option<Contact>,
+}
+
+/// Several fingers down at once.
+#[derive(Clone, Debug)]
+struct Contact {
+    started: Instant,
+    /// Where each finger landed; one that lifts stays.
+    landed: HashMap<u64, (f32, f32)>,
+    /// None went further than a tap allows.
+    still: bool,
 }
 
 impl TouchState {
-    /// Forget the two-finger contact in progress.
-    pub(super) const fn forget(&mut self) {
-        self.two = None;
-        self.last_two_tap = None;
+    /// Forget the contact in progress.
+    pub(super) fn forget(&mut self) {
+        self.contact = None;
+    }
+
+    pub(super) const fn pans_on_hold(&self) -> bool {
+        self.pan_hold
     }
 }
 
@@ -56,7 +65,8 @@ impl Board {
         self.touch.finger_draws
     }
 
-    /// Hold "Mover": fingers pan while it is down.
+    /// Dragging pans while `hold`: Space is down, or the hand is picked
+    /// where fingers write.
     pub const fn set_pan_hold(&mut self, hold: bool) {
         self.touch.pan_hold = hold;
     }
@@ -75,14 +85,13 @@ impl Board {
         self.finger_positions.insert(id, (sx, sy));
         let n = self.finger_positions.len();
         if n == 1 {
-            if self.finger_writes() {
+            let grabs = self.input_mode == InputMode::Lasso && self.selection_hit(sx, sy);
+            if self.finger_writes() || (grabs && !self.touch.pan_hold) {
                 self.press_down(Pointer::Finger(id), HeldTool::Own, sample(sx, sy));
             } else {
                 self.touch_pan_finger = Some(id);
                 self.pan_begin(sx, sy);
-                if matches!(self.input_mode, InputMode::Text | InputMode::Image) {
-                    self.text_press_down(sx, sy);
-                }
+                self.text_press_down(sx, sy);
             }
         } else {
             self.text_press_cancel();
@@ -94,11 +103,20 @@ impl Board {
             }
             self.pan_end();
             self.touch_pan_finger = None;
-            if n == 2 {
-                let baseline = self.compute_gesture_baseline();
-                self.touch.two = baseline.map(|b| (Instant::now(), b.centroid, b.distance, false));
-            } else {
-                self.touch.two = None;
+        }
+        if n >= 2 {
+            let landed = self.finger_positions.clone();
+            match self.touch.contact.as_mut() {
+                Some(contact) => {
+                    contact.landed.insert(id, (sx, sy));
+                }
+                None => {
+                    self.touch.contact = Some(Contact {
+                        started: Instant::now(),
+                        landed,
+                        still: true,
+                    });
+                }
             }
         }
         self.gesture_baseline = self.compute_gesture_baseline();
@@ -115,18 +133,22 @@ impl Board {
             let Some(new) = self.compute_gesture_baseline() else {
                 return;
             };
-            if let Some((_, centroid, distance, moved)) = self.touch.two.as_mut() {
-                let travel = (new.centroid.0 - centroid.0).hypot(new.centroid.1 - centroid.1);
-                if travel > TAP_SLOP || (new.distance - *distance).abs() > TAP_SLOP {
-                    *moved = true;
-                }
-            }
-            if let Some(prev) = self.gesture_baseline
-                && prev.distance > 1.0
-                && new.distance > 1.0
+            if let Some(contact) = self.touch.contact.as_mut()
+                && let Some((x, y)) = contact.landed.get(&id)
+                && (sx - x).hypot(sy - y) > TAP_SLOP
             {
-                let factor = new.distance / prev.distance;
-                if (factor - 1.0).abs() > 1e-4 {
+                contact.still = false;
+            }
+            if let Some(prev) = self.gesture_baseline {
+                let (dx, dy) = (
+                    new.centroid.0 - prev.centroid.0,
+                    new.centroid.1 - prev.centroid.1,
+                );
+                if dx != 0.0 || dy != 0.0 {
+                    self.viewport_pan(dx, dy);
+                }
+                let factor = new.distance / prev.distance.max(1.0);
+                if prev.distance > 1.0 && new.distance > 1.0 && (factor - 1.0).abs() > 1e-4 {
                     self.viewport_zoom_at(new.centroid.0, new.centroid.1, factor);
                 }
             }
@@ -159,7 +181,7 @@ impl Board {
             self.pan_end();
         }
         if self.finger_positions.is_empty() {
-            self.two_finger_tap_ended();
+            self.contact_ended();
         }
         if self.finger_positions.len() < 2 {
             if self.gesture_active {
@@ -171,7 +193,7 @@ impl Board {
             if self.touch_pan_finger.is_none()
                 && self.press_pointer().is_none()
                 && let Some((&remaining, &(sx, sy))) = self.finger_positions.iter().next()
-                && self.touch.two.is_none()
+                && self.touch.contact.is_none()
             {
                 self.touch_pan_finger = Some(remaining);
                 self.pan_begin(sx, sy);
@@ -181,24 +203,24 @@ impl Board {
         }
     }
 
-    /// The last finger of a two-finger contact lifted: a short, still
-    /// contact is a tap, and two of them undo.
-    #[sismo::function("touch::two_finger_tap")]
-    fn two_finger_tap_ended(&mut self) {
-        let Some((started, _, _, moved)) = self.touch.two.take() else {
+    /// The last of several fingers lifted: a short, still touch of two
+    /// undoes, and of three redoes.
+    #[sismo::function("touch::contact_ended")]
+    fn contact_ended(&mut self) {
+        let Some(contact) = self.touch.contact.take() else {
             return;
         };
-        if moved || started.elapsed() > TAP_TIME {
-            self.touch.last_two_tap = None;
+        if !contact.still || contact.started.elapsed() > TAP_TIME {
             return;
         }
-        let now = Instant::now();
-        match self.touch.last_two_tap {
-            Some(previous) if now.duration_since(previous) <= DOUBLE_TAP => {
-                self.touch.last_two_tap = None;
+        match contact.landed.len() {
+            2 => {
                 self.undo();
             }
-            _ => self.touch.last_two_tap = Some(now),
+            3 => {
+                self.redo();
+            }
+            _ => {}
         }
     }
 }
@@ -234,20 +256,48 @@ mod tests {
     }
 
     #[test]
-    fn two_finger_double_tap_undoes() {
+    fn two_fingers_undo_and_three_redo() {
         let mut board = Board::default();
         board.set_finger_draws(true);
         board.touch_down(1, 10.0, 10.0);
         board.touch_move(1, 50.0, 50.0);
         board.touch_up(1);
         assert_eq!(stroke_count(&board), 1);
-        for _ in 0..2 {
-            board.touch_down(10, 100.0, 100.0);
-            board.touch_down(11, 160.0, 100.0);
-            board.touch_up(10);
-            board.touch_up(11);
-        }
+        let tap = |board: &mut Board, fingers: std::ops::Range<u64>| {
+            for id in fingers.clone() {
+                board.touch_down(id, 100.0, 100.0);
+            }
+            for id in fingers {
+                board.touch_up(id);
+            }
+        };
+        tap(&mut board, 10..12);
         assert_eq!(stroke_count(&board), 0, "the stroke was undone");
+        tap(&mut board, 10..13);
+        assert_eq!(stroke_count(&board), 1, "and done again");
+        tap(&mut board, 10..14);
+        assert_eq!(stroke_count(&board), 1, "a whole hand does nothing");
+    }
+
+    #[test]
+    fn two_fingers_pan_and_pinch_without_undoing() {
+        let mut board = Board::default();
+        board.set_finger_draws(true);
+        board.touch_down(1, 10.0, 10.0);
+        board.touch_move(1, 50.0, 50.0);
+        board.touch_up(1);
+        board.touch_down(1, 100.0, 100.0);
+        board.touch_down(2, 200.0, 100.0);
+        board.touch_move(1, 140.0, 130.0);
+        board.touch_move(2, 240.0, 130.0);
+        let moved = board.viewport();
+        assert!((moved.scale - 1.0).abs() < 0.05, "{moved:?}");
+        assert!((moved.tx - 40.0).abs() < 12.0, "{moved:?}");
+        board.touch_move(2, 340.0, 130.0);
+        assert!(board.viewport().scale > 1.5);
+        board.touch_up(1);
+        board.touch_up(2);
+        assert_eq!(stroke_count(&board), 1);
     }
 
     #[test]

@@ -543,6 +543,11 @@ impl Doc {
                     stroke.translate(*dx, *dy);
                 }
             }
+            DocOp::SetStroke { stroke: next } => {
+                if let Some(stroke) = self.stroke_mut(next.id) {
+                    stroke.clone_from(next);
+                }
+            }
         }
     }
 
@@ -835,6 +840,14 @@ impl Doc {
                 dx: -dx,
                 dy: -dy,
             }],
+            DocOp::SetStroke { stroke } => self
+                .find_stroke(stroke.id)
+                .map(|stroke| {
+                    vec![DocOp::SetStroke {
+                        stroke: stroke.clone(),
+                    }]
+                })
+                .unwrap_or_default(),
         }
     }
 

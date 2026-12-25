@@ -533,6 +533,12 @@ impl DocStore {
                     child_list(&layer, LAYER_STROKES)?.set(idx, encode(&next)?)?;
                 }
             }
+            DocOp::SetStroke { stroke } => {
+                if let Some((pos, idx, _)) = locate_stroke(state, stroke.id) {
+                    let layer = self.layer_at(pos)?;
+                    child_list(&layer, LAYER_STROKES)?.set(idx, encode(stroke)?)?;
+                }
+            }
             DocOp::MoveStroke { id, dx, dy } => {
                 if let Some((pos, idx, stroke)) = locate_stroke(state, *id) {
                     let next = stroke.clone().translated(*dx, *dy);

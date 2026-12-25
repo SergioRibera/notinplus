@@ -139,4 +139,9 @@ pub enum DocOp {
         dx: f32,
         dy: f32,
     },
+    /// Put `stroke` where the one with its id is, keeping its place in the
+    /// layer.
+    SetStroke {
+        stroke: Stroke,
+    },
 }

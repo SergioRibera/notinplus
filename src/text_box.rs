@@ -163,7 +163,10 @@ impl TextBox {
     /// Whether the body holds nothing worth keeping.
     #[must_use]
     pub fn is_blank(&self) -> bool {
-        self.markdown.trim().is_empty()
+        self.markdown
+            .lines()
+            .map(str::trim)
+            .all(|line| line.is_empty() || line == "</div>" || line.starts_with("<div align="))
     }
 }
 

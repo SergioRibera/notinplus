@@ -51,16 +51,16 @@ use notin_beautify::Pt;
 
 mod beautify;
 mod ink_cache;
-mod lasso;
 mod picture;
 mod press;
 mod record;
+mod select;
 mod snap;
 mod tools;
 mod touch;
 
-pub use lasso::Selection;
 pub use press::{HeldTool, OwnTool, Pointer, Refusal, RefusedBy};
+pub use select::Selection;
 mod image;
 mod text;
 
@@ -208,7 +208,7 @@ pub struct Board {
     snap: snap::Snap,
     /// Debug recording of the ink drawn (`NOTIN_RECORD_INK`).
     recorder: Option<record::Recorder>,
-    lasso: lasso::LassoState,
+    select: select::SelectState,
     touch: touch::TouchState,
     previous_preset: Option<BrushPreset>,
     before_shortcut: Option<tools::BeforeShortcut>,
@@ -482,7 +482,7 @@ impl Default for Board {
             beautify: beautify::Beautify::default(),
             snap: snap::Snap::default(),
             recorder: record::Recorder::from_env(),
-            lasso: lasso::LassoState::default(),
+            select: select::SelectState::default(),
             touch: touch::TouchState::default(),
             previous_preset: None,
             before_shortcut: None,
@@ -660,6 +660,7 @@ impl Board {
 
     #[sismo::function("canvas::notify_commit")]
     fn notify_commit(&mut self) {
+        self.settle_selection();
         self.notify();
         self.ping_commit();
     }
@@ -1004,6 +1005,8 @@ impl Board {
         self.active_layer_at_begin = None;
         self.erase_session = None;
         self.remote.clear();
+        self.press_abort();
+        self.select.selection = None;
         self.text_session = None;
         self.image_session = None;
         self.text_heights.clear();
@@ -1025,6 +1028,7 @@ impl Board {
         self.settle_remote();
         self.touch_text_scene();
         self.rebuild_derived();
+        self.settle_selection();
         Ok(())
     }
 
@@ -1413,6 +1417,17 @@ impl Board {
     #[sismo::function("canvas::strokes_near")]
     pub fn strokes_near(&self, world_x: f32, world_y: f32, radius: f32) -> Vec<StrokeId> {
         self.spatial.query_circle(world_x, world_y, radius)
+    }
+
+    /// A committed stroke, without walking the layers.
+    #[must_use]
+    pub fn stroke(&self, id: StrokeId) -> Option<&Stroke> {
+        let (layer, index) = self.stroke_index.get(&id)?;
+        self.doc
+            .layer(*layer)?
+            .strokes
+            .get(*index)
+            .filter(|s| s.id == id)
     }
 
     #[sismo::function("canvas::set_layer_visible")]
@@ -1885,7 +1900,10 @@ impl Board {
             }
             op @ (DocOp::SetStrokeFix { id, .. }
             | DocOp::SetStrokeShape { id, .. }
-            | DocOp::MoveStroke { id, .. }) => {
+            | DocOp::MoveStroke { id, .. }
+            | DocOp::SetStroke {
+                stroke: Stroke { id, .. },
+            }) => {
                 let shown = self
                     .doc
                     .find_stroke(id)
@@ -2274,6 +2292,13 @@ impl Board {
             self.paint_layers(canvas, surface, pass.layers.clone(), live);
             canvas.restore();
         }
+        if self.dragging_selection() {
+            canvas.save();
+            canvas.translate((self.viewport.tx, self.viewport.ty));
+            canvas.scale((self.viewport.scale, self.viewport.scale));
+            self.paint_dragged(canvas, pass.layers.clone());
+            canvas.restore();
+        }
         if pass.base {
             self.tick_background(surface);
         }
@@ -2290,9 +2315,9 @@ impl Board {
 
     /// Paint the base and committed ink of `pass` from `cache`, drawing
     /// the cache again when it no longer fits. `false` when the pass has
-    /// to be painted directly: the ink is moving under an eraser or a
-    /// lasso, it blends with what lies under the pass, or the canvas
-    /// cannot hold an image.
+    /// to be painted directly: the ink is going away under an eraser, it
+    /// blends with what lies under the pass, or the canvas cannot hold an
+    /// image.
     #[sismo::function("canvas::paint_cached")]
     fn paint_cached(
         &self,
@@ -2314,10 +2339,6 @@ impl Board {
             .is_some_and(|s| !s.circles.is_empty());
         if erasing {
             sismo::instant!("canvas::cache_skip_erasing");
-            return false;
-        }
-        if self.lasso_dragging() {
-            sismo::instant!("canvas::cache_skip_lasso");
             return false;
         }
         if !pass.base && !self.has_ink(pass.layers.clone()) {
@@ -2512,6 +2533,12 @@ impl Board {
         let active_layer = self.doc.active_layer;
         let world = self.visible_world(surface);
         let world = (world.min_x, world.min_y, world.max_x, world.max_y);
+        // What is being dragged is painted apart: see `paint_dragged`.
+        let dragged = self.dragged();
+        let held: HashSet<StrokeId> = dragged
+            .iter()
+            .flat_map(|(selection, _)| selection.strokes.iter().copied())
+            .collect();
 
         for (offset, layer) in layers.iter().enumerate() {
             if !layer.visible {
@@ -2523,10 +2550,13 @@ impl Board {
             // Below the eraser's layer: rubbing ink off never cuts images.
             self.pictures.paint(
                 canvas,
-                layer.images.iter().map(|image| {
-                    let offset = self.drag_offset_of_image(image.id).unwrap_or_default();
-                    (self.session_image(image), offset)
-                }),
+                layer
+                    .images
+                    .iter()
+                    .filter(|image| {
+                        dragged.is_none_or(|(selection, _)| !selection.images.contains(&image.id))
+                    })
+                    .map(|image| self.session_image(image)),
                 world,
                 opacity,
                 &self.redraw_handle,
@@ -2540,41 +2570,18 @@ impl Board {
             {
                 sismo::scope!("canvas::paint_strokes");
                 for stroke in &layer.strokes {
-                    let dragged = self.drag_offset_of_stroke(stroke.id);
-                    if self.is_settling(stroke.id) {
+                    if self.is_settling(stroke.id) || held.contains(&stroke.id) {
                         continue;
                     }
-                    if dragged.is_none()
-                        && let Some(set) = visible.as_ref()
+                    if let Some(set) = visible.as_ref()
                         && !set.contains(&stroke.id)
                     {
                         continue;
                     }
                     drawn += 1;
-                    let Some(cached) = self.cached_paths.get(&stroke.id) else {
-                        continue;
-                    };
-                    let Some(preset) = self.doc.preset(stroke.brush) else {
-                        continue;
-                    };
-                    let mut paint = self
-                        .brush_registry
-                        .brush(preset.kind)
-                        .paint(preset, stroke.color);
-                    if opacity < 0.999 {
-                        let base = paint.color();
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let scaled = (f32::from(base.a()) * opacity).clamp(0.0, 255.0) as u8;
-                        paint.set_color(base.with_a(scaled));
+                    if let Some((path, paint)) = self.stroke_look(stroke, opacity) {
+                        canvas.draw_path(path, &paint);
                     }
-                    if let Some((dx, dy)) = dragged {
-                        canvas.save();
-                        canvas.translate((dx, dy));
-                        canvas.draw_path(cached, &paint);
-                        canvas.restore();
-                        continue;
-                    }
-                    canvas.draw_path(cached, &paint);
                 }
             }
             sismo::counter!("canvas.layer_strokes_drawn", drawn);
@@ -2597,6 +2604,27 @@ impl Board {
                 canvas.restore();
             }
         }
+    }
+
+    /// Path and paint of a stored stroke on a layer of `opacity`.
+    fn stroke_look(&self, stroke: &Stroke, opacity: f32) -> Option<(&Path, Paint)> {
+        let path = self.cached_paths.get(&stroke.id)?;
+        let preset = self.doc.preset(stroke.brush)?;
+        let mut paint = self
+            .brush_registry
+            .brush(preset.kind)
+            .paint(preset, stroke.color);
+        if opacity < 0.999 {
+            let base = paint.color();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "clamped to the u8 range first"
+            )]
+            let scaled = (f32::from(base.a()) * opacity).clamp(0.0, 255.0) as u8;
+            paint.set_color(base.with_a(scaled));
+        }
+        Some((path, paint))
     }
 
     /// Paint-order index of the visible layer the in-flight stroke goes
@@ -2684,10 +2712,6 @@ impl Board {
         if let Some((ax, ay, cx, cy)) = self.selection_rect {
             draw_selection_rect(canvas, ax, ay, cx, cy);
         }
-        {
-            sismo::scope!("canvas::paint_lasso");
-            self.paint_lasso(canvas);
-        }
     }
 
     /// Pointer disc and bookmark pins, in surface pixels.
@@ -2702,7 +2726,10 @@ impl Board {
         if let Some((px, py)) = self.pointer
             && !self.gesture_active
             && !self.is_panning()
-            && !matches!(self.input_mode, InputMode::Text | InputMode::Image)
+            && !matches!(
+                self.input_mode,
+                InputMode::Text | InputMode::Image | InputMode::Lasso
+            )
         {
             sismo::scope!("canvas::paint_pointer");
             let preset = self.current_preset;
@@ -2713,6 +2740,8 @@ impl Board {
                 .pointer_style(&preset, color);
             draw_pointer_overlay(canvas, px, py, self.viewport.scale, style);
         }
+
+        self.paint_selection(canvas);
 
         for (device, hand) in &self.remote {
             if let Some((wx, wy)) = hand.pointer {

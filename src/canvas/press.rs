@@ -91,7 +91,18 @@ impl Board {
             self.drop_pen_echoes(point.x, point.y);
         }
         let own = self.take_up(held);
-        let action = self.action_at(pointer, point.x, point.y);
+        let action = if self.input_mode != InputMode::Text
+            && self.text_session.is_some()
+            && self.on_text_session(point.x, point.y)
+        {
+            // It belongs to the editor.
+            Action::Nothing
+        } else {
+            if self.input_mode != InputMode::Text {
+                self.end_text_session();
+            }
+            self.action_at(pointer, point.x, point.y)
+        };
         self.press = Some(Press {
             pointer,
             action,
@@ -198,6 +209,9 @@ impl Board {
     }
 
     fn action_at(&self, pointer: Pointer, x: f32, y: f32) -> Action {
+        if self.touch.pans_on_hold() && !matches!(pointer, Pointer::Finger(_)) {
+            return Action::Pan;
+        }
         match self.input_mode {
             InputMode::Lasso => Action::Lasso,
             InputMode::Text | InputMode::Image => Action::Tap,

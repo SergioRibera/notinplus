@@ -87,7 +87,7 @@ impl Pictures {
     pub(super) fn paint<'a>(
         &self,
         canvas: &Canvas,
-        images: impl Iterator<Item = (&'a ImageBox, (f32, f32))>,
+        images: impl Iterator<Item = &'a ImageBox>,
         visible: (f32, f32, f32, f32),
         opacity: f32,
         redraw: &RedrawHandle,
@@ -95,22 +95,15 @@ impl Pictures {
         if self.item.is_none() {
             return;
         }
-        for (image, (dx, dy)) in images {
+        for image in images {
             let (x0, y0, x1, y1) = image.frame.bounds(image.height);
-            if x1 + dx < visible.0
-                || y1 + dy < visible.1
-                || x0 + dx > visible.2
-                || y0 + dy > visible.3
-            {
+            if x1 < visible.0 || y1 < visible.1 || x0 > visible.2 || y0 > visible.3 {
                 continue;
             }
-            canvas.save();
-            canvas.translate((dx, dy));
             match self.get(&image.asset, redraw) {
                 Some(decoded) => draw_image(canvas, &decoded, image, opacity),
                 None => draw_placeholder(canvas, image, opacity),
             }
-            canvas.restore();
         }
     }
 }
