@@ -1,5 +1,5 @@
 //! Collections: pieces of any document kept together by topic, and how
-//! collections relate to each other.
+//! collections relate to each other ([`relations`]).
 //!
 //! A collection is a document whose content is records ([`model`]). What
 //! every collection holds is kept in memory here, refreshed on each
@@ -7,6 +7,8 @@
 
 pub mod live;
 pub mod model;
+pub mod relations;
+pub mod suggest;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
@@ -188,62 +190,6 @@ pub fn reference(item: ItemId, anchor: CollectionAnchor) -> SourceRef {
     }
 }
 
-/// Every relation between live collections with the collection that keeps
-/// it, each pair once.
-#[must_use]
-#[sismo::function("collections::relations")]
-pub fn relations(all: &[(ItemId, Arc<Collection>)]) -> Vec<(ItemId, Relation)> {
-    let live = |end: End| all.iter().any(|(id, _)| *id == end.item());
-    all.iter()
-        .flat_map(|(id, held)| held.relations.iter().map(|r| (*id, r.clone())))
-        // A duplicate carries the relations of the collection it came from.
-        .filter(|(id, r)| [r.from, r.to].iter().any(|end| end.item() == *id))
-        .filter(|(_, r)| live(r.from) && live(r.to))
-        .collect()
-}
-
-/// Draw a line from `from` to `to`, unless they are already related.
-#[sismo::function("collections::relate")]
-pub fn relate(from: End, to: End, phrase: Phrase, arrow: bool) -> Option<RelationId> {
-    let same = |r: &Relation| (r.from, r.to) == (from, to) || (r.from, r.to) == (to, from);
-    if from == to
-        || [from, to]
-            .iter()
-            .any(|end| get(end.item()).relations.iter().any(same))
-    {
-        return None;
-    }
-    let id = RelationId::fresh();
-    edit(from.item(), |held| {
-        held.relations.push(Relation {
-            id,
-            from,
-            to,
-            phrase,
-            arrow,
-            created_at: crate::format::now(),
-        });
-    })
-    .then_some(id)
-}
-
-/// Change the relation `id` kept by `keeper`; `None` takes it away.
-#[expect(
-    clippy::must_use_candidate,
-    reason = "whether anything changed is rarely of interest"
-)]
-pub fn set_relation(keeper: ItemId, id: RelationId, to: Option<(Phrase, bool)>) -> bool {
-    edit(keeper, |held| match to {
-        None => held.relations.retain(|r| r.id != id),
-        Some((phrase, arrow)) => {
-            if let Some(relation) = held.relations.iter_mut().find(|r| r.id == id) {
-                relation.phrase = phrase;
-                relation.arrow = arrow;
-            }
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,15 +266,5 @@ mod tests {
         assert_eq!(get(item).pieces.len(), 3);
         let copy = crate::plugins::content::read(item, KIND).unwrap();
         assert_eq!(Collection::from_bytes(&copy).unwrap(), *get(item));
-    }
-
-    #[test]
-    fn a_pair_is_related_once_whichever_side_starts() {
-        let (a, b) = (ItemId::new_v4(), ItemId::new_v4());
-        let id = relate(End::whole(a), End::whole(b), Phrase::UsedIn, true).unwrap();
-        assert!(relate(End::whole(b), End::whole(a), Phrase::Plain, false).is_none());
-        assert!(relate(End::whole(a), End::whole(a), Phrase::Plain, false).is_none());
-        assert!(set_relation(a, id, None));
-        assert!(relate(End::whole(b), End::whole(a), Phrase::Plain, false).is_some());
     }
 }

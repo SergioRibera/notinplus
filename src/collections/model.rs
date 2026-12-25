@@ -286,7 +286,7 @@ impl Collection {
         id
     }
 
-    /// Take a topic away; its pieces stay, under no topic.
+    /// Take a topic away; its pieces and relations stay, under no topic.
     pub fn remove_topic(&mut self, id: TopicId) {
         self.topics.retain(|t| t.id != id);
         for piece in &mut self.pieces {
@@ -294,7 +294,14 @@ impl Collection {
                 piece.topic = None;
             }
         }
-        self.relations.retain(|r| r.from.topic != Some(id));
+        // What was said about the topic is now said about the collection.
+        for relation in &mut self.relations {
+            for end in [&mut relation.from, &mut relation.to] {
+                if end.topic == Some(id) {
+                    end.topic = None;
+                }
+            }
+        }
     }
 }
 
