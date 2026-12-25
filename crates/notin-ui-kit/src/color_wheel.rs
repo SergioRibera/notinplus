@@ -11,6 +11,7 @@ use notin_i18n::tr;
 use crate::TextField;
 use crate::components::TapExt;
 use crate::theme::palette;
+use crate::width::width_class;
 
 /// Deterministically pick a swatch for `name`. Two callers passing the
 /// same string always get the same color.
@@ -380,6 +381,7 @@ impl Component for ColorWheel {
             root = root.child(swatch_strip(
                 &self.swatches,
                 current.to_color(),
+                inner_width,
                 &swatch_fire,
             ));
         }
@@ -569,41 +571,86 @@ fn marker_dot(left: f32, top: f32, fill: Color) -> Rect {
         )
 }
 
+/// Diameter of a swatch.
+const DOT: f32 = 30.0;
+/// Least room a swatch takes, and what a finger needs.
+const CELL: f32 = 34.0;
+const TOUCH_CELL: f32 = 44.0;
+/// Most room a swatch takes in a single row, so a few stay together.
+const WIDEST_CELL: f32 = 48.0;
+
+/// How many swatches go in a row `width` wide, and how wide each cell is:
+/// as few rows as fit, all about as long.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a handful of colours in a panel"
+)]
+fn swatch_columns(count: usize, width: f32, least: f32) -> (usize, f32) {
+    let count = count.max(1);
+    let most = ((width / least).floor().max(1.0) as usize).min(count);
+    let rows = count.div_ceil(most);
+    let columns = count.div_ceil(rows);
+    let cell = width / columns as f32;
+    let cell = if rows == 1 {
+        cell.min(WIDEST_CELL)
+    } else {
+        cell
+    };
+    (columns, cell)
+}
+
 #[cfg_attr(feature = "sismo", sismo::function("kit::color_wheel_swatch_strip"))]
 fn swatch_strip(
     swatches: &[Color],
     selected: Color,
+    width: f32,
     fire: &Callback<Color, ()>,
 ) -> impl IntoElement {
-    let mut row = rect().horizontal().spacing(10.0);
-    for &color in swatches {
-        let cb = fire.clone();
-        let is_selected = color == selected;
-        row = row.child(swatch_dot(color, is_selected, move |()| cb.call(color)));
-    }
-    row
+    let least = if width_class().is_compact() {
+        TOUCH_CELL
+    } else {
+        CELL
+    };
+    let (columns, cell) = swatch_columns(swatches.len(), width, least);
+    rect()
+        .width(Size::px(width))
+        .children(swatches.chunks(columns).map(|row| {
+            rect()
+                .horizontal()
+                .children(row.iter().map(|&color| {
+                    let cb = fire.clone();
+                    rect()
+                        .width(Size::px(cell))
+                        .height(Size::px(least))
+                        .center()
+                        .a11y_role(AccessibilityRole::RadioButton)
+                        .a11y_alt(format!("#{}", format_hex_rgb(color)))
+                        .on_tap(move |_| cb.call(color))
+                        .child(swatch_dot(color, color == selected))
+                        .into_element()
+                }))
+                .into_element()
+        }))
 }
 
-fn swatch_dot<F>(color: Color, selected: bool, handler: F) -> impl IntoElement
-where
-    F: Fn(()) + 'static,
-{
+fn swatch_dot(color: Color, selected: bool) -> Rect {
     let ring = if selected {
         palette().focus
     } else {
         palette().line_strong
     };
     rect()
-        .width(Size::px(30.0))
-        .height(Size::px(30.0))
+        .width(Size::px(DOT))
+        .height(Size::px(DOT))
         .background(color)
-        .with_corner_radius(15.0)
+        .with_corner_radius(DOT / 2.0)
         .border(
             Border::new()
                 .width(if selected { 2.0 } else { 1.0 })
                 .fill(ring),
         )
-        .on_tap(move |_| handler(()))
 }
 
 /// Canonical palette strip reused across folder creation and the brush
@@ -634,7 +681,9 @@ where
     Picker: IntoElement + 'static,
 {
     let mut row = rect()
+        .width(Size::fill())
         .horizontal()
+        .content(Content::wrap_spacing(10.0))
         .spacing(10.0)
         .cross_align(Alignment::Center);
     for &color in &DEFAULT_SWATCHES {
