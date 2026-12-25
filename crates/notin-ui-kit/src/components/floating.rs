@@ -1,8 +1,11 @@
 //! Floating UI that hangs from a point of the window and stays visible.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use freya::prelude::*;
 
-use crate::viewport::{place_popup, safe_frame};
+use crate::viewport::{Held, Side, held_at, safe_frame};
 
 /// Space kept between floating UI and the edges it may not cross.
 const MARGIN: f32 = 8.0;
@@ -19,6 +22,7 @@ pub struct Floating {
     above: bool,
     centered: bool,
     bounds: Option<Area>,
+    clipped: bool,
     child: Element,
 }
 
@@ -29,6 +33,7 @@ impl std::fmt::Debug for Floating {
             .field("above", &self.above)
             .field("centered", &self.centered)
             .field("bounds", &self.bounds)
+            .field("clipped", &self.clipped)
             .finish_non_exhaustive()
     }
 }
@@ -41,6 +46,7 @@ impl Floating {
             above: false,
             centered: false,
             bounds: None,
+            clipped: false,
             child: child.into_element(),
         }
     }
@@ -66,41 +72,61 @@ impl Floating {
         self.bounds = Some(bounds);
         self
     }
+
+    /// Part of what holds it, and cut where that is cut, instead of over
+    /// the whole window.
+    #[must_use]
+    pub const fn clipped(mut self) -> Self {
+        self.clipped = true;
+        self
+    }
 }
 
 impl Component for Floating {
     #[cfg_attr(feature = "sismo", sismo::function("kit::floating"))]
     fn render(&self) -> impl IntoElement {
-        let mut size = use_state(Area::default);
+        let mut size = use_state(Size2D::default);
+        let kept = use_hook(|| Rc::new(Cell::new(None::<Side>)));
         let frame = safe_frame();
+        // Nothing of the region left on screen: the screen itself.
         let bounds = self
             .bounds
             .and_then(|bounds| bounds.intersection(&frame))
             .unwrap_or(frame);
-        let measured = *size.read();
-        let anchor = if self.centered {
-            Area::new(
-                (
-                    self.anchor.center().x - measured.width() / 2.0,
-                    self.anchor.min_y(),
-                )
-                    .into(),
-                self.anchor.size,
-            )
-        } else {
-            self.anchor
-        };
-        let (left, top) = place_popup(
+        let size_now = *size.read();
+        let measured = size_now.width > 0.0 && size_now.height > 0.0;
+        let anchor = self.anchor;
+        let side = Side::keep(
+            kept.get(),
             anchor,
-            (measured.width(), measured.height()),
+            size_now.height,
             self.above,
             bounds,
             MARGIN,
         );
-        rect()
-            .position(Position::new_global().left(left).top(top))
-            .layer(Layer::Overlay)
-            .on_sized(move |e: Event<SizedEventData>| size.set_if_modified(e.area))
-            .child(self.child.clone())
+        if measured {
+            kept.set(Some(side));
+        }
+        let x = if self.centered {
+            Held::centered(anchor.center().x, size_now.width, bounds, MARGIN)
+        } else {
+            Held::horizontal(anchor.min_x(), size_now.width, bounds, MARGIN)
+        };
+        let y = Held::vertical(anchor, size_now.height, side.over, bounds, MARGIN);
+        held_at(
+            x,
+            y,
+            rect()
+                .on_sized(move |e: Event<SizedEventData>| size.set_if_modified(e.area.size))
+                .child(self.child.clone()),
+        )
+        // An overlay is out of reach of every clip around it.
+        .layer(if self.clipped {
+            Layer::Relative(1)
+        } else {
+            Layer::Overlay
+        })
+        // Its place depends on its size: not seen until that is known.
+        .opacity(if measured { 1.0 } else { 0.0 })
     }
 }

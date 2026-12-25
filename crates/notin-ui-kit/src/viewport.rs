@@ -6,7 +6,7 @@
 //! "anchor below" placement (fine for small windows / desktop but
 //! can clip on mobile when the trigger sits near the bottom edge).
 
-use freya::prelude::{Area, Platform, State, try_consume_context};
+use freya::prelude::*;
 
 use crate::modal::ModalChrome;
 
@@ -186,11 +186,16 @@ pub fn safe_frame() -> Area {
         .inside(window)
 }
 
+/// Between a popup and its trigger.
+const GAP: f32 = 8.0;
+
 /// Where a popup sized `size` goes for a trigger at `anchor`, as its
 /// `(left, top)`.
 ///
-/// Under the trigger (over it when `above` is preferred), flipped to the other side when it does not fit, and always inside
-/// `bounds` less `margin`. A popup larger than `bounds` starts at its top.
+/// Under the trigger (over it when `above` is preferred), flipped to the
+/// other side when it does not fit, and always inside `bounds` less
+/// `margin`, wherever the trigger is. A popup larger than `bounds` starts
+/// at its top.
 #[must_use]
 pub fn place_popup(
     anchor: Area,
@@ -199,21 +204,172 @@ pub fn place_popup(
     bounds: Area,
     margin: f32,
 ) -> (f32, f32) {
-    const GAP: f32 = 8.0;
-    let (width, height) = size;
-    let (min_top, max_bottom) = (bounds.min_y() + margin, bounds.max_y() - margin);
-    let below = anchor.max_y() + GAP;
-    let over = anchor.min_y() - GAP - height;
-    let fits_below = below + height <= max_bottom;
-    let fits_over = over >= min_top;
-    let top = match (above, fits_below, fits_over) {
-        (false, true, _) | (true, true, false) => below,
-        (true, _, true) | (false, false, true) => over,
-        (_, false, false) => (max_bottom - height).max(min_top),
+    let over = opens_over(anchor, size.1, above, bounds, margin);
+    let y = Held::vertical(anchor, size.1, over, bounds, margin);
+    let x = Held::horizontal(anchor.min_x(), size.0, bounds, margin);
+    (x.start(size.0), y.start(size.1))
+}
+
+/// Whether a popup `height` tall opens over its trigger: on the side it
+/// prefers when it fits there, else on the other one, else where there is
+/// more room.
+#[must_use]
+pub(crate) fn opens_over(
+    anchor: Area,
+    height: f32,
+    above: bool,
+    bounds: Area,
+    margin: f32,
+) -> bool {
+    let (over, under) = rooms(anchor, bounds, margin);
+    match (above, over >= height, under >= height) {
+        (true, true, _) | (false, true, false) => true,
+        (_, _, true) => false,
+        (_, false, false) => over > under,
+    }
+}
+
+/// Room over and under `anchor` inside `bounds`. None on a side whose
+/// edge of the trigger is itself out of `bounds`.
+pub(crate) fn rooms(anchor: Area, bounds: Area, margin: f32) -> (f32, f32) {
+    let (min, max) = (bounds.min_y() + margin, bounds.max_y() - margin);
+    let (over, under) = (anchor.min_y() - GAP, anchor.max_y() + GAP);
+    (
+        if over > max {
+            0.0
+        } else {
+            (over - min).max(0.0)
+        },
+        if under < min {
+            0.0
+        } else {
+            (max - under).max(0.0)
+        },
+    )
+}
+
+/// The point of a popup that stays put while its size changes, on one
+/// axis. Laying the popup out from it, and not from a corner worked out
+/// from the last size, is what keeps a popup that grows from being drawn
+/// out of place first and moved after.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Held {
+    /// Its top or left edge.
+    Start(f32),
+    /// Its middle.
+    Middle(f32),
+    /// Its bottom or right edge.
+    End(f32),
+}
+
+impl Held {
+    /// Up and down, for a popup `height` tall `over` or under `anchor`.
+    pub(crate) fn vertical(
+        anchor: Area,
+        height: f32,
+        over: bool,
+        bounds: Area,
+        margin: f32,
+    ) -> Self {
+        let wanted = if over {
+            Self::End(anchor.min_y() - GAP)
+        } else {
+            Self::Start(anchor.max_y() + GAP)
+        };
+        wanted.inside(height, bounds.min_y() + margin, bounds.max_y() - margin)
+    }
+
+    /// Sideways, for a popup `width` wide that lines up with `left`.
+    pub(crate) fn horizontal(left: f32, width: f32, bounds: Area, margin: f32) -> Self {
+        Self::Start(left).inside(width, bounds.min_x() + margin, bounds.max_x() - margin)
+    }
+
+    /// Sideways, for a popup `width` wide centred on `middle`.
+    pub(crate) fn centered(middle: f32, width: f32, bounds: Area, margin: f32) -> Self {
+        Self::Middle(middle).inside(width, bounds.min_x() + margin, bounds.max_x() - margin)
+    }
+
+    /// Hold on to the edge of `min..max` that something `size` long would
+    /// cross; to the first one when it crosses both.
+    fn inside(self, size: f32, min: f32, max: f32) -> Self {
+        let start = self.start(size);
+        if start < min || size > max - min {
+            Self::Start(min)
+        } else if start + size > max {
+            Self::End(max)
+        } else {
+            self
+        }
+    }
+
+    /// Where something `size` long starts.
+    pub(crate) fn start(self, size: f32) -> f32 {
+        match self {
+            Self::Start(at) => at,
+            Self::Middle(at) => at - size / 2.0,
+            Self::End(at) => at - size,
+        }
+    }
+}
+
+/// `child` laid out from what holds it on each axis, in the window.
+///
+/// Around it goes a box as wide as twice the window, which lets presses
+/// through: only that centres a child of any width.
+pub(crate) fn held_at(x: Held, y: Held, child: Rect) -> Rect {
+    let window = *Platform::get().current_window().root_size.read();
+    let position = match y {
+        Held::Start(at) | Held::Middle(at) => Position::new_global().top(at),
+        Held::End(at) => Position::new_global().bottom(window.height - at),
     };
-    let min_left = bounds.min_x() + margin;
-    let max_left = (bounds.max_x() - width - margin).max(min_left);
-    (anchor.min_x().clamp(min_left, max_left), top)
+    match x {
+        Held::Start(at) => child.position(position.left(at)),
+        Held::End(at) => child.position(position.right(window.width - at)),
+        Held::Middle(at) => rect()
+            .position(position.left(at - window.width))
+            .width(Size::px(2.0 * window.width))
+            .cross_align(Alignment::Center)
+            .child(child),
+    }
+}
+
+/// Which side of its trigger a popup opened on, kept while neither the
+/// trigger nor the space around it changes: growing must not send it to
+/// the other side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Side {
+    anchor: Area,
+    bounds: Area,
+    pub(crate) over: bool,
+    /// Whether it fitted there.
+    pub(crate) fits: bool,
+}
+
+impl Side {
+    /// The side for a popup now `height` tall.
+    pub(crate) fn keep(
+        before: Option<Self>,
+        anchor: Area,
+        height: f32,
+        above: bool,
+        bounds: Area,
+        margin: f32,
+    ) -> Self {
+        if let Some(before) = before
+            && before.anchor == anchor
+            && before.bounds == bounds
+        {
+            return before;
+        }
+        let over = opens_over(anchor, height, above, bounds, margin);
+        let (room_over, room_under) = rooms(anchor, bounds, margin);
+        Self {
+            anchor,
+            bounds,
+            over,
+            fits: height <= if over { room_over } else { room_under },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -273,5 +429,41 @@ mod tests {
         }
         .inside(area(0.0, 0.0, 800.0, 1000.0));
         assert_eq!(inside, area(10.0, 24.0, 790.0, 676.0));
+    }
+
+    #[test]
+    fn a_popup_stays_inside_when_its_trigger_leaves() {
+        let bounds = area(100.0, 100.0, 600.0, 400.0);
+        for (x, y) in [
+            (300.0, -400.0),
+            (300.0, 60.0),
+            (300.0, 480.0),
+            (300.0, 900.0),
+            (-500.0, 300.0),
+            (900.0, 300.0),
+        ] {
+            for above in [false, true] {
+                let (left, top) =
+                    place_popup(area(x, y, 80.0, 30.0), (200.0, 50.0), above, bounds, 8.0);
+                assert!((108.0..=492.0).contains(&left), "{x},{y}: left {left}");
+                assert!((108.0..=442.0).contains(&top), "{x},{y}: top {top}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_grows_keeps_the_edge_next_to_its_trigger() {
+        let bounds = area(0.0, 0.0, 800.0, 600.0);
+        let anchor = area(300.0, 500.0, 40.0, 30.0);
+        let side = Side::keep(None, anchor, 100.0, false, bounds, 8.0);
+        assert!(side.over && side.fits);
+        for height in [100.0, 250.0, 480.0] {
+            let side = Side::keep(Some(side), anchor, height, false, bounds, 8.0);
+            let held = Held::vertical(anchor, height, side.over, bounds, 8.0);
+            assert_eq!(held, Held::End(492.0));
+        }
+        // Another trigger may open on the other side.
+        let moved = area(300.0, 40.0, 40.0, 30.0);
+        assert!(!Side::keep(Some(side), moved, 100.0, false, bounds, 8.0).over);
     }
 }

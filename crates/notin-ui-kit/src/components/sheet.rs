@@ -5,6 +5,8 @@
 //! it; on phones it becomes a bottom sheet with the same content.
 
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use freya::prelude::*;
 
@@ -18,7 +20,7 @@ use super::sheet_drag::{SheetContent, SheetDrag};
 use crate::modal::{Modal, ModalController};
 use crate::theme::palette;
 use crate::tokens::{radius, size, text};
-use crate::viewport::{place_popup, safe_frame};
+use crate::viewport::{Held, Side, held_at, rooms, safe_frame};
 use crate::width::{WidthClass, width_class};
 
 /// A dialog body: header, scrollable content and a footer that stays
@@ -478,7 +480,7 @@ impl Popover {
         self
     }
 
-    /// Height used to decide whether the preferred side fits.
+    /// Height to lay the body out with until it is measured.
     #[must_use]
     pub const fn estimated_height(mut self, height: f32) -> Self {
         self.estimated_height = height;
@@ -525,64 +527,88 @@ impl Component for PopoverCard {
     fn render(&self) -> impl IntoElement {
         /// Space kept between the card and the edges it may not cross.
         const MARGIN: f32 = 12.0;
+        /// Room a growing card needs to scroll in place.
+        const COMFORTABLE: f32 = 320.0;
         let p = palette();
         let pop = &self.popover;
-        let mut measured = use_state(|| 0.0_f32);
         let mut content_height = use_state(|| 0.0_f32);
+        let kept = use_hook(|| Rc::new(Cell::new(None::<Side>)));
         // The card stays where it can be seen: off the system bars and
         // the keyboard, inside the window.
         let frame = safe_frame();
         let width = pop
             .width
             .min(2.0f32.mul_add(-MARGIN, frame.width()).max(0.0));
-        let max_height = 2.0f32.mul_add(-MARGIN, frame.height()).max(120.0);
-        let height = match *measured.read() {
-            measured if measured > 0.0 => measured,
-            _ => pop.estimated_height,
+        let tallest = 2.0f32.mul_add(-MARGIN, frame.height()).max(120.0);
+        // The card is as tall as its content: working out the place from it
+        // moves and resizes the card in the same frame.
+        let content = *content_height.read();
+        let measured = content > 0.0;
+        let height = if measured {
+            content
+        } else {
+            pop.estimated_height
         }
-        .min(max_height);
+        .min(tallest);
         let anchor = pop.anchor;
+        let side = Side::keep(
+            kept.get(),
+            anchor,
+            height,
+            pop.side == PopoverSide::Above,
+            frame,
+            MARGIN,
+        );
+        if measured {
+            kept.set(Some(side));
+        }
+        // A card that fitted beside its trigger scrolls rather than cover
+        // it when it grows, while there is room to read it.
+        let (over, under) = rooms(anchor, frame, MARGIN);
+        let room = if side.over { over } else { under };
+        let max_height = if side.fits && room >= COMFORTABLE.min(tallest) {
+            room
+        } else {
+            tallest
+        };
         let lined_up = match pop.align {
             PopoverAlign::Start => anchor.min_x(),
             PopoverAlign::Center => anchor.center().x - width / 2.0,
             PopoverAlign::End => anchor.max_x() - width,
         };
-        let (left, top) = place_popup(
-            Area::new((lined_up, anchor.min_y()).into(), anchor.size),
-            (width, height),
-            pop.side == PopoverSide::Above,
-            frame,
-            MARGIN,
-        );
-        rect()
-            .position(Position::new_absolute().top(top).left(left))
-            .width(Size::px(width))
-            .background(p.s2)
-            .border(
-                Border::new()
-                    .fill(p.line_strong)
-                    .width(1.0)
-                    .alignment(BorderAlignment::Inner),
-            )
-            .corner_radius(radius::LG)
-            .shadow(Shadow::new().y(8.0).blur(24.0).color(p.shadow))
-            .overflow(Overflow::Clip)
-            .a11y_role(AccessibilityRole::Dialog)
-            .on_sized(move |e: Event<SizedEventData>| measured.set_if_modified(e.area.height()))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(scroll_height(*content_height.read(), max_height))
-                    .max_height(Size::px(max_height))
-                    .child(ScrollContent::new(
-                        rect()
-                            .width(Size::fill())
-                            .on_sized(move |e: Event<SizedEventData>| {
-                                content_height.set_if_modified(e.area.height());
-                            })
-                            .child(pop.body.clone()),
-                    )),
-            )
+        held_at(
+            Held::horizontal(lined_up, width, frame, MARGIN),
+            Held::vertical(anchor, height.min(max_height), side.over, frame, MARGIN),
+            rect()
+                .width(Size::px(width))
+                .background(p.s2)
+                .border(
+                    Border::new()
+                        .fill(p.line_strong)
+                        .width(1.0)
+                        .alignment(BorderAlignment::Inner),
+                )
+                .corner_radius(radius::LG)
+                .shadow(Shadow::new().y(8.0).blur(24.0).color(p.shadow))
+                .overflow(Overflow::Clip)
+                .a11y_role(AccessibilityRole::Dialog)
+                .child(
+                    ScrollView::new()
+                        .width(Size::fill())
+                        .height(scroll_height(content, max_height))
+                        .max_height(Size::px(max_height))
+                        .child(ScrollContent::new(
+                            rect()
+                                .width(Size::fill())
+                                .on_sized(move |e: Event<SizedEventData>| {
+                                    content_height.set_if_modified(e.area.height());
+                                })
+                                .child(pop.body.clone()),
+                        )),
+                ),
+        )
+        // Its place depends on its height: not seen until that is known.
+        .opacity(if measured { 1.0 } else { 0.0 })
     }
 }
 
