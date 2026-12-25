@@ -42,6 +42,7 @@ impl BrushPopover {
             .estimated_height(match tool {
                 Tool::Write => 420.0,
                 Tool::Shape => 290.0,
+                Tool::Highlighter => 305.0,
                 _ => 230.0,
             })
             .sheet_title(tool.label())
@@ -369,9 +370,21 @@ impl BrushPopover {
                     },
                 ))
             }
-            (Tool::Highlighter, BrushConfig::Highlighter { tip, .. }) => {
+            (Tool::Highlighter, BrushConfig::Highlighter { tip, straight }) => {
                 let bevel = matches!(tip, HighlighterTip::Bevel { .. });
-                Some(choice(
+                let line = {
+                    let board = Arc::clone(&board);
+                    choice(
+                        tr!("ink-line"),
+                        [tr!("ink-line-hand"), tr!("ink-line-straight")],
+                        usize::from(straight),
+                        move |i| {
+                            lock(&board).set_highlights_straight(i == 1);
+                            bump();
+                        },
+                    )
+                };
+                let tip = choice(
                     tr!("ink-tip"),
                     [tr!("ink-tip-round"), tr!("ink-tip-bevel")],
                     usize::from(bevel),
@@ -387,7 +400,15 @@ impl BrushPopover {
                         });
                         bump();
                     },
-                ))
+                );
+                Some(
+                    rect()
+                        .width(Size::fill())
+                        .spacing(16.0)
+                        .child(line)
+                        .child(tip)
+                        .into_element(),
+                )
             }
             (Tool::Eraser, BrushConfig::Eraser { mode, .. }) => {
                 let stroke = usize::from(mode == EraserMode::Stroke);

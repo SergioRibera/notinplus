@@ -108,12 +108,15 @@ impl std::fmt::Debug for AnchorSourceCtx {
 fn spawn_prefs_worker(board: Arc<Mutex<Board>>, rx: flume::Receiver<()>) {
     use crate::persist::Persisted as _;
 
-    let mut saved_colors = lock(&board).tool_colors().clone();
+    let (mut saved_colors, mut saved_straight) = {
+        let guard = lock(&board);
+        (guard.tool_colors().clone(), guard.highlights_straight())
+    };
     spawn(traced!("task::app::prefs_worker", async move {
         while rx.recv_async().await.is_ok() {
             while rx.try_recv().is_ok() {}
             sismo::scope!("app::save_prefs");
-            let (snapshot, colors) = {
+            let (snapshot, colors, straight) = {
                 let g = lock(&board);
                 let own = g.own_tool();
                 let snapshot = prefs::Prefs {
@@ -123,7 +126,7 @@ fn spawn_prefs_worker(board: Arc<Mutex<Board>>, rx: flume::Receiver<()>) {
                     input_mode_pan: matches!(own.mode, InputMode::Pan),
                     style: g.style_profile().clone(),
                 };
-                (snapshot, g.tool_colors().clone())
+                (snapshot, g.tool_colors().clone(), g.highlights_straight())
             };
             if let Err(err) = prefs::save_prefs(&snapshot) {
                 tracing::error!("save_prefs: {err}");
@@ -135,6 +138,12 @@ fn spawn_prefs_worker(board: Arc<Mutex<Board>>, rx: flume::Receiver<()>) {
                 match record.save() {
                     Ok(()) => saved_colors = colors,
                     Err(err) => tracing::error!("save tool colours: {err}"),
+                }
+            }
+            if straight != saved_straight {
+                match (prefs::HighlighterLine { straight }).save() {
+                    Ok(()) => saved_straight = straight,
+                    Err(err) => tracing::error!("save highlighter line: {err}"),
                 }
             }
             // The writing style follows the person to their other devices.
@@ -661,6 +670,9 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
             g.set_size_scale(*kind, *scale);
         }
         g.set_tool_colors(<prefs::ToolColors as crate::persist::Persisted>::load().colors);
+        g.set_highlights_straight(
+            <prefs::HighlighterLine as crate::persist::Persisted>::load().straight,
+        );
         if let Some(preset) = saved.current_preset {
             g.set_current_preset(preset);
         }

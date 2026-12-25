@@ -806,6 +806,30 @@ impl Board {
         self.notify();
     }
 
+    /// Whether the highlighter leaves a line from where it goes down to
+    /// where it lifts, whatever the hand does in between.
+    #[must_use]
+    pub fn highlights_straight(&self) -> bool {
+        matches!(
+            self.brush_config(BrushKind::Highlighter),
+            BrushConfig::Highlighter { straight: true, .. }
+        )
+    }
+
+    /// Have the highlighter draw straight lines, or follow the hand. It
+    /// stays that way for the next canvas.
+    pub fn set_highlights_straight(&mut self, on: bool) {
+        let mut config = self.brush_config(BrushKind::Highlighter);
+        if let BrushConfig::Highlighter { straight, .. } = &mut config
+            && *straight != on
+        {
+            *straight = on;
+            self.brush_configs.insert(BrushKind::Highlighter, config);
+            self.notify();
+            self.ping_prefs();
+        }
+    }
+
     /// Read the popup config for `kind`, falling back to
     /// [`BrushConfig::default_for`] when unset.
     #[must_use]

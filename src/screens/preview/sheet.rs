@@ -84,6 +84,7 @@ fn runner(size: (f32, f32)) -> (TestingRunner, Arc<Mutex<Board>>) {
         // Whatever tool another test left as the last one used.
         let mut board = lock(&board);
         board.set_tool_colors([]);
+        board.set_highlights_straight(false);
         board.choose_preset(BrushPreset::pen());
         board.set_current_color(BrushPreset::pen().color);
     }
@@ -374,6 +375,77 @@ fn copies_go_through_the_clipboard_to_another_canvas() {
         crate::ink::clipboard::system::text().as_deref(),
         Some("Caldera")
     );
+}
+
+/// Draw from side to side with a hand that shakes.
+fn shaky(runner: &mut TestingRunner, y: f64) {
+    runner.press_cursor((300.0, y));
+    for step in 1..=10 {
+        let up = if step % 2 == 0 { 14.0 } else { -14.0 };
+        runner.move_cursor((f64::from(step).mul_add(30.0, 300.0), y + up));
+    }
+    runner.move_cursor((620.0, y));
+    runner.release_cursor((620.0, y));
+    settle(runner);
+}
+
+/// How many points the last stroke has, and how far it strays from `y`.
+fn last_line(board: &Arc<Mutex<Board>>, y: f32) -> (usize, f32) {
+    let board = lock(board);
+    let stroke = board.doc().strokes().last().expect("drawn");
+    let (_, top) = board.viewport().screen_to_world(0.0, y);
+    let strays = stroke
+        .points
+        .iter()
+        .map(|point| (point.y - top).abs())
+        .fold(0.0, f32::max);
+    (stroke.points.len(), strays)
+}
+
+#[test]
+fn the_highlighter_draws_straight_when_asked_and_stays_that_way() {
+    for (size, name) in [
+        (DESKTOP, "desktop"),
+        ((820.0, 1180.0), "tablet"),
+        ((390.0, 844.0), "phone"),
+    ] {
+        let (mut runner, board) = runner(size);
+        lock(&board).choose_preset(BrushPreset::highlighter());
+        settle(&mut runner);
+        press(&mut runner, &tr!("ink-tool-highlighter"));
+        press(&mut runner, &tr!("ink-line-straight"));
+        for _ in 0..10 {
+            settle(&mut runner);
+        }
+        runner.render_to_file(out(&format!("canvas-highlighter-{name}")));
+        assert!(lock(&board).highlights_straight());
+        named_key(&mut runner, NamedKey::Escape);
+        if name != "desktop" {
+            continue;
+        }
+        shaky(&mut runner, 300.0);
+        let (points, strays) = last_line(&board, 300.0);
+        assert_eq!(points, 2);
+        assert!(strays < 1.0, "{strays}");
+        runner.render_to_file(out("canvas-highlighter-line"));
+
+        // Closing the canvas forgets nothing.
+        close(&mut runner);
+        drop(board);
+        runner.run_in(|| {
+            let mut open = OPEN.get().expect("mounted");
+            open.set(true);
+        });
+        settle(&mut runner);
+        let board = crate::active_boards::get(MOUNT.get().expect("mounted")).expect("its board");
+        assert!(lock(&board).highlights_straight(), "the next canvas too");
+        press(&mut runner, &tr!("ink-tool-highlighter"));
+        press(&mut runner, &tr!("ink-line-hand"));
+        named_key(&mut runner, NamedKey::Escape);
+        shaky(&mut runner, 500.0);
+        let (points, strays) = last_line(&board, 500.0);
+        assert!(points > 5 && strays > 10.0, "{points} {strays}");
+    }
 }
 
 #[test]

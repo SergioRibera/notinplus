@@ -70,6 +70,19 @@ impl Persisted for ToolColors {
     const FILE: &'static str = "tool-colors.v1.bin";
 }
 
+/// How the highlighter draws. A record of its own, for the same reason as
+/// [`ToolColors`].
+#[istmo::message]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HighlighterLine {
+    /// A straight line between where it goes down and where it lifts.
+    pub straight: bool,
+}
+
+impl Persisted for HighlighterLine {
+    const FILE: &'static str = "highlighter-line.v1.bin";
+}
+
 impl Prefs {
     #[must_use]
     pub const fn input_mode(&self) -> InputMode {
@@ -236,6 +249,11 @@ mod tests {
             colors
         );
         assert_ne!(Prefs::FILE, ToolColors::FILE);
+        assert_ne!(Prefs::FILE, HighlighterLine::FILE);
+        assert!(
+            !HighlighterLine::default().straight,
+            "without a record it follows the hand"
+        );
     }
 
     #[test]
