@@ -5,7 +5,7 @@ mod actions;
 mod clip;
 mod reshape;
 
-pub use clip::Clip;
+pub use clip::{Clip, Holds};
 
 use std::time::{Duration, Instant};
 

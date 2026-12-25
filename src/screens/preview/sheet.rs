@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 use freya_testing::prelude::*;
+use notin_i18n::tr;
 
 use super::{demo, out, sandbox, shell_with};
 use crate::app::{CanvasMount, CanvasPane};
@@ -217,6 +218,15 @@ fn wait_for(runner: &mut TestingRunner, name: &str) -> Option<(f64, f64)> {
     None
 }
 
+fn wait_until(runner: &mut TestingRunner, done: impl Fn(&TestingRunner) -> bool) {
+    let since = std::time::Instant::now();
+    while !done(runner) {
+        assert!(since.elapsed() < Duration::from_secs(20), "it never came");
+        std::thread::sleep(Duration::from_millis(10));
+        settle(runner);
+    }
+}
+
 fn press(runner: &mut TestingRunner, name: &str) {
     let at = wait_for(runner, name);
     runner.click_cursor(at.unwrap_or_else(|| panic!("no {name}")));
@@ -364,6 +374,49 @@ fn copies_go_through_the_clipboard_to_another_canvas() {
         crate::ink::clipboard::system::text().as_deref(),
         Some("Caldera")
     );
+}
+
+#[test]
+fn copying_and_cutting_say_so_once_and_only_when_something_was_taken() {
+    let (mut runner, board) = runner(DESKTOP);
+    drag(&mut runner, (300.0, 300.0), (500.0, 360.0));
+    letter(&mut runner, "v", Modifiers::default());
+    let said = |runner: &TestingRunner, text: &str| {
+        runner
+            .find_many(|_, element| {
+                Label::try_downcast(element)
+                    .filter(|label| label.text == *text)
+                    .map(|_| ())
+            })
+            .len()
+    };
+    letter(&mut runner, "c", Modifiers::CONTROL);
+    letter(&mut runner, "x", Modifiers::CONTROL);
+    assert_eq!(said(&runner, &tr!("ink-copied-drawing")), 0);
+    assert_eq!(said(&runner, &tr!("ink-cut-drawing")), 0);
+
+    letter(&mut runner, "a", Modifiers::CONTROL);
+    letter(&mut runner, "c", Modifiers::CONTROL);
+    assert_eq!(said(&runner, &tr!("ink-copied-drawing")), 1, "the keyboard");
+    runner.render_to_file(out("canvas-copied"));
+    letter(&mut runner, "c", Modifiers::CONTROL);
+    press(&mut runner, "Copy");
+    // The ones before are on their way out.
+    wait_until(&mut runner, |runner| {
+        said(runner, &tr!("ink-copied-drawing")) == 1
+    });
+    press(&mut runner, "More");
+    press(&mut runner, "Cut");
+    assert_eq!(strokes(&board), 0);
+    assert_eq!(said(&runner, &tr!("ink-cut-drawing")), 1, "the menu");
+    wait_until(&mut runner, |runner| {
+        said(runner, &tr!("ink-copied-drawing")) == 0
+    });
+
+    lock(&board).paste_text("Caldera", (300.0, 300.0));
+    settle(&mut runner);
+    letter(&mut runner, "c", Modifiers::CONTROL);
+    assert_eq!(said(&runner, &tr!("ink-copied-texts", "n" => 1)), 1);
 }
 
 #[test]

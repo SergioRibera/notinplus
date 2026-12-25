@@ -69,6 +69,26 @@ ink-type = Tipo
 ink-color-more = Más colores
 ink-copy = Copiar
 ink-cut = Cortar
+ink-copied-drawing = Dibujo copiado
+ink-copied-texts = { $n ->
+    [one] Texto copiado
+   *[other] { $n } textos copiados
+}
+ink-copied-pictures = { $n ->
+    [one] Imagen copiada
+   *[other] { $n } imágenes copiadas
+}
+ink-copied-mixed = Selección copiada
+ink-cut-drawing = Dibujo cortado
+ink-cut-texts = { $n ->
+    [one] Texto cortado
+   *[other] { $n } textos cortados
+}
+ink-cut-pictures = { $n ->
+    [one] Imagen cortada
+   *[other] { $n } imágenes cortadas
+}
+ink-cut-mixed = Selección cortada
 ink-paste = Pegar
 ink-duplicate = Duplicar
 ink-delete = Borrar

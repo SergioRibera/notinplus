@@ -26,7 +26,27 @@ pub struct Clip {
     bounds: Bounds,
 }
 
+/// What a [`Clip`] is made of, for telling the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// Only ink. How many strokes it takes says nothing to who drew it.
+    Drawing,
+    Texts(usize),
+    Pictures(usize),
+    Mixed,
+}
+
 impl Clip {
+    #[must_use]
+    pub const fn holds(&self) -> Holds {
+        match (self.strokes.len(), self.texts.len(), self.images.len()) {
+            (_, 0, 0) => Holds::Drawing,
+            (0, texts, 0) => Holds::Texts(texts),
+            (0, 0, pictures) => Holds::Pictures(pictures),
+            _ => Holds::Mixed,
+        }
+    }
+
     /// Files of the pictures in it, inside the `assets/` of their document.
     pub fn assets(&self) -> impl Iterator<Item = &str> {
         self.images.iter().map(|image| image.asset.as_str())

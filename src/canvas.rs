@@ -71,7 +71,7 @@ pub use find::Found;
 pub use hand::OwnTool;
 pub use place::{Ask, Picked, PlaceFace};
 pub use press::{HeldTool, Pointer, Refusal, RefusedBy};
-pub use select::{Bounds, Clip, Selection};
+pub use select::{Bounds, Clip, Holds, Selection};
 mod image;
 mod links;
 mod text;

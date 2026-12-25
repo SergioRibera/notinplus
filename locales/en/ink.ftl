@@ -70,6 +70,26 @@ ink-type = Type
 ink-color-more = More colors
 ink-copy = Copy
 ink-cut = Cut
+ink-copied-drawing = Drawing copied
+ink-copied-texts = { $n ->
+    [one] Text copied
+   *[other] { $n } texts copied
+}
+ink-copied-pictures = { $n ->
+    [one] Image copied
+   *[other] { $n } images copied
+}
+ink-copied-mixed = Selection copied
+ink-cut-drawing = Drawing cut
+ink-cut-texts = { $n ->
+    [one] Text cut
+   *[other] { $n } texts cut
+}
+ink-cut-pictures = { $n ->
+    [one] Image cut
+   *[other] { $n } images cut
+}
+ink-cut-mixed = Selection cut
 ink-paste = Paste
 ink-duplicate = Duplicate
 ink-delete = Delete

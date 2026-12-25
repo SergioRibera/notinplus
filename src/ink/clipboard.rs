@@ -1,13 +1,15 @@
 //! Copying what is selected on a canvas and pasting it there, on another
 //! one or, as text, anywhere else.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use freya::prelude::*;
+use notin_i18n::tr;
+use notin_ui_kit::{Toast, ToastId, ToastTone, Toasts};
 
-use crate::canvas::{Board, Clip, lock};
+use crate::canvas::{Board, Clip, Holds, lock};
 use crate::editor::images::ItemImages;
 use crate::library::ItemId;
 
@@ -64,14 +66,36 @@ fn system_text() -> Option<String> {
     system::text().filter(|text| !text.is_empty())
 }
 
-/// Copy the selection; its texts also reach other apps. `false` when
-/// nothing is selected.
+/// Copy the selection and say so; its texts also reach other apps.
+/// Nothing selected, nothing said.
 #[sismo::function("ink::copy")]
-pub(super) fn copy(board: &Arc<Mutex<Board>>, item: Option<ItemId>) -> bool {
-    let clip = lock(board).copy_selection();
-    let Some(clip) = clip else {
-        return false;
-    };
+pub(super) fn copy(board: &Arc<Mutex<Board>>, item: Option<ItemId>) {
+    if let Some(held) = take(board, item) {
+        say(match held {
+            Holds::Drawing => tr!("ink-copied-drawing"),
+            Holds::Texts(n) => tr!("ink-copied-texts", "n" => n),
+            Holds::Pictures(n) => tr!("ink-copied-pictures", "n" => n),
+            Holds::Mixed => tr!("ink-copied-mixed"),
+        });
+    }
+}
+
+/// Show `what` happened, in the place of the notice before it.
+fn say(what: String) {
+    thread_local! {
+        static LAST: Cell<Option<ToastId>> = const { Cell::new(None) };
+    }
+    let mut toasts = Toasts::get();
+    if let Some(last) = LAST.take() {
+        toasts.dismiss(last);
+    }
+    LAST.set(Some(toasts.show(Toast::new(what).tone(ToastTone::Done))));
+}
+
+/// Keep a copy of the selection; `None` when nothing is selected.
+fn take(board: &Arc<Mutex<Board>>, item: Option<ItemId>) -> Option<Holds> {
+    let clip = lock(board).copy_selection()?;
+    let holds = clip.holds();
     if let Some(text) = clip.text() {
         system::set_text(text);
     }
@@ -81,13 +105,22 @@ pub(super) fn copy(board: &Arc<Mutex<Board>>, item: Option<ItemId>) -> bool {
         system: system_text(),
     };
     COPIED.with_borrow_mut(|slot| *slot = Some(copied));
-    true
+    Some(holds)
 }
 
 #[sismo::function("ink::cut")]
 pub(super) fn cut(board: &Arc<Mutex<Board>>, item: Option<ItemId>) {
-    if !lock(board).is_read_only() && copy(board, item) {
+    if lock(board).is_read_only() {
+        return;
+    }
+    if let Some(held) = take(board, item) {
         lock(board).selection_delete();
+        say(match held {
+            Holds::Drawing => tr!("ink-cut-drawing"),
+            Holds::Texts(n) => tr!("ink-cut-texts", "n" => n),
+            Holds::Pictures(n) => tr!("ink-cut-pictures", "n" => n),
+            Holds::Mixed => tr!("ink-cut-mixed"),
+        });
     }
 }
 
