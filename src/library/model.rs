@@ -1205,7 +1205,10 @@ impl LibraryIndex {
 
 #[cfg(test)]
 mod pane_tests {
-    use super::{MAX_PANE_DEPTH, PaneId, PaneLayout};
+    use super::{
+        ClosedPane, ItemId, MAX_PANE_DEPTH, Pane, PaneId, PaneLayout, PaneTab, SplitOrientation,
+        WorkspaceId,
+    };
 
     /// `splits` splits each nested in the first half of the one before,
     /// written out by hand: encoding that deep would itself recurse.
@@ -1224,6 +1227,36 @@ mod pane_tests {
 
     fn decode(bytes: &[u8]) -> Option<PaneLayout> {
         notin_plugin::decode(bytes).ok()
+    }
+
+    #[test]
+    fn what_closing_took_is_told_apart_from_what_stayed() {
+        let (left, right) = (PaneId([1; 16]), PaneId([2; 16]));
+        let tab = |n: u8| PaneTab::new(ItemId([n; 16]));
+        let layout = |tabs: Vec<PaneTab>| PaneLayout::Split {
+            orientation: SplitOrientation::Horizontal,
+            ratio: 0.5,
+            first: Box::new(PaneLayout::Leaf(Pane {
+                id: left,
+                tabs,
+                ..Pane::default()
+            })),
+            second: Box::new(PaneLayout::leaf(right)),
+        };
+        let mut closed = ClosedPane {
+            workspace: WorkspaceId::default(),
+            pane: left,
+            before: layout(vec![tab(1), tab(2), tab(3)]),
+            after: layout(vec![tab(2)]),
+        };
+        assert_eq!(closed.tabs(), [tab(1), tab(3)]);
+        // The pane went with them.
+        closed.after = PaneLayout::leaf(right);
+        assert_eq!(closed.tabs(), [tab(1), tab(2), tab(3)]);
+
+        assert_eq!(closed.before.next_leaf(left, false), Some(right));
+        assert_eq!(closed.before.next_leaf(left, true), Some(right));
+        assert_eq!(closed.after.next_leaf(right, false), None);
     }
 
     #[test]
