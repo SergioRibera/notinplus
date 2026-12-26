@@ -83,6 +83,9 @@ impl Component for TextBlock {
         let mut long_press = use_state(|| None::<TaskHandle>);
         let scroll_views = use_hook(EnclosingScrollViews::get);
         let mut menu = use_state(|| None::<OpenMenu>);
+        // What the marks painted behind the text cover: a block laid out far
+        // below has no space left to fill, and nothing without a size paints.
+        let mut drawn_height = use_state(|| 0f32);
         // Title of the `<abbr>` last pressed and where, in element coordinates.
         let mut abbreviation = use_state(|| None::<(String, f32, f32)>);
         let ways_shown = use_hook(|| Rc::new(RefCell::new(None::<Ways>)));
@@ -963,6 +966,7 @@ impl Component for TextBlock {
 
         let on_sized = move |event: Event<SizedEventData>| {
             width.set_if_modified(event.area.width());
+            drawn_height.set_if_modified(event.area.height());
             area.set_if_modified(event.area);
         };
 
@@ -1172,7 +1176,7 @@ impl Component for TextBlock {
                 .key(decor_key)
                 .position(Position::new_absolute().top(0.).left(0.))
                 .width(Size::fill())
-                .height(Size::fill())
+                .height(Size::px(*drawn_height.read()))
         });
 
         // The popup is a sibling of the editable area, not a child, so
