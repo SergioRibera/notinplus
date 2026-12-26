@@ -238,6 +238,7 @@ impl PaneHeader {
                         ops,
                     },
                 )
+                .scrolls_sideways()
                 .into_element()
             })
             .collect();

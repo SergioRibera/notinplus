@@ -7,16 +7,20 @@
 //! `Pressing` phase. Same deal in `DropZone`, where the drop fires
 //! only on `on_mouse_up`; touch never triggers it.
 //!
-//! Two surgical changes against the upstream source:
+//! Three surgical changes against the upstream source:
 //!
 //! - `DragZone`: `button() == Some(Left)` → `is_primary()` so both
 //!   left-mouse and any touch start a press.
 //! - `DropZone`: pair `on_mouse_up` with `on_touch_end` so a finger
 //!   lifted over the target also fires the drop.
+//! - `DragZone`: inside a scroll view, a finger going along it scrolls,
+//!   and one going across it drags. Upstream the scroll view takes every
+//!   move of the finger.
 //!
 //! Everything else (API, drag ghost, phases) matches the upstream so
 //! callers swap imports without rewiring.
 
+use freya::components::EnclosingScrollViews;
 use freya::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -25,6 +29,7 @@ enum DragPhase {
     Pressing {
         press_point: CursorPoint,
         offset: CursorPoint,
+        touch: bool,
     },
     Dragging {
         position: CursorPoint,
@@ -51,6 +56,7 @@ pub struct DragZone<T: Clone + 'static + PartialEq> {
     data: T,
     show_while_dragging: bool,
     drag_threshold: f64,
+    scrolls_sideways: bool,
     enabled: bool,
     key: DiffKey,
 }
@@ -80,6 +86,7 @@ impl<T: Clone + PartialEq + 'static> DragZone<T> {
             drag_element: None,
             show_while_dragging: true,
             drag_threshold: 4.0,
+            scrolls_sideways: false,
             enabled: true,
             key: DiffKey::default(),
         }
@@ -103,6 +110,13 @@ impl<T: Clone + PartialEq + 'static> DragZone<T> {
         self
     }
 
+    /// It is in a row that scrolls: a finger going sideways scrolls it.
+    #[must_use]
+    pub const fn scrolls_sideways(mut self) -> Self {
+        self.scrolls_sideways = true;
+        self
+    }
+
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -118,8 +132,12 @@ impl<T: Clone + PartialEq> Component for DragZone<T> {
         let mut drag_element_size = use_state(|| None::<Size2D>);
         let data = self.data.clone();
         let drag_threshold = self.drag_threshold;
+        let scrolls_sideways = self.scrolls_sideways;
 
-        let on_global_pointer_move = move |e: Event<PointerEventData>| match phase() {
+        let scroll_views = use_hook(EnclosingScrollViews::get);
+
+        // Read before the scroll views around take it.
+        let on_pointer_move = move |e: Event<PointerEventData>| match phase() {
             DragPhase::Dragging { offset, .. } => {
                 phase.set(DragPhase::Dragging {
                     position: e.global_location(),
@@ -129,17 +147,28 @@ impl<T: Clone + PartialEq> Component for DragZone<T> {
             DragPhase::Pressing {
                 press_point,
                 offset,
+                touch,
             } => {
                 let current = e.global_location();
                 let dx = current.x - press_point.x;
                 let dy = current.y - press_point.y;
 
                 if dx.hypot(dy) >= drag_threshold {
+                    if touch {
+                        if scrolls_sideways && dx.abs() > dy.abs() {
+                            phase.set(DragPhase::Idle);
+                            return;
+                        }
+                        scroll_views.take_over_drag();
+                    }
                     phase.set(DragPhase::Dragging {
                         position: current,
                         offset,
                     });
                     *drags.write() = Some(data.clone());
+                } else if touch {
+                    // Not known yet: the scroll views wait too.
+                    e.prevent_default();
                 }
             }
             DragPhase::Idle => {}
@@ -155,6 +184,7 @@ impl<T: Clone + PartialEq> Component for DragZone<T> {
             phase.set(DragPhase::Pressing {
                 press_point: e.global_location(),
                 offset: e.element_location(),
+                touch: matches!(e.data(), PointerEventData::Touch(_)),
             });
         };
 
@@ -172,7 +202,7 @@ impl<T: Clone + PartialEq> Component for DragZone<T> {
 
         rect()
             .on_global_pointer_up(on_global_pointer_press)
-            .on_global_pointer_move(on_global_pointer_move)
+            .on_capture_global_pointer_move(on_pointer_move)
             .maybe(self.enabled, |rect| rect.on_pointer_down(on_pointer_down))
             .maybe_child((dragging.zip(self.drag_element.clone())).map(
                 |((position, offset), drag_element)| {
