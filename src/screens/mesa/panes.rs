@@ -288,6 +288,11 @@ impl Component for Leaf {
             |tab| body(tab, &self.ctx.data, slot),
         );
         let dragging = drag.read().is_some();
+        let take = move || {
+            if !focused {
+                ops.focus(pane);
+            }
+        };
         rect()
             .width(Size::fill())
             .height(Size::fill())
@@ -314,11 +319,10 @@ impl Component for Leaf {
                             })
                             .alignment(BorderAlignment::Inner),
                     )
-                    .on_pointer_down(move |_| {
-                        if !focused {
-                            ops.focus(pane);
-                        }
-                    })
+                    // A text being written keeps the pointer event to
+                    // itself, so the pane listens to what it comes from.
+                    .on_mouse_down(move |_| take())
+                    .on_touch_start(move |_| take())
                     .child(PaneHeader {
                         data: Arc::clone(&self.ctx.data),
                         pane: self.pane.clone(),
