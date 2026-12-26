@@ -322,7 +322,7 @@ impl Component for Joining {
         {
             ModalController::get().close();
             if view.desk && !view.docs.is_empty() {
-                open_desk(view.title.clone(), view.docs.clone());
+                open_desk(view.id, view.title.clone(), view.docs.clone());
             } else if let Some(item) = view.docs.first().copied() {
                 crate::flows::open(item);
             }
@@ -388,41 +388,24 @@ impl Component for Joining {
     }
 }
 
-/// A desk shared with this device: a desk of its own with every
-/// document as a tab, then go there.
+/// Go to the desk of `share`; the first time, one with every document as
+/// a tab.
 #[sismo::function("collab::open_desk")]
-fn open_desk(title: String, docs: Vec<crate::library::ItemId>) {
+fn open_desk(share: notin_sync::ShareId, title: String, docs: Vec<crate::library::ItemId>) {
     spawn_in_window(async move {
         let Ok(handle) = crate::library::shared().await else {
             tracing::warn!("shared desk: library unavailable");
             return;
         };
-        let workspace = {
-            let mut lib = handle.lock().await;
-            let workspace = match lib.create_workspace(&title, None).await {
-                Ok(id) => id,
-                Err(err) => {
-                    tracing::warn!("shared desk: create: {err}");
-                    return;
-                }
-            };
-            let pane = lib
-                .workspace(workspace)
-                .and_then(|w| w.layout.leaves().first().map(|p| p.id));
-            if let Some(pane) = pane {
-                for doc in docs {
-                    if let Err(err) = lib
-                        .add_tab(workspace, pane, crate::library::TabTarget::Item(doc))
-                        .await
-                    {
-                        tracing::warn!("shared desk: open {doc}: {err}");
-                    }
-                }
-            }
-            workspace
-        };
-        crate::space::notify_changed();
-        let _ = crate::app::global_router().push(crate::route::Route::Space { id: workspace });
+        let desk = handle
+            .lock()
+            .await
+            .shared_workspace(share, &title, &docs)
+            .await;
+        match desk {
+            Ok(workspace) => crate::space::open_space(workspace),
+            Err(err) => tracing::warn!("shared desk: {err}"),
+        }
     });
 }
 
