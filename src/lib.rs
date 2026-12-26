@@ -48,6 +48,7 @@ pub mod deferred;
 pub mod diagnostics;
 pub mod doc;
 pub mod doc_op;
+mod drafts;
 pub mod drag_out;
 pub mod dropped_files;
 pub mod editor;

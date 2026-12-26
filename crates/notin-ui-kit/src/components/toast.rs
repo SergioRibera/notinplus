@@ -41,7 +41,7 @@ pub enum ToastTone {
 pub struct Toast {
     text: Cow<'static, str>,
     tone: ToastTone,
-    action: Option<(Cow<'static, str>, EventHandler<()>)>,
+    actions: Vec<(Cow<'static, str>, EventHandler<()>)>,
     on_expire: Option<EventHandler<()>>,
     duration: Option<Duration>,
     progress: Option<(f32, Cow<'static, str>, Option<Color>)>,
@@ -61,7 +61,7 @@ impl Toast {
         Self {
             text: text.into(),
             tone: ToastTone::Done,
-            action: None,
+            actions: Vec::new(),
             on_expire: None,
             duration: Some(Duration::from_millis(toast::INFO)),
             progress: None,
@@ -74,15 +74,15 @@ impl Toast {
         self
     }
 
-    /// Add an action button; extends the default duration to the
-    /// undo window.
+    /// Add an action button, after the ones already there; extends the
+    /// default duration to the undo window.
     #[must_use]
     pub fn action(
         mut self,
         label: impl Into<Cow<'static, str>>,
         on_press: impl Into<EventHandler<()>>,
     ) -> Self {
-        self.action = Some((label.into(), on_press.into()));
+        self.actions.push((label.into(), on_press.into()));
         if self.duration == Some(Duration::from_millis(toast::INFO)) {
             self.duration = Some(Duration::from_millis(toast::UNDO));
         }
@@ -233,8 +233,11 @@ impl Toasts {
     }
 
     #[cfg_attr(feature = "sismo", sismo::function("kit::toast_press_action"))]
-    fn press_action(&mut self, id: ToastId) {
-        if let Some((_, handler)) = self.leave(id).and_then(|t| t.action) {
+    fn press_action(&mut self, id: ToastId, index: usize) {
+        if let Some((_, handler)) = self
+            .leave(id)
+            .and_then(|t| t.actions.into_iter().nth(index))
+        {
             handler.call(());
         }
     }
@@ -430,23 +433,36 @@ impl Component for ToastCard {
                         .color(p.inv_text)
                         .max_lines(2),
                 )
-                .maybe_child(toast.action.clone().map(|(action_label, _)| {
-                    rect()
-                        .height(Size::px(34.0))
-                        .padding((0.0, 12.0))
-                        .corner_radius(radius::SM)
-                        .center()
-                        .a11y_role(AccessibilityRole::Button)
-                        .on_tap(move |_| Toasts::get().press_action(id))
-                        .child(
-                            label()
-                                .text(action_label)
-                                .font_size(text::BODY)
-                                .font_weight(FontWeight::SEMI_BOLD)
-                                .color(action_color),
-                        )
-                }))
-                .maybe_child(toast.action.is_none().then(|| rect().width(Size::px(8.0))))
+                .children(
+                    toast
+                        .actions
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (action_label, _))| {
+                            rect()
+                                .key(index)
+                                .height(Size::px(34.0))
+                                .padding((0.0, 12.0))
+                                .corner_radius(radius::SM)
+                                .center()
+                                .a11y_role(AccessibilityRole::Button)
+                                .on_tap(move |_| Toasts::get().press_action(id, index))
+                                .child(
+                                    label()
+                                        .text(action_label.clone())
+                                        .font_size(text::BODY)
+                                        .font_weight(FontWeight::SEMI_BOLD)
+                                        .color(action_color),
+                                )
+                                .into_element()
+                        }),
+                )
+                .maybe_child(
+                    toast
+                        .actions
+                        .is_empty()
+                        .then(|| rect().width(Size::px(8.0))),
+                )
                 .into_element(),
         }
     }

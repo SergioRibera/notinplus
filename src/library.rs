@@ -51,10 +51,10 @@ pub use self::error::{LibraryError, NotFoundKind, Result};
 pub use self::import::{Conflict, ImportPlan, ImportReceipt, Resolution, Review};
 pub use self::links::{Link, LinkIndex, LinkKind};
 pub use self::model::{
-    AnnotationId, BackgroundStyle, DocKind, Folder, FolderId, INDEX_VERSION, Item, ItemId,
-    LibraryIndex, LinkId, Pane, PaneId, PaneLayout, PaneTab, ROOT_FOLDER, Rgba, SHARED_WITH_ME,
-    ScratchId, SplitOrientation, SplitSide, TabTarget, Tag, TagId, Tagging, Trashed, ViewSlot,
-    WORKSPACE_INDEX_VERSION, Workspace, WorkspaceId, WorkspaceIndex,
+    AnnotationId, BackgroundStyle, ClosedPane, DocKind, Folder, FolderId, INDEX_VERSION, Item,
+    ItemId, LibraryIndex, LinkId, Pane, PaneId, PaneLayout, PaneTab, ROOT_FOLDER, Rgba,
+    SHARED_WITH_ME, ScratchId, SplitOrientation, SplitSide, TabTarget, Tag, TagId, Tagging,
+    Trashed, ViewSlot, WORKSPACE_INDEX_VERSION, Workspace, WorkspaceId, WorkspaceIndex,
 };
 pub use self::refs::{RefEntry, RefOrigin};
 #[cfg(test)]
@@ -137,6 +137,7 @@ impl Library {
             },
         };
         lib.ensure_default_workspace().await?;
+        lib.forget_closed_drafts();
         lib.compact_tombstones().await?;
         Ok(lib)
     }
@@ -156,6 +157,54 @@ impl Library {
             tracing::error!("graveyard save: {err}");
         }
         Ok(())
+    }
+
+    /// Drop the scratch canvases whose tab was closed.
+    #[sismo::function("library::forget_closed_drafts")]
+    fn forget_closed_drafts(&self) {
+        let live = self
+            .data
+            .workspaces
+            .workspaces
+            .iter()
+            .flat_map(|w| w.layout.leaves())
+            .flat_map(|pane| &pane.tabs)
+            .filter_map(|tab| match tab.target {
+                TabTarget::Scratch(id) => Some(id),
+                TabTarget::Item(_) | TabTarget::Annotation(_) => None,
+            })
+            .collect();
+        crate::drafts::keep_only(&live);
+    }
+
+    /// The mesa of a share of documents that travel together: the one
+    /// this device already has for it, or a new one with every document
+    /// as a tab.
+    ///
+    /// # Errors
+    /// Runtime / codec / backend failure.
+    #[sismo::function]
+    pub async fn shared_workspace(
+        &mut self,
+        share: notin_sync::ShareId,
+        title: &str,
+        docs: &[ItemId],
+    ) -> Result<WorkspaceId> {
+        // Named after the share, so every device of the user makes the
+        // same one.
+        let id = WorkspaceId(share.0);
+        if self.data.workspaces.workspace(id).is_some() {
+            return Ok(id);
+        }
+        let mut workspace = Workspace::fresh(id, title.trim().to_owned(), None, now_millis());
+        workspace.named = !workspace.name.is_empty();
+        workspace.device = crate::sync::snapshot().device;
+        if let Some(pane) = workspace.layout.leaves_mut().into_iter().next() {
+            pane.tabs = docs.iter().copied().map(PaneTab::new).collect();
+        }
+        self.data.workspaces.workspaces.push(workspace);
+        self.persist_workspaces()?;
+        Ok(id)
     }
 
     /// Guarantee a non-empty [`WorkspaceIndex`]: the switcher assumes
@@ -1125,6 +1174,7 @@ impl Library {
     /// Close the pane with id `target`. The sibling collapses up to
     /// take its place. The last pane in a workspace cannot be closed
     /// through this call — the user deletes the workspace instead.
+    /// [`Self::reopen_workspace_pane`] takes back what it returns.
     ///
     /// # Errors
     /// * [`LibraryError::NotFound`] when the workspace is unknown or
@@ -1134,20 +1184,57 @@ impl Library {
         &mut self,
         workspace: WorkspaceId,
         target: PaneId,
-    ) -> Result<()> {
+    ) -> Result<ClosedPane> {
         let now = now_millis();
         let w = self
             .data
             .workspaces
             .workspace_mut(workspace)
             .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))?;
+        let before = w.layout.clone();
+        let heir = w.layout.neighbour(target);
         if !w.layout.remove_leaf(target) {
             return Err(LibraryError::NotFound(NotFoundKind::Workspace(workspace)));
         }
-        // Focus a surviving leaf — the sibling that absorbed the slot
-        // is the natural follow-up.
         if w.focused_pane == Some(target) {
-            w.focused_pane = w.layout.leaves().first().map(|p| p.id);
+            w.focused_pane = heir;
+        }
+        w.updated_at = now;
+        let closed = ClosedPane {
+            workspace,
+            pane: target,
+            after: w.layout.clone(),
+            before,
+        };
+        self.persist_workspaces()?;
+        Ok(closed)
+    }
+
+    /// Put back a pane that was just closed, where it was. When the mesa
+    /// changed since, its tabs go to the pane in use instead.
+    ///
+    /// # Errors
+    /// [`LibraryError::NotFound`] when the mesa is gone.
+    #[sismo::function]
+    pub async fn reopen_workspace_pane(&mut self, closed: ClosedPane) -> Result<()> {
+        let now = now_millis();
+        let missing = LibraryError::NotFound(NotFoundKind::Workspace(closed.workspace));
+        let Some(w) = self.data.workspaces.workspace_mut(closed.workspace) else {
+            return Err(missing);
+        };
+        if w.layout.same_as(&closed.after) {
+            w.layout = closed.before;
+            w.focused_pane = Some(closed.pane);
+        } else {
+            let tabs = closed
+                .before
+                .find_leaf(closed.pane)
+                .map(|pane| pane.tabs.clone())
+                .unwrap_or_default();
+            let Some(pane) = w.pane_in_use().and_then(|id| w.layout.find_leaf_mut(id)) else {
+                return Err(missing);
+            };
+            pane.tabs.extend(tabs);
         }
         w.updated_at = now;
         self.persist_workspaces()
@@ -1294,7 +1381,6 @@ impl Library {
         pane: PaneId,
         index: usize,
     ) -> Result<()> {
-        let now = now_millis();
         let w = self
             .data
             .workspaces
@@ -1336,6 +1422,9 @@ impl Library {
         {
             return Err(LibraryError::NotFound(NotFoundKind::Workspace(workspace)));
         }
+        if w.focused_pane == pane {
+            return Ok(());
+        }
         w.focused_pane = pane;
         self.persist_view()
     }
@@ -1354,7 +1443,7 @@ impl Library {
             return Err(LibraryError::NotFound(NotFoundKind::Workspace(wid)));
         }
         self.data.workspaces.active = id;
-        self.persist_workspaces()
+        self.persist_view()
     }
 
     /// Remove a workspace. If it was the active one, the active
@@ -1377,7 +1466,7 @@ impl Library {
             self.data.workspaces.active = self.data.workspaces.workspaces.first().map(|w| w.id);
         }
         graveyard::bury(graveyard::Buried::Workspace, id.0, now_millis());
-        self.persist_view()
+        self.persist_workspaces()
     }
 
     // ---------- Bundle import ------------------------------------------
@@ -1421,9 +1510,6 @@ impl Library {
         for item in &bundle.manifest.items {
             let mut i = item.clone();
             if !known_folders.contains(&i.folder) {
-        if w.focused_pane == pane {
-            return Ok(());
-        }
                 i.folder = ROOT_FOLDER;
             }
             drop_undrawable(&mut i.thumbnail);
@@ -1452,6 +1538,7 @@ impl Library {
             }
         }
 
+        let now = now_millis();
         for (id, tags) in &bundle.manifest.item_tags {
             let tags = tags.clone();
             self.data.index.item_tags.insert(
@@ -1516,6 +1603,15 @@ impl Library {
 
     #[sismo::function("library::persist_workspaces")]
     fn persist_workspaces(&self) -> Result<()> {
+        self.persist_view()?;
+        crate::sync::local_changed();
+        Ok(())
+    }
+
+    /// Store the mesas after a change only this device cares about:
+    /// which pane is in use, which tab it shows, which mesa is open.
+    #[sismo::function("library::persist_view")]
+    fn persist_view(&self) -> Result<()> {
         index::store(
             &self.client,
             index::WORKSPACES_KEY,
@@ -1602,15 +1698,6 @@ impl LibraryData {
     }
 
     /// Borrow the raw index — convenient for UIs that render the full
-        self.persist_view()?;
-        crate::sync::local_changed();
-        Ok(())
-    }
-
-    /// Store the mesas after a change only this device cares about:
-    /// which pane is in use, which tab it shows, which mesa is open.
-    #[sismo::function("library::persist_view")]
-    fn persist_view(&self) -> Result<()> {
     /// tree in a single traversal.
     #[must_use]
     pub const fn index(&self) -> &LibraryIndex {
@@ -2242,6 +2329,74 @@ mod tests {
     }
 
     #[test]
+    fn taking_a_tab_out_keeps_showing_the_same_one() {
+        let pane = |active_tab| Pane {
+            id: mk_pane(1),
+            tabs: (1..=3).map(|i| PaneTab::new(mk_item(i))).collect(),
+            active_tab,
+        };
+        let shown_after = |active, taken| {
+            let mut pane = pane(active);
+            pane.take_tab(taken);
+            pane.shown().and_then(PaneTab::item)
+        };
+        assert_eq!(shown_after(2, 0), Some(mk_item(3)));
+        assert_eq!(shown_after(0, 2), Some(mk_item(1)));
+        assert_eq!(shown_after(1, 1), Some(mk_item(3)));
+        assert_eq!(shown_after(2, 2), Some(mk_item(2)));
+        assert!(pane(0).take_tab(3).is_none());
+    }
+
+    #[test]
+    fn a_closing_pane_hands_its_room_to_the_one_beside_it() {
+        let mut layout = PaneLayout::leaf(mk_pane(1));
+        layout.split_leaf(
+            mk_pane(1),
+            SplitOrientation::Horizontal,
+            mk_pane(2),
+            SplitSide::Second,
+        );
+        layout.split_leaf(
+            mk_pane(2),
+            SplitOrientation::Vertical,
+            mk_pane(3),
+            SplitSide::Second,
+        );
+        assert_eq!(layout.neighbour(mk_pane(3)), Some(mk_pane(2)));
+        assert_eq!(layout.neighbour(mk_pane(2)), Some(mk_pane(3)));
+        assert_eq!(layout.neighbour(mk_pane(1)), Some(mk_pane(2)));
+        assert_eq!(layout.neighbour(mk_pane(9)), None);
+        assert_eq!(PaneLayout::leaf(mk_pane(1)).neighbour(mk_pane(1)), None);
+    }
+
+    #[test]
+    fn a_mesa_changed_elsewhere_keeps_what_is_looked_at_here() {
+        let mut held = Workspace::fresh(mk_workspace(1), "W".into(), None, 0);
+        let root = held.focused_pane.unwrap();
+        held.layout.split_leaf(
+            root,
+            SplitOrientation::Horizontal,
+            mk_pane(2),
+            SplitSide::Second,
+        );
+        held.layout.find_leaf_mut(root).unwrap().tabs =
+            vec![PaneTab::new(mk_item(1)), PaneTab::new(mk_item(2))];
+        held.focused_pane = Some(root);
+
+        let mut incoming = held.clone();
+        incoming.focused_pane = Some(mk_pane(2));
+        let leaf = incoming.layout.find_leaf_mut(root).unwrap();
+        leaf.tabs.insert(0, PaneTab::new(mk_item(9)));
+        leaf.active_tab = 0;
+
+        held.layout.find_leaf_mut(root).unwrap().active_tab = 1;
+        incoming.keep_view_of(&held);
+        assert_eq!(incoming.focused_pane, Some(root));
+        let shown = incoming.layout.find_leaf(root).and_then(Pane::shown);
+        assert_eq!(shown.and_then(PaneTab::item), Some(mk_item(2)));
+    }
+
+    #[test]
     fn move_tab_rejects_same_pane_and_missing_targets() {
         let only = mk_pane(1);
         let mut layout = PaneLayout::Leaf(Pane {
@@ -2328,74 +2483,6 @@ mod tests {
         let mut layout = PaneLayout::Split {
             orientation: SplitOrientation::Horizontal,
             ratio: 0.5,
-    #[test]
-    fn taking_a_tab_out_keeps_showing_the_same_one() {
-        let pane = |active_tab| Pane {
-            id: mk_pane(1),
-            tabs: (1..=3).map(|i| PaneTab::new(mk_item(i))).collect(),
-            active_tab,
-        };
-        let shown_after = |active, taken| {
-            let mut pane = pane(active);
-            pane.take_tab(taken);
-            pane.shown().and_then(PaneTab::item)
-        };
-        assert_eq!(shown_after(2, 0), Some(mk_item(3)));
-        assert_eq!(shown_after(0, 2), Some(mk_item(1)));
-        assert_eq!(shown_after(1, 1), Some(mk_item(3)));
-        assert_eq!(shown_after(2, 2), Some(mk_item(2)));
-        assert!(pane(0).take_tab(3).is_none());
-    }
-
-    #[test]
-    fn a_closing_pane_hands_its_room_to_the_one_beside_it() {
-        let mut layout = PaneLayout::leaf(mk_pane(1));
-        layout.split_leaf(
-            mk_pane(1),
-            SplitOrientation::Horizontal,
-            mk_pane(2),
-            SplitSide::Second,
-        );
-        layout.split_leaf(
-            mk_pane(2),
-            SplitOrientation::Vertical,
-            mk_pane(3),
-            SplitSide::Second,
-        );
-        assert_eq!(layout.neighbour(mk_pane(3)), Some(mk_pane(2)));
-        assert_eq!(layout.neighbour(mk_pane(2)), Some(mk_pane(3)));
-        assert_eq!(layout.neighbour(mk_pane(1)), Some(mk_pane(2)));
-        assert_eq!(layout.neighbour(mk_pane(9)), None);
-        assert_eq!(PaneLayout::leaf(mk_pane(1)).neighbour(mk_pane(1)), None);
-    }
-
-    #[test]
-    fn a_mesa_changed_elsewhere_keeps_what_is_looked_at_here() {
-        let mut held = Workspace::fresh(mk_workspace(1), "W".into(), None, 0);
-        let root = held.focused_pane.unwrap();
-        held.layout.split_leaf(
-            root,
-            SplitOrientation::Horizontal,
-            mk_pane(2),
-            SplitSide::Second,
-        );
-        held.layout.find_leaf_mut(root).unwrap().tabs =
-            vec![PaneTab::new(mk_item(1)), PaneTab::new(mk_item(2))];
-        held.focused_pane = Some(root);
-
-        let mut incoming = held.clone();
-        incoming.focused_pane = Some(mk_pane(2));
-        let leaf = incoming.layout.find_leaf_mut(root).unwrap();
-        leaf.tabs.insert(0, PaneTab::new(mk_item(9)));
-        leaf.active_tab = 0;
-
-        held.layout.find_leaf_mut(root).unwrap().active_tab = 1;
-        incoming.keep_view_of(&held);
-        assert_eq!(incoming.focused_pane, Some(root));
-        let shown = incoming.layout.find_leaf(root).and_then(Pane::shown);
-        assert_eq!(shown.and_then(PaneTab::item), Some(mk_item(2)));
-    }
-
             first: Box::new(PaneLayout::Leaf(Pane {
                 id: left,
                 tabs: vec![PaneTab::new(mk_item(10))],

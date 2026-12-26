@@ -1,6 +1,11 @@
 ## Desk: panes with tabs, the document panel and the command palette.
 
 mesa-draft-discarded = Draft discarded
+# $count: drafts with something written in the pane being closed.
+mesa-draft-save = { $count ->
+    [one] Save draft
+   *[other] Save { $count } drafts
+}
 # $date: day and month the draft was saved (e.g. "29/10").
 mesa-draft-name = Draft { $date }
 # $name: name the draft was saved under.
@@ -28,6 +33,11 @@ mesa-tab-draft = Draft
 mesa-tab-annotation = Annotation
 mesa-pane-other = Other pane
 mesa-pane-close = Close pane
+# $count: tabs the pane had.
+mesa-pane-closed = Pane closed with { $count ->
+    [one] { $count } tab
+   *[other] { $count } tabs
+}
 mesa-pane-empty-title = Empty pane
 mesa-pane-empty-body = Open a document here, or a draft to write something quickly.
 mesa-pane-open-document = Open document

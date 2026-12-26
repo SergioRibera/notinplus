@@ -1,6 +1,11 @@
 ## Mesa: paneles con pestañas, el panel del documento y la paleta de comandos.
 
 mesa-draft-discarded = Borrador descartado
+# $count: borradores con algo escrito en el panel que se cierra.
+mesa-draft-save = { $count ->
+    [one] Guardar borrador
+   *[other] Guardar { $count } borradores
+}
 # $date: día y mes en que se guardó el borrador (p. ej. "29/10").
 mesa-draft-name = Borrador del { $date }
 # $name: nombre con el que se guardó el borrador.
@@ -28,6 +33,11 @@ mesa-tab-draft = Borrador
 mesa-tab-annotation = Anotación
 mesa-pane-other = Otro panel
 mesa-pane-close = Cerrar el panel
+# $count: pestañas que tenía el panel.
+mesa-pane-closed = Panel cerrado con { $count ->
+    [one] { $count } pestaña
+   *[other] { $count } pestañas
+}
 mesa-pane-empty-title = Panel vacío
 mesa-pane-empty-body = Abre aquí un documento o un borrador para escribir rápido.
 mesa-pane-open-document = Abrir documento

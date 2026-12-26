@@ -154,6 +154,10 @@ fn load_doc_into_board(mount: CanvasMount, board: Arc<Mutex<Board>>) {
             CanvasMount::Item { slot, .. } => slot,
             CanvasMount::Ephemeral(_) => None,
         };
+        let mut draft = match mount {
+            CanvasMount::Ephemeral(id) => crate::drafts::load(id),
+            CanvasMount::Item { .. } => None,
+        };
         let doc = match id {
             Some(id) => match crate::library::shared().await {
                 Ok(handle) => {
@@ -179,9 +183,13 @@ fn load_doc_into_board(mount: CanvasMount, board: Arc<Mutex<Board>>) {
                     return;
                 }
             },
-            None => Doc::default(),
+            None => draft
+                .as_mut()
+                .map(|(doc, _)| std::mem::take(doc))
+                .unwrap_or_default(),
         };
         let saved_view = id.and_then(|item| prefs::load_view(prefs::ViewKey { item, slot }));
+        let draft_view = draft.and_then(|(_, view)| view);
         {
             sismo::scope!("route::install_doc");
             let mut guard = lock(&board);
@@ -196,6 +204,7 @@ fn load_doc_into_board(mount: CanvasMount, board: Arc<Mutex<Board>>) {
                     ty: v.ty,
                     scale: v.scale,
                 })
+                .or(draft_view)
                 .unwrap_or_default();
             guard.set_viewport(next_view);
             guard.set_text_color(saved_view.and_then(|v| v.text_color));
@@ -207,7 +216,7 @@ fn load_doc_into_board(mount: CanvasMount, board: Arc<Mutex<Board>>) {
                 guard.set_view_sink(view_tx);
                 guard.set_live_sink(move |message| crate::sync::live(id, &message));
                 guard.set_read_only(!crate::sync::can_edit(id));
-                spawn_autosave_worker(id, &board, rx);
+                spawn_autosave_worker(mount, &board, rx);
                 spawn_policy_worker(id, Arc::downgrade(&board));
                 spawn_view_worker(
                     prefs::ViewKey { item: id, slot },
@@ -216,9 +225,9 @@ fn load_doc_into_board(mount: CanvasMount, board: Arc<Mutex<Board>>) {
                 );
                 spawn_follow_worker(id, Arc::downgrade(&board));
             } else {
-                // Ephemeral: no sinks installed; previous mount's
-                // sinks already dropped with its board.
-                guard.clear_commit_sink();
+                let (tx, rx) = flume::unbounded::<()>();
+                guard.set_commit_sink(tx);
+                spawn_autosave_worker(mount, &board, rx);
                 guard.clear_view_sink();
                 guard.clear_live_sink();
             }
@@ -236,8 +245,14 @@ const SAVE_AT_MOST: Duration = Duration::from_secs(3);
 /// disk. While a save is due the worker holds the board, so closing it
 /// right after a stroke still saves that stroke; otherwise it only
 /// watches, and exits once the board and its commit sink are gone.
-fn spawn_autosave_worker(id: ItemId, board: &Arc<Mutex<Board>>, rx: flume::Receiver<()>) {
+fn spawn_autosave_worker(mount: CanvasMount, board: &Arc<Mutex<Board>>, rx: flume::Receiver<()>) {
     let watched = Arc::downgrade(board);
+    // Others see each stroke as it lands; only the disk waits.
+    let on_commit = move || {
+        if let Some(id) = mount.item() {
+            crate::sync::doc_changed(id);
+        }
+    };
     let spawned = std::thread::Builder::new()
         .name("notein-autosave".to_owned())
         .spawn(move || {
@@ -246,16 +261,18 @@ fn spawn_autosave_worker(id: ItemId, board: &Arc<Mutex<Board>>, rx: flume::Recei
                 let Some(board) = watched.upgrade() else {
                     return;
                 };
-                // Others see each stroke as it lands; only the disk waits.
-                crate::sync::doc_changed(id);
+                on_commit();
                 SAVING.fetch_add(1, Ordering::AcqRel);
-                settle(&rx, || crate::sync::doc_changed(id));
-                save(id, &board);
+                settle(&rx, on_commit);
+                match mount {
+                    CanvasMount::Item { id, .. } => save(id, &board),
+                    CanvasMount::Ephemeral(id) => crate::drafts::save(id, &board),
+                }
                 SAVING.fetch_sub(1, Ordering::AcqRel);
             }
         });
     if let Err(err) = spawned {
-        tracing::error!("autosave thread id={id:?}: {err}");
+        tracing::error!("autosave thread {mount:?}: {err}");
     }
 }
 

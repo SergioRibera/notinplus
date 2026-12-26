@@ -96,11 +96,14 @@ impl Ops {
         });
     }
 
+    /// Close `pane` and what it shows, offering to bring it back.
     #[sismo::function("mesa::close_pane")]
     pub fn close_pane(self, pane: PaneId) {
         let mesa = self.mesa;
         state::edit(crate::state::LibraryEdit::ClosePane, async move |lib| {
-            lib.close_workspace_pane(mesa, pane).await
+            let closed = lib.close_workspace_pane(mesa, pane).await?;
+            pane_closed(closed);
+            Ok(())
         });
     }
 
@@ -147,32 +150,80 @@ impl Ops {
     }
 }
 
-/// Time the "Borrador descartado" toast offers to keep the canvas.
+/// Time the toast of a closed draft offers to keep it.
 const SCRATCH_GRACE: std::time::Duration =
     std::time::Duration::from_millis(notin_ui_kit::tokens::toast::SCRATCH);
 
-/// A scratch canvas is closing: when it holds anything, keep its doc
-/// for a few seconds behind "Guardar".
+/// A draft that has something on it, with what it takes to make a
+/// document of it.
+struct WrittenDraft {
+    doc: crate::doc::Doc,
+    brushes: crate::brushes::BrushSet,
+}
+
+impl WrittenDraft {
+    #[sismo::function("mesa::written_draft")]
+    fn of(scratch: crate::library::ScratchId) -> Option<Self> {
+        let mount = crate::app::CanvasMount::Ephemeral(scratch);
+        let doc = crate::drafts::written(scratch)?;
+        // While the canvas is still open, what was just picked is on its
+        // board.
+        let brushes = crate::active_boards::get(mount)
+            .map(|board| crate::brushes::BrushSet::of(&crate::canvas::lock(&board)))
+            .unwrap_or_else(|| crate::brushes::on(mount, None));
+        Some(Self { doc, brushes })
+    }
+
+    fn save(&self) {
+        save_scratch(
+            self.doc.clone(),
+            self.brushes.clone(),
+            crate::screens::home::Browse::get().folder(),
+        );
+    }
+}
+
+/// A scratch canvas is closing: when it holds anything, offer to make a
+/// document of it.
 #[sismo::function("mesa::scratch_closed")]
 fn scratch_closed(scratch: crate::library::ScratchId) {
-    let mount = crate::app::CanvasMount::Ephemeral(scratch);
-    let Some(board) = crate::active_boards::get(mount) else {
+    let Some(draft) = WrittenDraft::of(scratch) else {
         return;
     };
-    let doc = crate::canvas::lock(&board).doc().clone();
-    if doc.is_blank() {
-        return;
-    }
-    let folder = crate::screens::home::Browse::get().folder();
-    // The canvas is still open: what was just picked is on its board.
-    let brushes = crate::brushes::BrushSet::of(&crate::canvas::lock(&board));
     Toasts::get().show(
         Toast::new(tr!("mesa-draft-discarded"))
             .duration(SCRATCH_GRACE)
-            .action(tr!("common-save"), move |()| {
-                save_scratch(doc.clone(), brushes.clone(), folder);
-            }),
+            .action(tr!("common-save"), move |()| draft.save()),
     );
+}
+
+/// Say what went with a closed pane, and offer it back.
+#[sismo::function("mesa::pane_closed")]
+fn pane_closed(closed: crate::library::ClosedPane) {
+    let tabs = closed.tabs();
+    if tabs.is_empty() {
+        return;
+    }
+    let drafts: Vec<WrittenDraft> = tabs
+        .iter()
+        .filter_map(|tab| match tab.target {
+            TabTarget::Scratch(id) => WrittenDraft::of(id),
+            TabTarget::Item(_) | TabTarget::Annotation(_) => None,
+        })
+        .collect();
+    let mut toast =
+        Toast::new(tr!("mesa-pane-closed", "count" => tabs.len())).duration(SCRATCH_GRACE);
+    if !drafts.is_empty() {
+        toast = toast.action(tr!("mesa-draft-save", "count" => drafts.len()), move |()| {
+            drafts.iter().for_each(WrittenDraft::save)
+        });
+    }
+    Toasts::get().show(toast.action(tr!("flows-undo"), move |()| {
+        let closed = closed.clone();
+        state::edit(crate::state::LibraryEdit::ClosePane, async move |lib| {
+            lib.reopen_workspace_pane(closed).await
+        });
+    }));
 }
 
 #[sismo::function("mesa::save_scratch")]

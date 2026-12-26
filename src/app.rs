@@ -39,7 +39,7 @@ pub(crate) enum CanvasMount {
     /// `slot` names the pane showing it so two panes of the same item
     /// keep their own viewport and board.
     Item { id: ItemId, slot: Option<ViewSlot> },
-    /// Scratch surface. No library item, no autosave, no view sidecar.
+    /// Scratch surface. No library item; [`crate::drafts`] keeps it.
     Ephemeral(ScratchId),
 }
 
@@ -642,6 +642,9 @@ pub(crate) fn canvas_body(mount: CanvasMount, state: &ChromeState) -> impl IntoE
             guard.end_text_session();
             guard.press_abort();
             guard.cancel();
+            if let CanvasMount::Ephemeral(id) = mount {
+                crate::drafts::leave(id, &guard);
+            }
             drop(guard);
             // Pointer-equality guard: a newer mount may already have
             // claimed the slot during the route transition.
