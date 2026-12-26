@@ -2,11 +2,12 @@
 //!
 //! A mouse that drags a card moves it at once; a finger holds it first,
 //! since a finger that just moves is pushing the map. The background
-//! pushes the map, the handle of the selected card draws a line.
+//! pushes the map, the handle of a card or of one of its rows draws a
+//! line.
 
 use std::time::{Duration, Instant};
 
-use super::scene::{Hit, Key, Scene};
+use super::scene::{End, Hit, Key, Scene, Spot};
 use super::view::{Content, Frame, View};
 
 /// Travel that turns a press into a drag, in stage pixels.
@@ -27,8 +28,8 @@ pub(super) enum Act {
     Look(View),
     /// Let go of the map: back inside its edges.
     Settle,
-    Select(Option<Key>),
-    Open(Key),
+    Select(Option<Spot>),
+    Open(Spot),
     /// A line's label was tapped.
     Line(Key),
     /// A card follows the pointer, its corner here.
@@ -36,9 +37,9 @@ pub(super) enum Act {
     /// A card was dropped with its corner here.
     Drop(Key, Point),
     /// A line is being drawn up to this stage point.
-    Draw(Key, Point),
+    Draw(Spot, Point),
     /// A line was let go at this stage point.
-    Link(Key, Point),
+    Link(Spot, Point),
     /// The gesture ended without doing anything.
     Cancel,
 }
@@ -48,17 +49,16 @@ pub(super) enum Act {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum On {
     Nothing,
-    Handle(Key),
-    Card(Key),
+    Handle(Spot),
+    Card(Spot),
     Line(Key),
 }
 
 impl On {
     fn of(hit: Option<Hit>, scene: &Scene) -> Self {
-        let card = |card: usize| scene.cards.get(card).map(|c| c.key);
         match hit {
-            Some(Hit::Handle(at)) => card(at).map(Self::Handle),
-            Some(Hit::Card { card: at, .. }) => card(at).map(Self::Card),
+            Some(Hit::Handle(end)) => scene.spot(end).map(Self::Handle),
+            Some(Hit::Card { card, row }) => scene.spot(End { card, row }).map(Self::Card),
             Some(Hit::Line(at)) => scene.lines.get(at).map(|l| Self::Line(l.key)),
             None => None,
         }
@@ -85,7 +85,7 @@ enum Press {
         grip: Point,
     },
     Drawing {
-        key: Key,
+        from: Spot,
     },
     Pinching {
         middle: Point,
@@ -101,7 +101,7 @@ enum Press {
 pub(super) struct Hand {
     fingers: Vec<(u64, Point)>,
     press: Option<Press>,
-    last_tap: Option<(Key, Instant)>,
+    last_tap: Option<(Spot, Instant)>,
 }
 
 fn distance(a: Point, b: Point) -> f32 {
@@ -181,8 +181,8 @@ impl Hand {
                 }
                 let held = id == MOUSE || now.duration_since(since) >= HOLD;
                 self.press = Some(match on {
-                    On::Handle(key) => Press::Drawing { key },
-                    On::Card(key) if held => lift(scene, key, start.to_map(from))?.0,
+                    On::Handle(from) => Press::Drawing { from },
+                    On::Card(spot) if held => lift(scene, spot.card, start.to_map(from))?.0,
                     _ => Press::Pushing {
                         at: from,
                         view: start,
@@ -199,7 +199,7 @@ impl Hand {
                 let (x, y) = view.to_map(at);
                 Some(Act::Carry(key, (x - grip.0, y - grip.1)))
             }
-            Press::Drawing { key } => Some(Act::Draw(key, at)),
+            Press::Drawing { from } => Some(Act::Draw(from, at)),
             Press::Pinching {
                 middle,
                 spread,
@@ -231,7 +231,7 @@ impl Hand {
     /// there is one and it is still there.
     pub(super) fn hold(&mut self, scene: &Scene) -> Option<Act> {
         let Some(Press::Resting {
-            on: On::Card(key),
+            on: On::Card(spot),
             at,
             view,
             ..
@@ -239,9 +239,9 @@ impl Hand {
         else {
             return None;
         };
-        let (press, corner) = lift(scene, key, view.to_map(at))?;
+        let (press, corner) = lift(scene, spot.card, view.to_map(at))?;
         self.press = Some(press);
-        Some(Act::Carry(key, corner))
+        Some(Act::Carry(spot.card, corner))
     }
 
     /// Pointer `id` lifted.
@@ -261,19 +261,19 @@ impl Hand {
                 let (x, y) = view.to_map(at);
                 Some(Act::Drop(key, (x - grip.0, y - grip.1)))
             }
-            Press::Drawing { key } => Some(Act::Link(key, at)),
+            Press::Drawing { from } => Some(Act::Link(from, at)),
         }
     }
 
     fn tap(&mut self, on: On, now: Instant) -> Act {
         let last = self.last_tap.take();
         match on {
-            On::Card(key) | On::Handle(key) => {
-                if last.is_some_and(|(k, at)| k == key && now.duration_since(at) <= DOUBLE) {
-                    return Act::Open(key);
+            On::Card(spot) | On::Handle(spot) => {
+                if last.is_some_and(|(k, at)| k == spot && now.duration_since(at) <= DOUBLE) {
+                    return Act::Open(spot);
                 }
-                self.last_tap = Some((key, now));
-                Act::Select(Some(key))
+                self.last_tap = Some((spot, now));
+                Act::Select(Some(spot))
             }
             On::Line(key) => Act::Line(key),
             On::Nothing => Act::Select(None),
@@ -294,7 +294,7 @@ mod tests {
 
     use super::{Act, HOLD, Hand, MOUSE};
     use crate::screens::map::scene::tests::card;
-    use crate::screens::map::scene::{Hit, Scene};
+    use crate::screens::map::scene::{Hit, Scene, Spot};
     use crate::screens::map::view::{Bounds, Content, Frame, View};
 
     const FRAME: Frame = Frame {
@@ -374,10 +374,10 @@ mod tests {
             hand.down(1, (110.0, 120.0), hit, &scene(), View::default(), now);
             hand.up(1, View::default(), now)
         };
-        assert_eq!(tap(ON_CARD), Some(Act::Select(Some([1; 16]))));
-        assert_eq!(tap(ON_CARD), Some(Act::Open([1; 16])));
+        assert_eq!(tap(ON_CARD), Some(Act::Select(Some([1; 16].into()))));
+        assert_eq!(tap(ON_CARD), Some(Act::Open([1; 16].into())));
         assert_eq!(tap(None), Some(Act::Select(None)));
-        assert_eq!(tap(ON_CARD), Some(Act::Select(Some([1; 16]))));
+        assert_eq!(tap(ON_CARD), Some(Act::Select(Some([1; 16].into()))));
     }
 
     #[test]
@@ -387,18 +387,18 @@ mod tests {
         hand.down(
             1,
             (210.0, 100.0),
-            Some(Hit::Handle(0)),
+            Some(Hit::Handle(0.into())),
             &scene(),
             View::default(),
             now,
         );
         assert_eq!(
             slide(&mut hand, 1, (300.0, 200.0), now),
-            Some(Act::Draw([1; 16], (300.0, 200.0)))
+            Some(Act::Draw([1; 16].into(), (300.0, 200.0)))
         );
         assert_eq!(
             hand.up(1, View::default(), now),
-            Some(Act::Link([1; 16], (300.0, 200.0)))
+            Some(Act::Link([1; 16].into(), (300.0, 200.0)))
         );
     }
 
@@ -419,5 +419,25 @@ mod tests {
         assert_eq!(slide(&mut hand, 2, (700.0, 500.0), now), None);
         assert_eq!(hand.up(2, View::default(), now), Some(Act::Settle));
         assert!(!hand.busy());
+    }
+
+    #[test]
+    fn a_row_is_chosen_apart_from_its_card() {
+        let now = Instant::now();
+        let mut scene = scene();
+        scene.cards[0].rows = vec![([7; 16], "A".into())];
+        let row = Spot {
+            card: [1; 16],
+            row: Some([7; 16]),
+        };
+        let mut hand = Hand::default();
+        let mut tap = |row| {
+            let hit = Some(Hit::Card { card: 0, row });
+            hand.down(1, (110.0, 170.0), hit, &scene, View::default(), now);
+            hand.up(1, View::default(), now)
+        };
+        assert_eq!(tap(None), Some(Act::Select(Some([1; 16].into()))));
+        assert_eq!(tap(Some(0)), Some(Act::Select(Some(row))));
+        assert_eq!(tap(Some(0)), Some(Act::Open(row)));
     }
 }

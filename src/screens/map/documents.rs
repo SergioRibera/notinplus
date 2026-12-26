@@ -102,10 +102,10 @@ impl Screen {
             Did::Select(None) => {
                 selected.set_if_modified(None);
             }
-            Did::Select(Some(key)) => self.go(ItemId(key)),
-            Did::Open(key) => close_and(|| crate::flows::open(ItemId(key))),
+            Did::Select(Some(spot)) => self.go(ItemId(spot.card)),
+            Did::Open(spot) => close_and(move || crate::flows::open(ItemId(spot.card))),
             Did::Place(key, corner) => self.placing.place(&self.map.corners, key, corner),
-            Did::Link(from, to, _) => self.link(ItemId(from), ItemId(to)),
+            Did::Link(from, to) => self.link(ItemId(from.card), ItemId(to.card)),
             Did::Line(_) => {}
         }
     }
@@ -276,11 +276,13 @@ impl Component for Documents {
                 .child(Stage {
                     scene: Rc::clone(&screen.map.scene),
                     nav,
-                    selected: selected.read().as_ref().map(|id| id.0),
+                    selected: selected.read().as_ref().map(|id| id.0.into()),
                     lit,
                     covered,
                     incoming,
                     handle_hint: tr!("map-handle-hint"),
+                    row_hint: String::new(),
+                    on_aim: None,
                     on_do: EventHandler::new(move |did| done.done(did)),
                 })
                 .into_element()
@@ -288,13 +290,15 @@ impl Component for Documents {
         let on_map = !*list.read() && !screen.graph.docs.is_empty();
         let over = |r: Rect| r.layer(Layer::Relative(10));
 
+        // A sheet or a menu over the map has the keys, also the one that
+        // is closing it: by the time the map hears it, it is gone.
+        let covered = ModalController::get().depth() > 1;
         let keys = screen.clone();
         rect()
             .expanded()
             .content(Content::Flex)
             .on_global_key_down(move |e: Event<KeyboardEventData>| {
-                // A sheet or a menu over the map has the keys.
-                if ModalController::get().depth() > 1 {
+                if covered || ModalController::get().depth() > 1 {
                     return;
                 }
                 let back = matches!(
@@ -509,8 +513,8 @@ fn legend() -> Rect {
         .spacing(22.0)
         .children(TieKind::ALL.into_iter().map(|kind| {
             let (color, width) = match kind.stroke() {
-                Stroke::Strong | Stroke::Proposed => (p.accent, 3.0),
-                Stroke::Plain => (p.t2, 2.0),
+                Stroke::Strong | Stroke::Proposed | Stroke::Opened => (p.accent, 3.0),
+                Stroke::Plain | Stroke::Bundle => (p.t2, 2.0),
                 Stroke::Thin => (p.t3, 1.0),
             };
             rect()

@@ -20,12 +20,12 @@ use crate::collections::{self, End, Phrase, Relation, RelationId};
 use crate::library::{ItemId, LibraryData};
 use crate::state::LibraryView;
 
-fn name_of(data: &LibraryData, item: ItemId) -> String {
+pub(crate) fn name_of(data: &LibraryData, item: ItemId) -> String {
     data.item(item).map(|i| i.name.clone()).unwrap_or_default()
 }
 
 /// The name of the topic of `end`, or of its collection.
-fn short_name(data: &LibraryData, end: End) -> String {
+pub(crate) fn short_name(data: &LibraryData, end: End) -> String {
     end.topic
         .and_then(|id| {
             collections::get(end.item())
@@ -36,7 +36,7 @@ fn short_name(data: &LibraryData, end: End) -> String {
 }
 
 /// The collection of `end`, and its topic.
-fn full_name(data: &LibraryData, end: End) -> String {
+pub(crate) fn full_name(data: &LibraryData, end: End) -> String {
     let name = name_of(data, end.item());
     if end.topic.is_some() {
         tr!("collections-chip-topic", "name" => name, "topic" => short_name(data, end))
@@ -52,13 +52,35 @@ pub fn sentence(data: &LibraryData, relation: &Relation) -> String {
         short_name(data, relation.from),
         short_name(data, relation.to),
     );
-    match &relation.phrase {
+    say(&relation.phrase, from, to)
+}
+
+fn say(phrase: &Phrase, from: String, to: String) -> String {
+    match phrase {
         Phrase::Plain => tr!("collections-line-plain", "from" => from, "to" => to),
         Phrase::UsedIn => tr!("collections-line-used", "from" => from, "to" => to),
         Phrase::BasisOf => tr!("collections-line-basis", "from" => from, "to" => to),
         Phrase::PartOf => tr!("collections-line-part", "from" => from, "to" => to),
         Phrase::Custom(words) => format!("{from} {words} {to}"),
     }
+}
+
+/// `relation` as a sentence for who is looking at `seen`, which needs no
+/// name.
+#[must_use]
+pub fn sentence_seen(data: &LibraryData, relation: &Relation, seen: ItemId) -> String {
+    let own = End::whole(seen);
+    let from = if relation.from == own {
+        tr!("collections-whole-start")
+    } else {
+        short_name(data, relation.from)
+    };
+    let to = if relation.to == own {
+        tr!("collections-whole-end")
+    } else {
+        short_name(data, relation.to)
+    };
+    say(&relation.phrase, from, to)
 }
 
 /// The words over a line on the map; `None` when it has no phrase.
@@ -124,11 +146,24 @@ fn already() {
     Toasts::get().show(Toast::new(tr!("collections-already-related")));
 }
 
-/// Draw a line and ask what it says.
+/// Draw a line and ask what it says. One that is there already is opened.
 pub fn draw(from: End, to: End) {
-    match relations::relate(from, to, Phrase::Plain, false) {
-        Some(line) => edit_line(&line),
-        None => already(),
+    if let Some(line) = relations::relate(from, to, Phrase::Plain, false) {
+        edit_line(&line);
+        return;
+    }
+    if !relations::can_relate(from.item(), to.item()) {
+        Toasts::get().show(Toast::new(tr!("collections-relate-read-only")));
+        return;
+    }
+    let held = LibraryView::get()
+        .peek_data()
+        .map(|data| relations::lines(&collections::all(&data)))
+        .unwrap_or_default();
+    let ends = (relations::settled(from), relations::settled(to));
+    match relations::between(&held, ends.0, ends.1) {
+        Some(line) if crate::sync::can_edit(line.keeper) => edit_line(line),
+        _ => already(),
     }
 }
 

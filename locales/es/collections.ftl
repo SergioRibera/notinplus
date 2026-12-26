@@ -178,3 +178,25 @@ collections-map-summary = { $collections ->
    *[other] { $relations } relaciones
 }
 collections-map-handle-hint = Arrastra el punto para relacionar
+# Sobre la línea que junta todas las relaciones de dos colecciones.
+collections-over-many = { $count ->
+    [one] { $count } relación
+   *[other] { $count } relaciones
+}
+collections-map-row-hint = Arrastra el punto o usa «Relacionar con…»
+# $name: la colección o el tema donde caería la línea.
+collections-map-drop = Relacionar con { $name }
+collections-map-drop-existing = Abrir la relación con { $name }
+collections-map-same-topics = Estos temas ya están en la misma colección
+collections-map-own-collection = Este tema ya es de esta colección
+# $name: la colección del tema; $pieces: cuántas piezas tiene el tema.
+collections-map-topic-of = Tema de { $name }, { $pieces ->
+    [one] { $pieces } pieza
+   *[other] { $pieces } piezas
+}
+collections-map-topics = Temas
+collections-map-whole = Ver toda la colección
+# En lugar del nombre de la colección que se está viendo, al empezar y al terminar una frase.
+collections-whole-start = Toda la colección
+collections-whole-end = toda la colección
+collections-relate-read-only = Las dos son de solo lectura: no se pueden relacionar

@@ -14,7 +14,7 @@ use notin_ui_kit::{Divider, IconButton, tokens};
 
 use super::hand::{Act, HOLD, Hand, MOUSE, SLOP};
 use super::paint::{Focus, LooseFrom, Painter, Target};
-use super::scene::{Hit, Key, Moved, Scene};
+use super::scene::{End, Hit, Key, Level, Lit, Moved, Pointing, Scene, Spot};
 use super::view::{Bounds, Content, Frame, View};
 
 /// How long the map takes to get where it was sent.
@@ -339,28 +339,44 @@ const fn pointer(event: &PointerEventData) -> u64 {
 /// What the user did on a map.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Did {
-    Select(Option<Key>),
-    Open(Key),
+    Select(Option<Spot>),
+    Open(Spot),
     Line(Key),
     /// Put a card somewhere, its corner in map units.
     Place(Key, (f32, f32)),
-    /// From a card to another, or to a row of it.
-    Link(Key, Key, Option<Key>),
+    /// From a card or a row to another.
+    Link(Spot, Spot),
 }
+
+/// What letting go of a line somewhere would do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Aimed {
+    pub(super) words: String,
+    /// It would join the two; otherwise the words say why not.
+    pub(super) lands: bool,
+}
+
+/// Says what a line from a place to another would do; nothing when there
+/// is nothing to say.
+pub(super) type Foresee = Callback<(Spot, Spot), Option<Aimed>>;
 
 /// The surface of a map.
 #[derive(Clone, PartialEq)]
 pub(super) struct Stage {
     pub(super) scene: Rc<Scene>,
     pub(super) nav: Navigator,
-    pub(super) selected: Option<Key>,
-    /// Cards that stay lit, over what the selection lights.
+    pub(super) selected: Option<Spot>,
+    /// Cards that stay lit while none is selected.
     pub(super) lit: Option<Rc<std::collections::HashSet<usize>>>,
     /// What covers each edge: left, top, right, bottom.
     pub(super) covered: (f32, f32, f32, f32),
     pub(super) incoming: State<Option<Incoming>>,
     /// What dragging the dot of the selected card does.
     pub(super) handle_hint: String,
+    /// The same for a row, said to fingers.
+    pub(super) row_hint: String,
+    /// Asked while a line is drawn. Without it, any other card will do.
+    pub(super) on_aim: Option<Foresee>,
     pub(super) on_do: EventHandler<Did>,
 }
 
@@ -379,7 +395,7 @@ enum Held {
     #[default]
     Nothing,
     Card(Key, (f32, f32)),
-    Line(Key, (f32, f32)),
+    Line(Spot, (f32, f32)),
 }
 
 /// Everything the handlers of a stage share.
@@ -387,7 +403,12 @@ enum Held {
 struct Surface {
     scene: Rc<Scene>,
     nav: Navigator,
-    selected: Option<usize>,
+    selected: Option<End>,
+    lit: Option<Rc<Lit>>,
+    /// The row a mouse is over.
+    hover: State<Option<Spot>>,
+    /// What went down last was a finger.
+    finger: State<bool>,
     hand: Rc<RefCell<Hand>>,
     /// Changes with each press, so an old hold does nothing.
     press: Rc<Cell<u64>>,
@@ -414,8 +435,20 @@ impl Surface {
         self.nav.stop();
         let at = self.local(at);
         let view = self.nav.now();
-        let slack = if id == MOUSE { 0.0 } else { FINGER };
-        let hit = self.scene.hit(at, view, self.selected, slack);
+        let touch = id != MOUSE;
+        let (mut finger, mut hover) = (self.finger, self.hover);
+        finger.set_if_modified(touch);
+        if touch {
+            hover.set_if_modified(None);
+        }
+        let over = *hover.peek();
+        let pointing = Pointing {
+            selected: self.selected,
+            hover: over.and_then(|spot| self.scene.end(spot)),
+            finger: touch,
+            slack: if touch { FINGER } else { 0.0 },
+        };
+        let hit = self.scene.hit(at, view, pointing, self.lit.as_deref());
         let act = self
             .hand
             .borrow_mut()
@@ -450,6 +483,21 @@ impl Surface {
         self.act(act);
     }
 
+    /// A mouse went over `at` with nothing down.
+    fn hovers(&self, at: CursorPoint) {
+        if self.hand.borrow().busy() {
+            return;
+        }
+        let mut hover = self.hover;
+        let now = *hover.peek();
+        let now = now.and_then(|spot| self.scene.end(spot));
+        let over = self
+            .scene
+            .hovered(self.local(at), self.nav.now(), self.lit.as_deref(), now)
+            .and_then(|end| self.scene.spot(end));
+        hover.set_if_modified(over);
+    }
+
     fn up(&self, id: u64) {
         if !self.hand.borrow().busy() {
             return;
@@ -481,8 +529,8 @@ impl Surface {
             Some(Act::Draw(key, at)) => held.set(Held::Line(key, at)),
             Some(Act::Link(key, at)) => {
                 held.set(Held::Nothing);
-                if let Some((to, row)) = self.drop_at(at).filter(|(to, _)| *to != key) {
-                    self.on_do.call(Did::Link(key, to, row));
+                if let Some(to) = self.drop_at(at).filter(|to| *to != key) {
+                    self.on_do.call(Did::Link(key, to));
                 }
             }
             Some(Act::Cancel) => {
@@ -493,20 +541,52 @@ impl Surface {
 
     /// The card something let go at `at` lands on, and its row there.
     /// What covers the side of the stage covers the cards under it too.
-    fn drop_at(&self, at: (f32, f32)) -> Option<(Key, Option<Key>)> {
+    fn drop_at(&self, at: (f32, f32)) -> Option<Spot> {
         let (_, frame) = self.nav.stage();
-        (at.0 <= frame.width - frame.right).then(|| self.card_at(at))?
+        if at.0 > frame.width - frame.right {
+            return None;
+        }
+        // Nothing is dimmed while a line is drawn.
+        let end = self.scene.card_at(at, self.nav.now(), None, FINGER)?;
+        self.scene.spot(end)
     }
+}
 
-    /// The card at `at`, and its row there.
-    fn card_at(&self, at: (f32, f32)) -> Option<(Key, Option<Key>)> {
-        let (card, row) = match self.scene.hit(at, self.nav.now(), None, FINGER)? {
-            Hit::Card { card, row } => (card, row),
-            Hit::Handle(card) => (card, None),
-            Hit::Line(_) => return None,
-        };
-        let card = self.scene.cards.get(card)?;
-        Some((card.key, row.and_then(|row| Some(card.rows.get(row)?.0))))
+/// What a selection lights, worked out once per scene and selection.
+#[derive(Debug, Default)]
+struct Lights(Option<Lighted>);
+
+#[derive(Debug)]
+struct Lighted {
+    scene: Rc<Scene>,
+    selected: Option<End>,
+    lamp: Lamp,
+    lit: Option<Rc<Lit>>,
+}
+
+/// The cards something else than a selection lights.
+type Lamp = Option<Rc<std::collections::HashSet<usize>>>;
+
+impl Lights {
+    fn of(&mut self, scene: &Rc<Scene>, selected: Option<End>, lamp: &Lamp) -> Option<Rc<Lit>> {
+        if let Some(last) = &self.0
+            && Rc::ptr_eq(&last.scene, scene)
+            && last.selected == selected
+            && last.lamp == *lamp
+        {
+            return last.lit.clone();
+        }
+        let lit = selected
+            .map(|end| scene.lit(end))
+            .or_else(|| lamp.as_ref().map(|cards| scene.lit_among(cards)))
+            .map(Rc::new);
+        self.0 = Some(Lighted {
+            scene: Rc::clone(scene),
+            selected,
+            lamp: lamp.clone(),
+            lit: lit.clone(),
+        });
+        lit
     }
 }
 
@@ -522,7 +602,11 @@ impl Component for Stage {
         let mut area = use_state(Area::default);
         let mut incoming = self.incoming;
         let size = area.read().size;
-        let selected = self.selected.and_then(|key| scene.position(key));
+        let selected = self.selected.and_then(|spot| scene.end(spot));
+        let hover = use_state(|| None::<Spot>);
+        let finger = use_state(|| false);
+        let lights = use_hook(|| Rc::new(RefCell::new(Lights::default())));
+        let lit = lights.borrow_mut().of(&scene, selected, &self.lit);
 
         let moved: Moved = match *held.read() {
             Held::Card(key, corner) => scene.position(key).map(|card| (card, corner)),
@@ -541,6 +625,9 @@ impl Component for Stage {
             scene: Rc::clone(&scene),
             nav: self.nav.clone(),
             selected,
+            lit: lit.clone(),
+            hover,
+            finger,
             hand,
             press,
             held,
@@ -550,6 +637,8 @@ impl Component for Stage {
         // The edges of the map hold still while a card is on its way.
         let nav = self.nav.clone();
         let known = use_hook(|| Rc::new(RefCell::new(None::<(Rc<Scene>, Rc<Content>)>)));
+        #[cfg(test)]
+        probe::see(&surface);
         let content = moved.is_none().then(|| {
             let mut known = known.borrow_mut();
             match &*known {
@@ -567,30 +656,49 @@ impl Component for Stage {
             }
         });
 
-        let loose = match (*held.read(), *incoming.read()) {
-            (Held::Line(key, at), _) => scene.position(key).map(|c| (LooseFrom::Card(c), at)),
-            (_, Some(incoming)) if incoming.dragged() => Some((
-                LooseFrom::Stage(surface.local(incoming.from)),
-                surface.local(incoming.at),
-            )),
+        let from = match (*held.read(), *incoming.read()) {
+            (Held::Line(from, at), _) => Some((from, at)),
+            (_, Some(coming)) if coming.dragged() => {
+                Some((coming.key.into(), surface.local(coming.at)))
+            }
             _ => None,
         };
-        let target = loose.and_then(|(from, at)| {
-            let (key, _) = surface.drop_at(at)?;
-            scene
-                .position(key)
-                .filter(|&card| from != LooseFrom::Card(card))
+        let loose = match (*held.read(), *incoming.read()) {
+            (Held::Line(from, at), _) => scene.end(from).map(|end| (LooseFrom::Card(end), at)),
+            (_, Some(coming)) => {
+                from.map(|(_, at)| (LooseFrom::Stage(surface.local(coming.from)), at))
+            }
+            _ => None,
+        };
+        let reached = from.and_then(|(from, at)| {
+            let to = surface.drop_at(at).filter(|to| *to != from)?;
+            let aimed = self.on_aim.as_ref().map(|aim| aim.call((from, to)));
+            Some((scene.end(to)?, aimed))
         });
+        let (target, said) = match reached {
+            // Nobody to ask: any other card will do.
+            Some((end, None)) => (Some(end), None),
+            Some((end, Some(Some(aimed)))) => {
+                (aimed.lands.then_some(end), Some((aimed.words, end.card)))
+            }
+            Some((_, Some(None))) | None => (None, None),
+        };
         let focus = Focus {
             selected,
-            lit: selected
-                .filter(|_| loose.is_none())
-                .map(|card| scene.around(card))
-                .or_else(|| self.lit.as_deref().cloned().filter(|_| loose.is_none())),
+            hover: hover.read().and_then(|spot| scene.end(spot)),
+            finger: *finger.read(),
+            // Anything may be reached while a line is drawn.
+            lit: lit.filter(|_| loose.is_none()),
             moved,
             target,
             loose,
+            said,
             hint: self.handle_hint.clone(),
+            row_hint: if *finger.read() && Level::of(self.nav.view().scale) >= Level::Medium {
+                self.row_hint.clone()
+            } else {
+                String::new()
+            },
         };
         let view = self.nav.view();
         let shown = Rc::clone(&scene);
@@ -628,6 +736,8 @@ impl Component for Stage {
         let mouse_move = surface.clone();
         let mouse_up = surface.clone();
         let wheel = surface.clone();
+        let mouse_over = surface.clone();
+        let mut left = hover;
         let cancel = surface;
         rect()
             .expanded()
@@ -637,6 +747,10 @@ impl Component for Stage {
                 if matches!(e.button, Some(MouseButton::Left | MouseButton::Middle)) {
                     mouse_down.down(MOUSE, e.global_location);
                 }
+            })
+            .on_mouse_move(move |e: Event<MouseEventData>| mouse_over.hovers(e.global_location))
+            .on_pointer_leave(move |_: Event<PointerEventData>| {
+                left.set_if_modified(None);
             })
             .on_global_pointer_move(move |e: Event<PointerEventData>| {
                 let at = e.global_location();
@@ -656,9 +770,9 @@ impl Component for Stage {
                     };
                     let at = mouse_up.local(coming.at);
                     if coming.dragged()
-                        && let Some((to, row)) = mouse_up.drop_at(at)
+                        && let Some(to) = mouse_up.drop_at(at)
                     {
-                        mouse_up.on_do.call(Did::Link(coming.key, to, row));
+                        mouse_up.on_do.call(Did::Link(coming.key.into(), to));
                     }
                 }
                 mouse_up.up(pointer(e.data()));
@@ -815,6 +929,8 @@ impl Component for Minimap {
                 let (x0, y0) = small.to_stage((area.x0, area.y0));
                 let (x1, y1) = small.to_stage((area.x1, area.y1));
                 paint.set_color(card.tint.with_a(170));
+                // An unfolded card may go past the end of the map.
+                let y1 = y1.min(MINIMAP.1 - 2.0);
                 let spot = SkRect::new(x0, y0, x1.max(x0 + 3.0), y1.max(y0 + 2.0));
                 canvas.draw_round_rect(spot, 1.5, 1.5, &paint);
             }
@@ -854,6 +970,102 @@ impl Component for Minimap {
                         dragging.set_if_modified(false);
                     }),
             )
+    }
+}
+
+/// Where things are on the last stage drawn on this thread, for tests
+/// that press them: a map is painted, so it has no elements to find.
+#[cfg(test)]
+pub(in crate::screens) mod probe {
+    use std::cell::RefCell;
+
+    use super::{End, Key, Spot, Surface};
+    use crate::screens::map::view::View;
+
+    thread_local! {
+        static LAST: RefCell<Option<Surface>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn see(surface: &Surface) {
+        LAST.with(|last| *last.borrow_mut() = Some(surface.clone()));
+    }
+
+    fn last() -> Surface {
+        LAST.with(|last| last.borrow().clone())
+            .expect("a map on screen")
+    }
+
+    fn on_window(surface: &Surface, (x, y): (f32, f32)) -> (f64, f64) {
+        let origin = surface.area.peek().origin;
+        (f64::from(x + origin.x), f64::from(y + origin.y))
+    }
+
+    fn end(surface: &Surface, card: Key, row: Option<Key>) -> Option<End> {
+        let end = surface.scene.end(Spot { card, row })?;
+        (end.row.is_some() == row.is_some()).then_some(end)
+    }
+
+    /// The head of a card, or one of its rows while it shows it.
+    pub(in crate::screens) fn at(card: Key, row: Option<Key>) -> Option<(f64, f64)> {
+        let surface = last();
+        let end = end(&surface, card, row)?;
+        let area = surface.scene.area(end.card, None);
+        let point = match row {
+            Some(_) => surface.scene.middle(end),
+            None => (area.center().0, area.y0 + 30.0),
+        };
+        Some(on_window(&surface, surface.nav.now().to_stage(point)))
+    }
+
+    /// The handle of a card or of one of its rows.
+    pub(in crate::screens) fn handle(card: Key, row: Option<Key>) -> Option<(f64, f64)> {
+        let surface = last();
+        let end = end(&surface, card, row)?;
+        let at = surface.scene.handle(end, surface.nav.now(), None)?;
+        Some(on_window(&surface, at))
+    }
+
+    /// What is written over the lines, and where.
+    pub(in crate::screens) fn labels() -> Vec<(String, (f64, f64))> {
+        let surface = last();
+        let scene = &surface.scene;
+        scene
+            .labels(
+                &scene.routes(None),
+                surface.nav.now(),
+                surface.lit.as_deref(),
+            )
+            .into_iter()
+            .map(|label| {
+                let words = scene.lines[label.line].label.clone().unwrap_or_default();
+                (words, on_window(&surface, label.at))
+            })
+            .collect()
+    }
+
+    /// The row a mouse is over.
+    pub(in crate::screens) fn hovered() -> Option<Key> {
+        let hover = *last().hover.peek();
+        hover?.row
+    }
+
+    /// Cards with their corners, and an area.
+    type Shape = (Vec<(Key, (f32, f32))>, [f32; 4]);
+
+    /// The corners of the cards, and the area the minimap shows.
+    pub(in crate::screens) fn shape() -> Shape {
+        let surface = last();
+        let cards = surface.scene.cards.iter().map(|c| (c.key, c.corner));
+        let all = surface.scene.extent();
+        (cards.collect(), [all.x0, all.y0, all.x1, all.y1])
+    }
+
+    /// Look at everything from `scale`.
+    pub(in crate::screens) fn look_from(scale: f32) {
+        let surface = last();
+        let view = surface.nav.now();
+        surface.nav.aim(super::Aim::Free);
+        surface.nav.show(View { scale, ..view });
     }
 }
 

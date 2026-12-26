@@ -275,6 +275,8 @@ impl Graph {
                         .map_or(palette.t3, |k| kind_color(palette, k.color)),
                     icon: info.map_or_else(freya::icons::lucide::file, |k| k.icon),
                     rows: Vec::new(),
+                    more: 0,
+                    links: true,
                 }
             })
             .collect();
@@ -294,6 +296,7 @@ impl Graph {
                 }),
                 labelled: false,
                 invite: false,
+                sideways: false,
             })
             .collect();
         let groups = layout::groups(on_map.len(), &pairs)
@@ -308,6 +311,7 @@ impl Graph {
                 cards,
                 lines,
                 groups,
+                unfolded: None,
             }),
             loose,
             corners: settled

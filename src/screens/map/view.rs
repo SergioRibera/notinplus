@@ -135,6 +135,9 @@ impl Frame {
 /// What a map holds: the area around its cards, and each of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Content {
+    /// The area shown when everything is.
+    whole: Bounds,
+    /// The area around every card, whatever it shows now.
     around: Bounds,
     cards: Vec<Bounds>,
     /// Corners of the smallest shape with straight sides and no dents
@@ -152,10 +155,20 @@ impl Content {
             .unwrap_or_default();
         let hull = hull(&cards);
         Self {
+            whole: around,
             around,
             cards,
             hull,
         }
+    }
+
+    /// The same cards, with `whole` as what "everything" is: a card that
+    /// is unfolded for a while can be looked at, but changes nothing
+    /// else.
+    #[must_use]
+    pub(super) const fn within(mut self, whole: Bounds) -> Self {
+        self.whole = whole;
+        self
     }
 
     /// The point nearest to `at` that is among the cards: `at` itself
@@ -171,10 +184,10 @@ impl Content {
             .unwrap_or(at)
     }
 
-    /// The area around every card.
+    /// The area to show when everything is asked for.
     #[must_use]
     pub(super) const fn around(&self) -> &Bounds {
-        &self.around
+        &self.whole
     }
 }
 
@@ -268,7 +281,7 @@ impl View {
     ) -> Self {
         // A map seen from farther away than that, since the stage got
         // room, only gets closer when asked to.
-        let least = Self::fit(&content.around, frame).scale.min(self.scale);
+        let least = Self::fit(&content.whole, frame).scale.min(self.scale);
         let scale = (self.scale * factor).clamp(least, MAX_SCALE);
         let (x, y) = self.to_map(at);
         Self {

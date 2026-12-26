@@ -1,6 +1,7 @@
 //! The collections of the library as a map: their topics, the lines the
 //! user drew between them and the ones the app proposes.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,10 +9,11 @@ use std::sync::Arc;
 use freya::icons::lucide;
 use freya::prelude::*;
 use notin_i18n::tr;
+use notin_plugin::services::Placement;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Button, EmptyState, IconButton, ListRow, ModalController, ScrollContent, Section, Text,
-    TextRole, WidthClass, tokens, width_class,
+    Button, EmptyState, IconButton, Leading, ListRow, ModalController, ScrollContent, Section,
+    Text, TextRole, Toast, Toasts, WidthClass, tokens, width_class,
 };
 
 use super::documents::{
@@ -19,12 +21,12 @@ use super::documents::{
 };
 use super::layout::{self, Input};
 use super::placing::{Placing, use_placing};
-use super::scene::{Card, End, Key, Line, Scene, Stroke};
-use super::stage::{Did, MINIMAP, Minimap, Navigator, Stage, ZoomBar, panel, use_navigator};
+use super::scene::{self, Card, Key, Line, MAX_ROWS, Scene, Spot, Stroke};
+use super::stage::{Aimed, Did, MINIMAP, Minimap, Navigator, Stage, ZoomBar, panel, use_navigator};
 use super::{HEADER, HEADER_COMPACT, Left, LeftMap, MapTabs};
 use crate::collections::relations;
 use crate::collections::suggest::{self, Proposal};
-use crate::collections::{self, Collection, TopicId};
+use crate::collections::{self, Collection, CollectionAnchor, End, TopicId};
 use crate::library::places::{self, MapId};
 use crate::library::{ItemId, LibraryData};
 use crate::screens::collections::prompt::Prompt;
@@ -35,22 +37,79 @@ use crate::state::LibraryView;
 /// What a card or a line of the map was opened as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Chosen {
-    Collection(ItemId),
+    /// A collection, or one of its topics.
+    Place(End),
     /// The proposal whose line has this key.
     Proposal(Key),
 }
 
-/// The key of the line that proposes joining two collections.
-fn proposal_key(proposal: &Proposal) -> Key {
-    std::array::from_fn(|i| proposal.a.0[i] ^ proposal.b.0[i])
+/// The collection or the topic of a card.
+const fn end_of(spot: Spot) -> End {
+    End {
+        collection: spot.card,
+        topic: match spot.row {
+            Some(row) => Some(TopicId(row)),
+            None => None,
+        },
+    }
 }
 
-/// The collections set out, and what its lines stand for.
+const fn spot_of(end: End) -> Spot {
+    Spot {
+        card: end.collection,
+        row: match end.topic {
+            Some(topic) => Some(topic.0),
+            None => None,
+        },
+    }
+}
+
+/// The key of what joins two collections and has none of its own: a
+/// proposal, or several relations at once.
+fn pair_key(a: ItemId, b: ItemId) -> Key {
+    std::array::from_fn(|i| a.0[i] ^ b.0[i])
+}
+
+fn proposal_key(proposal: &Proposal) -> Key {
+    pair_key(proposal.a, proposal.b)
+}
+
+/// One collection on the map, whatever is chosen.
+#[derive(Clone, Debug, PartialEq)]
+struct Entry {
+    /// Closed, without its rows.
+    card: Card,
+    /// Its topics, those with relations first.
+    topics: Vec<(Key, String)>,
+    /// It can be changed, and not only looked at.
+    own: bool,
+}
+
+/// A relation between two entries, by topic when it is about one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Join {
+    from: scene::End,
+    to: scene::End,
+}
+
+impl Join {
+    fn cards(self) -> (usize, usize) {
+        let (a, b) = (self.from.card, self.to.card);
+        (a.min(b), a.max(b))
+    }
+}
+
+/// The collections set out, and what its lines stand for. What is chosen
+/// only changes how they are drawn, see [`CollectionMap::scene`].
 #[derive(Clone, Debug, Default, PartialEq)]
 struct CollectionMap {
-    scene: Rc<Scene>,
+    entries: Vec<Entry>,
     corners: Vec<(Key, (f32, f32))>,
     lines: Vec<relations::Line>,
+    /// One per line.
+    joins: Vec<Join>,
+    /// The lines of each pair of collections, in order.
+    pairs: Vec<Vec<usize>>,
     proposals: Arc<Vec<Proposal>>,
 }
 
@@ -59,51 +118,81 @@ impl CollectionMap {
     fn of(data: &Arc<LibraryData>) -> Self {
         let all = collections::all(data);
         let places = places::of(MapId::Collections).into_iter().collect();
-        Self::build(data, &all, &places, suggest::proposals(data))
+        let own: Vec<bool> = all
+            .iter()
+            .map(|(id, _)| crate::sync::can_edit(*id))
+            .collect();
+        Self::build(data, &all, &own, &places, suggest::proposals(data))
     }
 
     fn build(
         data: &LibraryData,
         all: &[(ItemId, Arc<Collection>)],
+        own: &[bool],
         places: &HashMap<Key, (f32, f32)>,
         proposals: Arc<Vec<Proposal>>,
     ) -> Self {
-        let lines = relations::lines(all);
-        let end = |end: collections::End| {
-            let card = all.iter().position(|(id, _)| *id == end.item())?;
-            let row = end
-                .topic
-                .and_then(|topic| all[card].1.topics.iter().position(|t| t.id == topic));
-            Some(End { card, row })
-        };
-        let drawn: Vec<Line> = lines
+        let cards: HashMap<ItemId, usize> = all
             .iter()
-            .filter_map(|line| {
-                let words = relate::over_line(&line.relation.phrase);
-                let invite = words.is_none();
-                Some(Line {
-                    key: line.relation.id.0,
-                    from: end(line.relation.from)?,
-                    to: end(line.relation.to)?,
-                    stroke: Stroke::Plain,
-                    arrow: line.relation.arrow,
-                    label: words.or_else(|| {
-                        crate::sync::can_edit(line.keeper).then(|| tr!("collections-over-none"))
-                    }),
-                    labelled: true,
-                    invite,
-                })
+            .enumerate()
+            .map(|(i, (id, _))| (*id, i))
+            .collect();
+        let lines: Vec<relations::Line> = relations::lines(all)
+            .into_iter()
+            .filter(|line| {
+                [line.relation.from, line.relation.to]
+                    .iter()
+                    .all(|end| cards.contains_key(&end.item()))
             })
             .collect();
-        let sizes: Vec<(f32, f32)> = all
+        let related: HashSet<(Key, TopicId)> = lines
             .iter()
-            .map(|(_, held)| Card::size(held.topics.len()))
+            .flat_map(|line| [line.relation.from, line.relation.to])
+            .filter_map(|end| Some((end.collection, end.topic?)))
             .collect();
+        let topics: Vec<Vec<(Key, String)>> = all
+            .iter()
+            .map(|(id, held)| {
+                let (first, rest): (Vec<_>, Vec<_>) = held
+                    .topics
+                    .iter()
+                    .partition(|topic| related.contains(&(id.0, topic.id)));
+                first
+                    .into_iter()
+                    .chain(rest)
+                    .map(|topic| (topic.id.0, topic.name.clone()))
+                    .collect()
+            })
+            .collect();
+        let place = |end: End| {
+            let card = cards.get(&end.item()).copied().unwrap_or_default();
+            let row = end
+                .topic
+                .and_then(|topic| topics[card].iter().position(|(key, _)| *key == topic.0));
+            scene::End { card, row }
+        };
+        let joins: Vec<Join> = lines
+            .iter()
+            .map(|line| Join {
+                from: place(line.relation.from),
+                to: place(line.relation.to),
+            })
+            .collect();
+        let mut pairs: Vec<Vec<usize>> = Vec::new();
+        let mut known: HashMap<(usize, usize), usize> = HashMap::new();
+        for (line, join) in joins.iter().enumerate() {
+            let pair = *known.entry(join.cards()).or_insert_with(|| {
+                pairs.push(Vec::new());
+                pairs.len() - 1
+            });
+            pairs[pair].push(line);
+        }
+        let sizes: Vec<(f32, f32)> = topics.iter().map(|rows| Card::size(rows.len())).collect();
         let corners = layout::arrange(Input {
             sizes: &sizes,
-            lines: &drawn
+            lines: &joins
                 .iter()
-                .map(|line| (line.from.card, line.to.card))
+                .map(|join| (join.from.card, join.to.card))
                 .collect::<Vec<_>>(),
             placed: &all
                 .iter()
@@ -112,29 +201,153 @@ impl CollectionMap {
             gaps: layout::Gaps::WORDED,
         })
         .corners;
-        let cards = all
+        // Between two collections that can only be looked at there is
+        // nowhere to keep a relation.
+        let owned = own.iter().filter(|own| **own).count();
+        let entries = all
             .iter()
             .zip(&corners)
-            .map(|((id, held), corner)| Card {
-                key: id.0,
-                corner: *corner,
-                title: data.item(*id).map(|i| i.name.clone()).unwrap_or_default(),
-                caption: tr!("collections-piece-count", "count" => held.pieces.len()),
-                detail: None,
-                icon: lucide::layers(),
-                tint: color_of(Some(data), *id),
-                rows: held
-                    .topics
-                    .iter()
-                    .map(|topic| (topic.id.0, topic.name.clone()))
-                    .collect(),
+            .zip(topics)
+            .zip(own)
+            .map(|((((id, held), corner), topics), own)| Entry {
+                card: Card {
+                    key: id.0,
+                    corner: *corner,
+                    title: data.item(*id).map(|i| i.name.clone()).unwrap_or_default(),
+                    caption: tr!("collections-piece-count", "count" => held.pieces.len()),
+                    detail: None,
+                    icon: lucide::layers(),
+                    tint: color_of(Some(data), *id),
+                    rows: Vec::new(),
+                    more: 0,
+                    links: if *own { all.len() > 1 } else { owned > 0 },
+                },
+                topics,
+                own: *own,
             })
             .collect();
-        let proposed = proposals.iter().filter_map(|proposal| {
+        Self {
+            entries,
+            corners: all.iter().map(|(id, _)| id.0).zip(corners).collect(),
+            lines,
+            joins,
+            pairs,
+            proposals,
+        }
+    }
+
+    fn position(&self, item: ItemId) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|entry| entry.card.key == item.0)
+    }
+
+    /// Whether `item` can be changed from here.
+    fn owns(&self, item: ItemId) -> bool {
+        self.position(item).is_some_and(|at| self.entries[at].own)
+    }
+
+    fn proposal(&self, key: Key) -> Option<&Proposal> {
+        self.proposals.iter().find(|p| proposal_key(p) == key)
+    }
+
+    /// The lines under one line of the summary, by its key.
+    fn bundle(&self, key: Key) -> Option<&[usize]> {
+        self.pairs.iter().map(Vec::as_slice).find(|lines| {
+            let relation = &self.lines[lines[0]].relation;
+            lines.len() > 1 && pair_key(relation.from.item(), relation.to.item()) == key
+        })
+    }
+
+    /// `end` while the map has it: a topic that is gone is its
+    /// collection.
+    fn settled(&self, end: End) -> Option<End> {
+        let entry = &self.entries[self.position(end.item())?];
+        let topic = end
+            .topic
+            .filter(|topic| entry.topics.iter().any(|(key, _)| *key == topic.0));
+        Some(End { topic, ..end })
+    }
+
+    /// The map as it is drawn with the collection `open` chosen: that
+    /// one shows all its topics and each of its relations, the others
+    /// five topics and one line per pair.
+    #[sismo::function("map::collections_scene")]
+    fn scene(&self, open: Option<ItemId>) -> Scene {
+        let unfolded = open.and_then(|item| self.position(item));
+        let cards = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| {
+                let shown = if unfolded == Some(i) {
+                    entry.topics.len()
+                } else {
+                    entry.topics.len().min(MAX_ROWS)
+                };
+                Card {
+                    rows: entry.topics[..shown].to_vec(),
+                    more: entry.topics.len() - shown,
+                    ..entry.card.clone()
+                }
+            })
+            .collect();
+        // The topics a closed card leaves out share its last row.
+        let drawn = |end: scene::End| scene::End {
+            row: end.row.map(|row| {
+                if unfolded == Some(end.card) {
+                    row
+                } else {
+                    row.min(MAX_ROWS)
+                }
+            }),
+            ..end
+        };
+        let one = |line: usize, opened: bool| {
+            let (held, join) = (&self.lines[line], self.joins[line]);
+            let words = relate::over_line(&held.relation.phrase);
+            let invite = words.is_none();
+            Line {
+                key: held.relation.id.0,
+                from: drawn(join.from),
+                to: drawn(join.to),
+                stroke: if opened {
+                    Stroke::Opened
+                } else {
+                    Stroke::Plain
+                },
+                arrow: held.relation.arrow,
+                label: words
+                    .or_else(|| self.owns(held.keeper).then(|| tr!("collections-over-none"))),
+                labelled: true,
+                invite,
+                sideways: opened || join.from.row.is_some() || join.to.row.is_some(),
+            }
+        };
+        let lines = self.pairs.iter().flat_map(|pair| {
+            let (a, b) = self.joins[pair[0]].cards();
+            let opened = unfolded.is_some_and(|card| card == a || card == b);
+            if opened || pair.len() == 1 {
+                return pair.iter().map(|&line| one(line, opened)).collect();
+            }
+            let relation = &self.lines[pair[0]].relation;
+            vec![Line {
+                key: pair_key(relation.from.item(), relation.to.item()),
+                from: a.into(),
+                to: b.into(),
+                stroke: Stroke::Bundle,
+                arrow: false,
+                label: Some(tr!("collections-over-many", "count" => pair.len())),
+                labelled: true,
+                invite: false,
+                sideways: false,
+            }]
+        });
+        let proposed = self.proposals.iter().filter_map(|proposal| {
             Some(Line {
                 key: proposal_key(proposal),
-                from: end(collections::End::whole(proposal.a))?,
-                to: end(collections::End::whole(proposal.b))?,
+                from: self.position(proposal.a)?.into(),
+                to: self.position(proposal.b)?.into(),
                 stroke: Stroke::Proposed,
                 arrow: false,
                 label: Some(tr!(
@@ -143,22 +356,61 @@ impl CollectionMap {
                 )),
                 labelled: true,
                 invite: false,
+                sideways: false,
             })
         });
-        Self {
-            scene: Rc::new(Scene {
-                cards,
-                lines: drawn.iter().cloned().chain(proposed).collect(),
-                groups: Vec::new(),
-            }),
-            corners: all.iter().map(|(id, _)| id.0).zip(corners).collect(),
-            lines,
-            proposals,
+        Scene {
+            cards,
+            lines: lines.chain(proposed).collect(),
+            groups: Vec::new(),
+            unfolded,
         }
     }
 
-    fn proposal(&self, key: Key) -> Option<&Proposal> {
-        self.proposals.iter().find(|p| proposal_key(p) == key)
+    /// What drawing a line from `from` to `to` would do.
+    fn foresee(&self, data: &LibraryData, from: End, to: End) -> Option<Aimed> {
+        let refused = |words| {
+            Some(Aimed {
+                words,
+                lands: false,
+            })
+        };
+        if from.collection == to.collection {
+            return match (from.topic, to.topic) {
+                (Some(a), Some(b)) if a != b => refused(tr!("collections-map-same-topics")),
+                (Some(_), None) => refused(tr!("collections-map-own-collection")),
+                _ => None,
+            };
+        }
+        if !self.owns(from.item()) && !self.owns(to.item()) {
+            return refused(tr!("collections-relate-read-only"));
+        }
+        let name = relate::short_name(data, to);
+        let words = if relations::between(&self.lines, from, to).is_some() {
+            tr!("collections-map-drop-existing", "name" => name)
+        } else {
+            tr!("collections-map-drop", "name" => name)
+        };
+        Some(Aimed { words, lands: true })
+    }
+}
+
+/// The scenes of a map, each worked out once: it is asked for on every
+/// render and changes only with the map and with what is chosen.
+#[derive(Debug, Default)]
+struct Scenes(Option<(Rc<CollectionMap>, Option<ItemId>, Rc<Scene>)>);
+
+impl Scenes {
+    fn of(&mut self, map: &Rc<CollectionMap>, open: Option<ItemId>) -> Rc<Scene> {
+        if let Some((of, chosen, scene)) = &self.0
+            && Rc::ptr_eq(of, map)
+            && *chosen == open
+        {
+            return Rc::clone(scene);
+        }
+        let scene = Rc::new(map.scene(open));
+        self.0 = Some((Rc::clone(map), open, Rc::clone(&scene)));
+        scene
     }
 }
 
@@ -166,6 +418,8 @@ impl CollectionMap {
 #[derive(Clone)]
 struct Screen {
     map: Rc<CollectionMap>,
+    scene: Rc<Scene>,
+    compact: bool,
     nav: Navigator,
     placing: Placing,
     chosen: State<Option<Chosen>>,
@@ -177,6 +431,8 @@ impl PartialEq for Screen {
     /// walk every card.
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.map, &other.map)
+            && Rc::ptr_eq(&self.scene, &other.scene)
+            && self.compact == other.compact
             && self.nav == other.nav
             && self.placing == other.placing
             && self.chosen == other.chosen
@@ -186,18 +442,29 @@ impl PartialEq for Screen {
 impl std::fmt::Debug for Screen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Screen")
-            .field("collections", &self.map.scene.cards.len())
+            .field("collections", &self.map.entries.len())
             .finish_non_exhaustive()
     }
 }
 
 impl Screen {
-    /// Show the card of `id`, and the map around it.
-    fn go(&self, id: ItemId) {
+    /// Choose `end`, and bring it to the middle.
+    fn go(&self, end: End) {
+        self.choose(end);
+        self.reveal(end);
+    }
+
+    fn choose(&self, end: End) {
         let mut chosen = self.chosen;
-        chosen.set_if_modified(Some(Chosen::Collection(id)));
-        if let Some(card) = self.map.scene.position(id.0) {
-            self.nav.reveal(self.map.scene.cards[card].area().center());
+        chosen.set_if_modified(Some(Chosen::Place(end)));
+    }
+
+    /// Bring the card of `end`, or its topic, to the middle.
+    fn reveal(&self, end: End) {
+        // As it will be once it is unfolded.
+        let scene = self.map.scene(Some(end.item()));
+        if let Some(at) = scene.end(spot_of(end)) {
+            self.nav.reveal(scene.middle(at));
         }
     }
 
@@ -207,24 +474,29 @@ impl Screen {
             Did::Select(None) => {
                 chosen.set_if_modified(None);
             }
-            Did::Select(Some(key)) => {
-                chosen.set_if_modified(Some(Chosen::Collection(ItemId(key))));
+            Did::Select(Some(spot)) => {
+                let end = end_of(spot);
+                // The sheet of a phone covers half of the map.
+                if self.compact {
+                    self.go(end);
+                } else {
+                    self.choose(end);
+                }
             }
-            Did::Open(key) => close_and(|| crate::flows::open(ItemId(key))),
+            Did::Open(spot) => open(end_of(spot)),
             Did::Place(key, corner) => self.placing.place(&self.map.corners, key, corner),
-            Did::Link(from, to, row) => relate::draw(
-                collections::End::whole(ItemId(from)),
-                collections::End {
-                    collection: to,
-                    topic: row.map(TopicId),
-                },
-            ),
+            Did::Link(from, to) => self.link(end_of(from), end_of(to)),
             Did::Line(key) => {
                 let line = self.map.lines.iter().find(|l| l.relation.id.0 == key);
                 if let Some(line) = line {
-                    if crate::sync::can_edit(line.keeper) {
+                    if self.map.owns(line.keeper) {
                         relate::edit_line(line);
                     }
+                } else if let Some(lines) = self.map.bundle(key) {
+                    // Its relations are told apart in the card of the
+                    // collection the first one starts at.
+                    let from = self.map.lines[lines[0]].relation.from;
+                    self.done(Did::Select(Some(from.collection.into())));
                 } else if self.map.proposal(key).is_some() {
                     chosen.set_if_modified(Some(Chosen::Proposal(key)));
                 }
@@ -232,23 +504,145 @@ impl Screen {
         }
     }
 
-    /// What is chosen, while the map still has it.
-    fn current(&self) -> Option<Chosen> {
-        let chosen = *self.chosen.peek();
-        chosen.filter(|chosen| match chosen {
-            Chosen::Collection(id) => self.map.scene.position(id.0).is_some(),
-            Chosen::Proposal(key) => self.map.proposal(*key).is_some(),
-        })
-    }
-
-    fn back(&self) {
-        let mut chosen = self.chosen;
-        if self.current().is_some() {
-            chosen.set(None);
-        } else {
-            ModalController::get().close();
+    /// Relate what a line was drawn between, or say why not.
+    fn link(&self, from: End, to: End) {
+        let Some(data) = LibraryView::get().peek_data() else {
+            return;
+        };
+        match self.map.foresee(&data, from, to) {
+            Some(Aimed { lands: true, .. }) => relate::draw(from, to),
+            Some(Aimed { words, .. }) => {
+                Toasts::get().show(Toast::new(words));
+            }
+            None => {}
         }
     }
+
+    /// What is chosen, while the map still has it.
+    fn current(&self) -> Option<Chosen> {
+        self.held(*self.chosen.peek())
+    }
+
+    fn held(&self, chosen: Option<Chosen>) -> Option<Chosen> {
+        match chosen? {
+            Chosen::Place(end) => self.map.settled(end).map(Chosen::Place),
+            Chosen::Proposal(key) => self.map.proposal(key).map(|_| Chosen::Proposal(key)),
+        }
+    }
+
+    /// Choose the collection `by` places after the chosen one.
+    fn step_collection(&self, by: isize) {
+        let now = match self.current() {
+            Some(Chosen::Place(end)) => self.map.position(end.item()),
+            _ => None,
+        };
+        if let Some(next) = stepped(now, by, self.map.entries.len()) {
+            self.go(End::whole(ItemId(self.map.entries[next].card.key)));
+        }
+    }
+
+    /// Choose the topic `by` places after the chosen one.
+    fn step_topic(&self, by: isize) {
+        let Some(Chosen::Place(end)) = self.current() else {
+            return self.step_collection(by);
+        };
+        let Some(card) = self.map.position(end.item()) else {
+            return;
+        };
+        let topics = &self.map.entries[card].topics;
+        let now = end
+            .topic
+            .and_then(|topic| topics.iter().position(|(key, _)| *key == topic.0));
+        if let Some(next) = stepped(now, by, topics.len()) {
+            self.go(End {
+                topic: Some(TopicId(topics[next].0)),
+                ..end
+            });
+        }
+    }
+
+    /// Whether anything can be related to `item`.
+    fn links(&self, item: ItemId) -> bool {
+        self.map
+            .position(item)
+            .is_some_and(|card| self.map.entries[card].card.links)
+    }
+
+    /// The keys of what is chosen. Returns whether `e` was one of them.
+    fn key(&self, e: &KeyboardEventData) -> bool {
+        use freya::prelude::Key as Pressed;
+        if e.modifiers.contains(Modifiers::ALT) {
+            match &e.key {
+                Pressed::Named(NamedKey::ArrowLeft) => self.step_collection(-1),
+                Pressed::Named(NamedKey::ArrowRight) => self.step_collection(1),
+                Pressed::Named(NamedKey::ArrowUp) => self.step_topic(-1),
+                Pressed::Named(NamedKey::ArrowDown) => self.step_topic(1),
+                _ => return false,
+            }
+            return true;
+        }
+        let Some(Chosen::Place(end)) = self.current() else {
+            return false;
+        };
+        match &e.key {
+            // A row or a button with the keyboard answers it by itself.
+            Pressed::Named(NamedKey::Enter) if !on_a_control() => open(end),
+            Pressed::Character(c) if c.eq_ignore_ascii_case("r") && e.modifiers.is_empty() => {
+                if self.links(end.item()) {
+                    relate::open(end);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// From a topic to its collection, from there to the whole map, and
+    /// out of it.
+    fn back(&self) {
+        let mut chosen = self.chosen;
+        match self.current() {
+            Some(Chosen::Place(end)) if end.topic.is_some() => {
+                self.choose(End::whole(end.item()));
+            }
+            Some(_) => chosen.set(None),
+            None => ModalController::get().close(),
+        }
+    }
+}
+
+/// Whether something that can be pressed has the keyboard.
+fn on_a_control() -> bool {
+    let role = Platform::get()
+        .current_window()
+        .focused_accessibility_node
+        .peek()
+        .role();
+    matches!(
+        role,
+        AccessibilityRole::Button | AccessibilityRole::Link | AccessibilityRole::Switch
+    )
+}
+
+/// `by` places after `now` among `count`, around the ends.
+fn stepped(now: Option<usize>, by: isize, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match now {
+        None if by < 0 => last,
+        None => 0,
+        Some(at) => at.checked_add_signed(by).map_or(last, |next| next % count),
+    })
+}
+
+/// Open a collection, at a topic when `end` is one.
+fn open(end: End) {
+    close_and(move || match end.topic {
+        Some(topic) => crate::plugins::navigate::open(
+            &collections::reference(end.item(), CollectionAnchor::Topic(topic)),
+            Placement::Preferred,
+        ),
+        None => crate::flows::open(end.item()),
+    });
 }
 
 /// Ask for a name and put a new collection on the map.
@@ -275,7 +669,6 @@ impl Collections {
     /// Back, what this is, tidying up and making a collection.
     fn header(&self, screen: &Screen, compact: bool) -> Rect {
         let placing = screen.placing.clone();
-        let scene = &screen.map.scene;
         rect()
             .width(Size::fill())
             .height(Size::px(if compact { HEADER_COMPACT } else { HEADER }))
@@ -295,7 +688,7 @@ impl Collections {
                     .child(
                         Text::new(tr!(
                             "collections-map-summary",
-                            "collections" => scene.cards.len(),
+                            "collections" => screen.map.entries.len(),
                             "relations" => screen.map.lines.len(),
                         ))
                         .role(TextRole::Meta)
@@ -351,8 +744,22 @@ impl Component for Collections {
         }
         let beats = use_reactive(&beats);
         let places = placing.clone();
+        // What can be changed: asked again when a share is.
+        let shares = crate::sync::use_sync();
+        let looked_at = use_memo(move || {
+            let shares = shares.read();
+            let mut docs: Vec<ItemId> = shares
+                .shares
+                .iter()
+                .filter(|share| !share.can_edit)
+                .flat_map(|share| share.docs.iter().copied())
+                .collect();
+            docs.sort_unstable();
+            docs
+        });
         let map = use_memo(move || {
             beats.read();
+            looked_at.read();
             places.watch();
             Rc::new(
                 LibraryView::get()
@@ -361,20 +768,24 @@ impl Component for Collections {
                     .unwrap_or_default(),
             )
         });
+        let map = Rc::clone(&map.read());
+        // What was chosen may have left the map since.
+        let selected = match *chosen.read() {
+            Some(Chosen::Place(end)) => map.settled(end),
+            _ => None,
+        };
+        let scenes = use_hook(|| Rc::new(RefCell::new(Scenes::default())));
+        let scene = scenes.borrow_mut().of(&map, selected.map(End::item));
         let screen = Screen {
-            map: Rc::clone(&map.read()),
+            map,
+            scene,
+            compact,
             nav: nav.clone(),
             placing,
             chosen,
         };
-        let scene = &screen.map.scene;
-
-        // What was chosen may have left the map since.
+        let scene = &screen.scene;
         let now = *chosen.read();
-        let selected = match now {
-            Some(Chosen::Collection(id)) => scene.position(id.0).map(|_| id),
-            _ => None,
-        };
         let proposal = match now {
             Some(Chosen::Proposal(key)) => screen.map.proposal(key).cloned(),
             _ => None,
@@ -415,14 +826,24 @@ impl Component for Collections {
                 .into_element()
         } else {
             let done = screen.clone();
+            let aimed = Rc::clone(&screen.map);
             Stage {
                 scene: Rc::clone(scene),
                 nav: nav.clone(),
-                selected: selected.map(|id| id.0),
+                selected: selected.map(spot_of),
                 lit,
                 covered,
                 incoming,
                 handle_hint: tr!("collections-map-handle-hint"),
+                row_hint: if compact {
+                    String::new()
+                } else {
+                    tr!("collections-map-row-hint")
+                },
+                on_aim: Some(Callback::new(move |(from, to)| {
+                    let data = LibraryView::get().peek_data()?;
+                    aimed.foresee(&data, end_of(from), end_of(to))
+                })),
                 on_do: EventHandler::new(move |did| done.done(did)),
             }
             .into_element()
@@ -439,10 +860,10 @@ impl Component for Collections {
                 .into_element()
             })
             .or_else(|| {
-                selected.map(|item| {
+                selected.map(|end| {
                     Details {
                         screen: screen.clone(),
-                        item,
+                        end,
                         bottom_inset: self.bottom_inset,
                         height: card_height,
                     }
@@ -450,14 +871,16 @@ impl Component for Collections {
                 })
             });
 
+        // A sheet or a menu over the map has the keys, also the one that
+        // is closing it: by the time the map hears it, it is gone.
+        let covered = ModalController::get().depth() > 1;
         let keys = screen.clone();
         let fit = nav.clone();
         rect()
             .expanded()
             .content(Content::Flex)
             .on_global_key_down(move |e: Event<KeyboardEventData>| {
-                // A sheet or a menu over the map has the keys.
-                if ModalController::get().depth() > 1 {
+                if covered || ModalController::get().depth() > 1 {
                     return;
                 }
                 match &e.key {
@@ -465,13 +888,10 @@ impl Component for Collections {
                         e.stop_propagation();
                         keys.back();
                     }
-                    freya::prelude::Key::Named(NamedKey::Enter) => {
-                        if let Some(Chosen::Collection(id)) = keys.current() {
-                            close_and(|| crate::flows::open(id));
-                        }
-                    }
                     key => {
-                        keys.nav.key(key);
+                        if !keys.key(&e) {
+                            keys.nav.key(key);
+                        }
                     }
                 }
             })
@@ -564,48 +984,186 @@ impl Component for ProposalCard {
     }
 }
 
-/// The card of the selected collection.
+/// The card of the chosen collection or topic.
 #[derive(Clone, PartialEq)]
 struct Details {
     screen: Screen,
-    item: ItemId,
+    end: End,
     bottom_inset: f32,
     height: State<f32>,
+}
+
+impl Details {
+    /// `line` in words; pressing it changes it, or goes to its other end
+    /// when it can only be read.
+    fn line(&self, data: &LibraryData, line: &relations::Line, words: String) -> ListRow {
+        let relation = &line.relation;
+        let there = if relation.from.item() == self.end.item() {
+            relation.to
+        } else {
+            relation.from
+        };
+        let own = self.screen.map.owns(line.keeper);
+        let (screen, line) = (self.screen.clone(), line.clone());
+        let row = if self.end.topic.is_some() {
+            ListRow::new(relate::full_name(data, there))
+                .subtitle(words)
+                .kind(lucide::layers(), color_of(Some(data), there.item()))
+        } else {
+            ListRow::new(words).dense(true)
+        };
+        row.chevron().on_press(move |_| {
+            if own {
+                relate::edit_line(&line);
+            } else {
+                screen.go(there);
+            }
+        })
+    }
+
+    fn boxed(line: &relations::Line, row: ListRow) -> Element {
+        rect()
+            .key(line.relation.id)
+            .width(Size::fill())
+            .corner_radius(tokens::radius::MD)
+            .background(palette().s2)
+            .child(row)
+            .into_element()
+    }
+
+    /// The relations of a topic.
+    fn of_topic(&self, data: &LibraryData) -> Vec<Element> {
+        self.screen
+            .map
+            .lines
+            .iter()
+            .filter(|line| [line.relation.from, line.relation.to].contains(&self.end))
+            .map(|line| {
+                let words = relate::sentence(data, &line.relation);
+                Self::boxed(line, self.line(data, line, words))
+            })
+            .collect()
+    }
+
+    /// The relations of a collection, by the one they join it to; the
+    /// most related first.
+    fn by_collection(&self, data: &LibraryData) -> Vec<Element> {
+        let map = &self.screen.map;
+        let item = self.end.item();
+        let mut groups: Vec<(ItemId, &[usize])> = map
+            .pairs
+            .iter()
+            .filter_map(|pair| {
+                let relation = &map.lines[pair[0]].relation;
+                let ends = (relation.from.item(), relation.to.item());
+                let there = match ends {
+                    (a, b) if a == item => b,
+                    (a, b) if b == item => a,
+                    _ => return None,
+                };
+                Some((there, pair.as_slice()))
+            })
+            .collect();
+        groups.sort_by_key(|(_, lines)| std::cmp::Reverse(lines.len()));
+        groups
+            .into_iter()
+            .map(|(there, lines)| {
+                let screen = self.screen.clone();
+                let head = ListRow::new(relate::name_of(data, there))
+                    .dense(true)
+                    .leading(Leading::Element(dot(color_of(Some(data), there))))
+                    .meta(lines.len().to_string())
+                    .on_press(move |_| screen.go(End::whole(there)));
+                let rows = lines.iter().map(|&line| {
+                    let line = &map.lines[line];
+                    let words = relate::sentence_seen(data, &line.relation, item);
+                    Self::boxed(line, self.line(data, line, words))
+                });
+                rect()
+                    .key(there)
+                    .width(Size::fill())
+                    .spacing(6.0)
+                    .child(head)
+                    .children(rows)
+                    .into_element()
+            })
+            .collect()
+    }
+
+    /// The topics of the collection, to choose one without the map.
+    fn topics(&self) -> Vec<Element> {
+        let map = &self.screen.map;
+        let Some(card) = map.position(self.end.item()) else {
+            return Vec::new();
+        };
+        map.entries[card]
+            .topics
+            .iter()
+            .enumerate()
+            .map(|(row, (key, name))| {
+                let at = scene::End {
+                    card,
+                    row: Some(row),
+                };
+                let count = map
+                    .joins
+                    .iter()
+                    .filter(|join| join.from == at || join.to == at)
+                    .count();
+                let screen = self.screen.clone();
+                let end = End {
+                    topic: Some(TopicId(*key)),
+                    ..self.end
+                };
+                let row = ListRow::new(name.clone()).key(*key).dense(true);
+                let row = if count > 0 {
+                    row.meta(count.to_string())
+                } else {
+                    row
+                };
+                row.on_press(move |_| screen.go(end)).into_element()
+            })
+            .collect()
+    }
+}
+
+/// The colour of a collection beside its name.
+fn dot(color: Color) -> Element {
+    rect()
+        .width(Size::px(10.0))
+        .height(Size::px(10.0))
+        .corner_radius(5.0)
+        .background(color)
+        .into_element()
 }
 
 impl Component for Details {
     #[sismo::function("map::collection_details")]
     fn render(&self) -> impl IntoElement {
-        let p = palette();
         let window = *Platform::get().current_window().root_size.read();
         let mut content = use_state(|| 0.0f32);
-        let item = self.item;
+        let (end, item) = (self.end, self.end.item());
         let Some(data) = LibraryView::get().data() else {
             return rect();
         };
-        let name = data.item(item).map(|i| i.name.clone()).unwrap_or_default();
-        let ties = relations::of(item, &collections::all(&data));
-        let rows: Vec<Element> = ties
-            .iter()
-            .map(|tie| {
-                let there = tie.there.item();
-                let screen = self.screen.clone();
-                rect()
-                    .key(tie.line.relation.id)
-                    .width(Size::fill())
-                    .corner_radius(tokens::radius::MD)
-                    .background(p.s2)
-                    .child(
-                        ListRow::new(data.item(there).map(|i| i.name.clone()).unwrap_or_default())
-                            .subtitle(relate::sentence(&data, &tie.line.relation))
-                            .kind(lucide::layers(), color_of(Some(&data), there))
-                            .chevron()
-                            .on_press(move |_| screen.go(there)),
-                    )
-                    .into_element()
-            })
-            .collect();
-        let most = if width_class().is_compact() {
+        let held = collections::get(item);
+        let caption = end.topic.map_or_else(
+            || page::counts(&held),
+            |topic| {
+                tr!(
+                    "collections-map-topic-of",
+                    "name" => relate::name_of(&data, item),
+                    "pieces" => held.pieces_in(Some(topic)).count(),
+                )
+            },
+        );
+        let (rows, topics) = if end.topic.is_some() {
+            (self.of_topic(&data), Vec::new())
+        } else {
+            (self.by_collection(&data), self.topics())
+        };
+        let compact = width_class().is_compact();
+        let most = if compact {
             window.height * 0.3
         } else {
             (window.height - 420.0).max(120.0)
@@ -618,10 +1176,21 @@ impl Component for Details {
                     .on_press(move |_: Event<PressEventData>| run()),
             )
         };
+        let none = rows.is_empty();
+        let relations = if none {
+            Text::new(tr!("collections-unrelated-title"))
+                .role(TextRole::Meta)
+                .into_element()
+        } else {
+            Section::new(tr!("collections-relations"))
+                .child(rect().width(Size::fill()).spacing(8.0).children(rows))
+                .into_element()
+        };
+        let whole = self.screen.clone();
         side_card(self.bottom_inset, self.height)
             .child(card_head(
-                name,
-                Some(page::counts(&collections::get(item))),
+                relate::short_name(&data, end),
+                Some(caption),
                 self.screen.chosen,
             ))
             .child(
@@ -632,33 +1201,243 @@ impl Component for Details {
                     .spacing(8.0)
                     .child(button(
                         Button::new(tr!("common-open")).primary(),
-                        Box::new(move || close_and(|| crate::flows::open(item))),
+                        Box::new(move || open(end)),
                     ))
-                    .child(button(
-                        Button::new(tr!("collections-relate-with")).tonal(),
-                        Box::new(move || relate::open(collections::End::whole(item))),
-                    )),
+                    .maybe_child(self.screen.links(item).then(|| {
+                        button(
+                            Button::new(tr!("collections-relate-with")).tonal(),
+                            Box::new(move || relate::open(end)),
+                        )
+                    })),
             )
-            .child(if rows.is_empty() {
-                Text::new(tr!("collections-unrelated-title"))
-                    .role(TextRole::Meta)
-                    .into_element()
-            } else {
+            .child(
                 ScrollView::new()
                     .width(Size::fill())
                     .height(Size::px(shown))
                     .child(ScrollContent::new(
                         rect()
                             .width(Size::fill())
+                            .spacing(16.0)
                             .on_sized(move |e: Event<SizedEventData>| {
                                 content.set_if_modified(e.area.height());
                             })
-                            .child(
-                                Section::new(tr!("collections-relations"))
-                                    .child(rect().width(Size::fill()).spacing(8.0).children(rows)),
-                            ),
-                    ))
-                    .into_element()
+                            .child(relations)
+                            .maybe_child((!topics.is_empty()).then(|| {
+                                Section::new(tr!("collections-map-topics"))
+                                    .child(rect().width(Size::fill()).children(topics))
+                            })),
+                    )),
+            )
+            .maybe_child(end.topic.is_some().then(|| {
+                ListRow::new(tr!("collections-map-whole"))
+                    .dense(true)
+                    .icon(lucide::chevron_left())
+                    .on_press(move |_| whole.choose(End::whole(item)))
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::collections::{Phrase, Relation, RelationId};
+
+    const fn id(n: u16) -> ItemId {
+        let [a, b] = n.to_be_bytes();
+        ItemId([a, b, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7])
+    }
+
+    /// `count` collections of `topics` topics each.
+    fn many(count: u16, topics: usize) -> Vec<(ItemId, Collection)> {
+        (0..count)
+            .map(|n| {
+                let mut held = Collection::default();
+                for t in 0..topics {
+                    held.topic_named(&format!("Topic {t}"), 0);
+                }
+                (id(n), held)
             })
+            .collect()
+    }
+
+    fn end(all: &[(ItemId, Collection)], card: usize, topic: Option<usize>) -> End {
+        End {
+            topic: topic.map(|t| all[card].1.topics[t].id),
+            ..End::whole(all[card].0)
+        }
+    }
+
+    fn join(all: &mut [(ItemId, Collection)], from: End, to: End) {
+        let made: usize = all.iter().map(|(_, held)| held.relations.len()).sum();
+        let mut key = [9; 16];
+        key[..8].copy_from_slice(&(made as u64).to_be_bytes());
+        let keeper = all.iter_mut().find(|(id, _)| *id == from.item());
+        keeper.expect("its keeper").1.relations.push(Relation {
+            id: RelationId(key),
+            from,
+            to,
+            phrase: Phrase::UsedIn,
+            arrow: true,
+            created_at: made as u64,
+        });
+    }
+
+    fn built(
+        all: &[(ItemId, Collection)],
+        own: &[bool],
+        proposals: Vec<Proposal>,
+    ) -> CollectionMap {
+        let all: Vec<_> = all
+            .iter()
+            .map(|(id, held)| (*id, Arc::new(held.clone())))
+            .collect();
+        CollectionMap::build(
+            &LibraryData::default(),
+            &all,
+            own,
+            &HashMap::new(),
+            Arc::new(proposals),
+        )
+    }
+
+    #[test]
+    fn a_pair_is_one_line_until_one_of_its_ends_is_chosen() {
+        let mut all = many(3, 7);
+        let (whole, last) = (end(&all, 0, None), end(&all, 0, Some(6)));
+        let (other, first) = (end(&all, 1, None), end(&all, 1, Some(0)));
+        // Both ways, whole and by topic, are counted together.
+        join(&mut all, whole, other);
+        join(&mut all, first, last);
+        let third = end(&all, 2, Some(3));
+        join(&mut all, first, third);
+        let map = built(&all, &[true; 3], Vec::new());
+
+        let rest = map.scene(None);
+        assert_eq!(rest.lines.len(), 2);
+        let line = &rest.lines[0];
+        assert_eq!((line.stroke, line.arrow), (Stroke::Bundle, false));
+        assert_eq!(
+            line.label.as_deref(),
+            Some(&*tr!("collections-over-many", "count" => 2))
+        );
+        assert_eq!((line.from.row, line.to.row), (None, None));
+        assert_eq!(map.bundle(line.key).map(<[usize]>::len), Some(2));
+        // The one with a single relation keeps what it says and its rows.
+        let single = &rest.lines[1];
+        assert_eq!((single.stroke, single.arrow), (Stroke::Plain, true));
+        assert_eq!((single.from.row, single.to.row), (Some(0), Some(0)));
+
+        // Of the one that is not chosen, only the pair is opened.
+        let opened = map.scene(Some(all[0].0));
+        let strokes: Vec<_> = opened.lines.iter().map(|l| l.stroke).collect();
+        assert_eq!(strokes, [Stroke::Opened, Stroke::Opened, Stroke::Plain]);
+        assert!(opened.lines.iter().all(|line| line.sideways));
+        assert_eq!(opened.unfolded, Some(0));
+        assert_eq!(opened.cards[0].rows.len(), 7);
+        assert_eq!((opened.cards[1].rows.len(), opened.cards[1].more), (5, 2));
+        // No card moves, and the map takes the same room.
+        for (a, b) in rest.cards.iter().zip(&opened.cards) {
+            assert_eq!(a.corner, b.corner);
+        }
+        assert_eq!(rest.extent(), opened.extent());
+    }
+
+    #[test]
+    fn lines_of_topics_out_of_sight_end_at_the_last_row() {
+        let mut all = many(2, 8);
+        for topic in 0..7 {
+            let (from, to) = (end(&all, 0, Some(topic)), end(&all, 1, Some(7)));
+            join(&mut all, from, to);
+        }
+        let map = built(&all, &[true; 2], Vec::new());
+        // From the other side, the first card stays closed.
+        let scene = map.scene(Some(all[1].0));
+        let rows: Vec<_> = scene.lines.iter().map(|line| line.from.row).collect();
+        assert_eq!(rows, [0, 1, 2, 3, 4, 5, 5].map(Some));
+        assert_eq!(scene.cards[0].more, 3);
+        // The related topic comes first there, whatever its order was.
+        assert_eq!(scene.lines[0].to.row, Some(0));
+        assert_eq!(scene.cards[1].rows[0].0, all[1].1.topics[7].id.0);
+    }
+
+    #[test]
+    fn what_goes_is_no_longer_chosen() {
+        let all = many(2, 2);
+        let map = built(&all, &[true; 2], Vec::new());
+        let topic = end(&all, 0, Some(1));
+        assert_eq!(map.settled(topic), Some(topic));
+        let mut less = all.clone();
+        less[0].1.topics.pop();
+        let whole = Some(End::whole(all[0].0));
+        assert_eq!(built(&less, &[true; 2], Vec::new()).settled(topic), whole);
+        assert_eq!(built(&all[1..], &[true], Vec::new()).settled(topic), None);
+    }
+
+    #[test]
+    fn what_a_line_would_do_is_said_before_letting_go() {
+        let mut all = many(3, 2);
+        let (a, b) = (end(&all, 0, Some(0)), end(&all, 1, Some(0)));
+        join(&mut all, a, b);
+        let map = built(&all, &[true, false, false], Vec::new());
+        let data = LibraryData::default();
+        let lands = |from, to| map.foresee(&data, from, to).map(|aimed| aimed.lands);
+        assert_eq!(lands(a, end(&all, 1, Some(1))), Some(true));
+        // There already, drawn from either side: it opens.
+        let words = map.foresee(&data, b, a).map(|aimed| aimed.words);
+        assert_eq!(
+            words,
+            Some(tr!("collections-map-drop-existing", "name" => relate::short_name(&data, a)))
+        );
+        assert_eq!(lands(a, end(&all, 0, Some(1))), Some(false));
+        assert_eq!(lands(a, end(&all, 0, None)), Some(false));
+        assert_eq!(lands(end(&all, 0, None), a), None);
+        // Between two that can only be read there is nowhere to keep it.
+        assert_eq!(lands(b, end(&all, 2, None)), Some(false));
+        assert!(map.entries.iter().all(|entry| entry.card.links));
+        let read_only = built(&all, &[false; 3], Vec::new());
+        assert!(read_only.entries.iter().all(|entry| !entry.card.links));
+    }
+
+    /// Generous: a frame is drawn from what this leaves worked out.
+    #[test]
+    fn a_large_map_is_set_out_once_and_drawn_cheaply() {
+        let mut all = many(200, 12);
+        for n in 0..800 {
+            let (a, b) = (n % 200, (n * 7 + 1 + n / 200) % 200);
+            if a != b {
+                let (from, to) = (end(&all, a, Some(n % 12)), end(&all, b, Some(n % 5)));
+                join(&mut all, from, to);
+            }
+        }
+        let start = Instant::now();
+        let map = Rc::new(built(&all, &[true; 200], Vec::new()));
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        let mut scenes = Scenes::default();
+        let start = Instant::now();
+        let rest = scenes.of(&map, None);
+        let open = scenes.of(&map, Some(all[3].0));
+        assert!(
+            start.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(rest.lines.len() <= open.lines.len());
+        // Asked again on every render, it is the same one.
+        assert!(Rc::ptr_eq(&open, &scenes.of(&map, Some(all[3].0))));
+    }
+
+    #[test]
+    fn stepping_goes_around() {
+        assert_eq!(stepped(None, 1, 3), Some(0));
+        assert_eq!(stepped(None, -1, 3), Some(2));
+        assert_eq!(stepped(Some(2), 1, 3), Some(0));
+        assert_eq!(stepped(Some(0), -1, 3), Some(2));
+        assert_eq!(stepped(None, 1, 0), None);
     }
 }

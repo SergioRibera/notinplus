@@ -12,6 +12,9 @@ mod scene;
 mod stage;
 mod view;
 
+#[cfg(test)]
+pub(in crate::screens) use stage::probe;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

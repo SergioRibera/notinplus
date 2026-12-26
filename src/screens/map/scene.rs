@@ -28,15 +28,28 @@ pub(super) const MAX_ROWS: usize = 5;
 pub(super) const DOT_RADIUS: f32 = 7.0;
 /// Radius of the handle that starts a line, in stage pixels.
 pub(super) const HANDLE_RADIUS: f32 = 7.0;
+/// The same for the handle of a row under a finger.
+pub(super) const FINGER_HANDLE_RADIUS: f32 = 11.0;
 /// How far from its centre the handle can be grabbed.
 const HANDLE_REACH: f32 = 20.0;
+/// How far from its centre a finger grabs the handle of a row.
+const FINGER_REACH: f32 = 24.0;
+/// How far from its centre the handle of a row that is only pointed at
+/// can be grabbed: its card is there to be moved too.
+const HOVER_REACH: f32 = 13.0;
 /// How far from a dot it can be tapped.
 const DOT_REACH: f32 = 16.0;
-/// How far from a line's label it can be tapped.
-const LABEL_REACH: (f32, f32) = (60.0, 18.0);
+/// How far past its edge a line's label can be tapped.
+const LABEL_SLACK: f32 = 5.0;
+/// Widest the words over a line get, and half the height of what is
+/// around them.
+pub(super) const LABEL_WIDTH: f32 = 220.0;
+pub(super) const LABEL_HALF: f32 = 13.0;
+/// Smallest size of the words over a line.
+const LABEL_LEAST: f32 = 0.75;
 
 /// How much of a card there is room to show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Level {
     /// Dots and the names of the groups.
     Far,
@@ -75,16 +88,25 @@ pub(super) struct Card {
     pub(super) detail: Option<String>,
     pub(super) icon: Bytes,
     pub(super) tint: Color,
-    /// Named parts of the card a line can start or end at.
+    /// Named parts of the card a line can start or end at, as many as
+    /// it shows.
     pub(super) rows: Vec<(Key, String)>,
+    /// Parts it only counts, after its rows.
+    pub(super) more: usize,
+    /// Lines can start here.
+    pub(super) links: bool,
 }
 
 impl Card {
-    /// Size of a card with `rows` rows.
+    /// Size of a card at rest that has `rows` rows.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // a handful of rows
     pub(super) fn size(rows: usize) -> (f32, f32) {
-        let shown = rows.min(MAX_ROWS) + usize::from(rows > MAX_ROWS);
+        Self::size_of(rows.min(MAX_ROWS) + usize::from(rows > MAX_ROWS))
+    }
+
+    /// Size of a card with room for `shown` rows.
+    #[allow(clippy::cast_precision_loss)] // the topics of a collection
+    fn size_of(shown: usize) -> (f32, f32) {
         let body = if shown == 0 {
             0.0
         } else {
@@ -101,8 +123,29 @@ impl Card {
     /// The card if its corner were at `corner`.
     #[must_use]
     pub(super) fn area_at(&self, (x, y): (f32, f32)) -> Bounds {
-        let (w, h) = Self::size(self.rows.len());
+        let (w, h) = Self::size_of(self.rows.len() + usize::from(self.more > 0));
         Bounds::new(x, y, x + w, y + h)
+    }
+
+    /// The card as it is at rest, with its corner at `corner`: the same
+    /// whether or not it is unfolded.
+    #[must_use]
+    pub(super) fn folded_at(&self, (x, y): (f32, f32)) -> Bounds {
+        let (w, h) = Self::size(self.rows.len() + self.more);
+        Bounds::new(x, y, x + w, y + h)
+    }
+
+    /// The row at `inside`, from the corner of the card. The space
+    /// between two rows belongs to the nearest.
+    fn row_at(&self, inside: (f32, f32)) -> Option<usize> {
+        let down = inside.1 - (CARD_HEAD - ROW_GAP / 2.0);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "not negative, and far fewer rows than fit"
+        )]
+        let row = (down >= 0.0).then(|| (down / (ROW_HEIGHT + ROW_GAP)) as usize)?;
+        (row < self.rows.len()).then_some(row)
     }
 
     /// Area of row `row`, relative to the corner of the card.
@@ -122,6 +165,10 @@ pub(super) enum Stroke {
     Plain,
     Thin,
     Proposed,
+    /// Several at once.
+    Bundle,
+    /// One of what is chosen.
+    Opened,
 }
 
 /// One end of a line: a card, or one of its rows.
@@ -151,6 +198,8 @@ pub(super) struct Line {
     pub(super) labelled: bool,
     /// The label asks for words instead of saying them.
     pub(super) invite: bool,
+    /// It touches its cards only on their left and right.
+    pub(super) sideways: bool,
 }
 
 /// Connected cards, under one name.
@@ -166,13 +215,62 @@ pub(super) struct Scene {
     pub(super) cards: Vec<Card>,
     pub(super) lines: Vec<Line>,
     pub(super) groups: Vec<Group>,
+    /// The card that shows all its rows, over the others.
+    pub(super) unfolded: Option<usize>,
+}
+
+/// A card, or one of its rows, by name: what the map holds may change
+/// between one moment and the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Spot {
+    pub(super) card: Key,
+    pub(super) row: Option<Key>,
+}
+
+impl From<Key> for Spot {
+    fn from(card: Key) -> Self {
+        Self { card, row: None }
+    }
+}
+
+/// What the pointer has to do with the map before it presses anything.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Pointing {
+    /// The card or the row that is chosen.
+    pub(super) selected: Option<End>,
+    /// The row a mouse is over.
+    pub(super) hover: Option<End>,
+    /// It is a finger.
+    pub(super) finger: bool,
+    /// Widens the targets.
+    pub(super) slack: f32,
+}
+
+/// What the selection lights; the rest is dimmed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Lit {
+    pub(super) cards: HashSet<usize>,
+    /// Lit rows of the lit cards, by where a line touches them; `None`
+    /// for all of them.
+    pub(super) rows: Option<HashSet<(usize, usize)>>,
+    /// One per line.
+    pub(super) lines: Vec<bool>,
+}
+
+impl Lit {
+    #[must_use]
+    pub(super) fn row(&self, card: usize, row: usize) -> bool {
+        self.rows
+            .as_ref()
+            .is_none_or(|rows| rows.contains(&(card, row)))
+    }
 }
 
 /// What is under a point of the stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
-    /// The handle of the selected card.
-    Handle(usize),
+    /// The handle of a card or of one of its rows.
+    Handle(End),
     Card {
         card: usize,
         row: Option<usize>,
@@ -240,17 +338,41 @@ impl Side {
     }
 }
 
-/// Sides two boxes face each other with.
-fn facing(a: &Bounds, b: &Bounds) -> (Side, Side) {
+/// Sides two boxes face each other with. `sideways` when they may only
+/// touch on their left and right.
+fn facing(a: &Bounds, b: &Bounds, sideways: bool) -> (Side, Side) {
     if b.x0 >= a.x1 {
         (Side::Right, Side::Left)
     } else if b.x1 <= a.x0 {
         (Side::Left, Side::Right)
+    } else if sideways {
+        // One over the other: around the side that sticks out least.
+        let right = (a.x1 - b.x1).abs() <= (a.x0 - b.x0).abs();
+        let side = if right { Side::Right } else { Side::Left };
+        (side, side)
     } else if b.center().1 >= a.center().1 {
         (Side::Bottom, Side::Top)
     } else {
         (Side::Top, Side::Bottom)
     }
+}
+
+/// Words over a line, on the stage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Label {
+    pub(super) line: usize,
+    /// Its middle.
+    pub(super) at: (f32, f32),
+    pub(super) size: f32,
+    /// About what it takes up.
+    pub(super) area: Bounds,
+}
+
+/// About half the width of a label that says `words`: whether two of
+/// them meet is asked before any is laid out.
+#[expect(clippy::cast_precision_loss, reason = "a few words")]
+fn label_half(words: &str) -> f32 {
+    (words.chars().count() as f32 * 7.0).min(LABEL_WIDTH) / 2.0 + 14.0
 }
 
 /// Where a card being dragged is, over what the scene says.
@@ -274,12 +396,54 @@ impl Scene {
         }
     }
 
-    /// The area around every card.
+    /// Area of card `card` as it is at rest.
+    #[must_use]
+    pub(super) fn folded(&self, card: usize, moved: Moved) -> Bounds {
+        let Some(found) = self.cards.get(card) else {
+            return Bounds::default();
+        };
+        match moved {
+            Some((dragged, corner)) if dragged == card => found.folded_at(corner),
+            _ => found.folded_at(found.corner),
+        }
+    }
+
+    /// Where the scene has `spot`. A row that is gone, or that its card
+    /// only counts, is the card.
+    #[must_use]
+    pub(super) fn end(&self, spot: Spot) -> Option<End> {
+        let card = self.position(spot.card)?;
+        let row = spot.row.and_then(|row| {
+            self.cards[card]
+                .rows
+                .iter()
+                .position(|(key, _)| *key == row)
+        });
+        Some(End { card, row })
+    }
+
+    /// The middle of `end`, in map units.
+    #[must_use]
+    pub(super) fn middle(&self, end: End) -> (f32, f32) {
+        self.end_area(end, None).center()
+    }
+
+    /// The name of `end`.
+    #[must_use]
+    pub(super) fn spot(&self, end: End) -> Option<Spot> {
+        let card = self.cards.get(end.card)?;
+        Some(Spot {
+            card: card.key,
+            row: end.row.and_then(|row| Some(card.rows.get(row)?.0)),
+        })
+    }
+
+    /// The area around every card at rest.
     #[must_use]
     pub(super) fn extent(&self) -> Bounds {
         self.cards
             .iter()
-            .map(Card::area)
+            .map(|card| card.folded_at(card.corner))
             .reduce(|a, b| a.union(&b))
             .unwrap_or_default()
     }
@@ -288,14 +452,15 @@ impl Scene {
     /// map, not once per frame.
     #[must_use]
     pub(super) fn content(&self) -> Content {
-        Content::new(self.cards.iter().map(Card::area).collect())
+        let now: Vec<Bounds> = self.cards.iter().map(Card::area).collect();
+        Content::new(now).within(self.extent())
     }
 
     /// Area a line's end touches: its row, or the whole card.
     fn end_area(&self, end: End, moved: Moved) -> Bounds {
         let area = self.area(end.card, moved);
         end.row.map_or(area, |row| {
-            let inner = Card::row_area(row.min(MAX_ROWS));
+            let inner = Card::row_area(row);
             Bounds::new(area.x0, area.y0 + inner.y0, area.x1, area.y0 + inner.y1)
         })
     }
@@ -305,6 +470,7 @@ impl Scene {
     fn touched(&self, end: End, side: Side, moved: Moved) -> Bounds {
         let mut area = self.end_area(end, moved);
         let rows = self.cards.get(end.card).is_some_and(|c| !c.rows.is_empty());
+        let rows = rows || self.unfolded == Some(end.card);
         if end.row.is_none() && rows && matches!(side, Side::Left | Side::Right) {
             area.y1 = area.y0 + CARD_HEAD;
         }
@@ -331,7 +497,7 @@ impl Scene {
                 self.end_area(line.from, moved),
                 self.end_area(line.to, moved),
             );
-            let (side_a, side_b) = facing(&a, &b);
+            let (side_a, side_b) = facing(&a, &b, line.sideways);
             sides.push((
                 self.touched(line.from, side_a, moved),
                 side_a,
@@ -387,71 +553,222 @@ impl Scene {
             .collect()
     }
 
-    /// What is at the stage point `at`. `slack` widens the targets for
-    /// fingers.
+    /// What is at the stage point `at`.
     #[must_use]
     #[sismo::function("map::hit")]
     pub(super) fn hit(
         &self,
         at: (f32, f32),
         view: View,
-        selected: Option<usize>,
-        slack: f32,
+        pointing: Pointing,
+        lit: Option<&Lit>,
     ) -> Option<Hit> {
-        if let Some(card) = selected.filter(|&c| c < self.cards.len()) {
-            let (hx, hy) = self.handle(card, view, None);
-            if (at.0 - hx).hypot(at.1 - hy) <= HANDLE_REACH {
-                return Some(Hit::Handle(card));
-            }
+        if let Some(end) = self.grabbed(at, view, pointing) {
+            return Some(Hit::Handle(end));
         }
-        let point = view.to_map(at);
+        if let Some(end) = self.card_at(at, view, lit, pointing.slack) {
+            return Some(Hit::Card {
+                card: end.card,
+                row: end.row,
+            });
+        }
         if Level::of(view.scale) == Level::Far {
+            return None;
+        }
+        let slack = LABEL_SLACK + pointing.slack;
+        self.labels(&self.routes(None), view, lit)
+            .into_iter()
+            .find(|label| label.area.grown(slack).contains(at))
+            .map(|label| Hit::Line(label.line))
+    }
+
+    /// The handle at the stage point `at`.
+    fn grabbed(&self, at: (f32, f32), view: View, pointing: Pointing) -> Option<End> {
+        let within = |end: End, reach: f32| {
+            let (x, y) = self.handle(end, view, None)?;
+            ((at.0 - x).hypot(at.1 - y) <= reach).then_some(end)
+        };
+        let reach = match pointing.selected {
+            Some(End { row: Some(_), .. }) if pointing.finger => FINGER_REACH,
+            _ => HANDLE_REACH,
+        };
+        pointing
+            .selected
+            .and_then(|end| within(end, reach))
+            .or_else(|| pointing.hover.and_then(|end| within(end, HOVER_REACH)))
+    }
+
+    /// The card at the stage point `at`, and its row there while rows
+    /// can be read.
+    #[must_use]
+    pub(super) fn card_at(
+        &self,
+        at: (f32, f32),
+        view: View,
+        lit: Option<&Lit>,
+        slack: f32,
+    ) -> Option<End> {
+        let level = Level::of(view.scale);
+        if level == Level::Far {
             return self
                 .cards
                 .iter()
                 .enumerate()
                 .map(|(i, card)| {
-                    let (x, y) = view.to_stage(card.area().center());
+                    let (x, y) = view.to_stage(card.folded_at(card.corner).center());
                     (i, (at.0 - x).hypot(at.1 - y))
                 })
                 .filter(|&(_, distance)| distance <= DOT_REACH + slack)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(card, _)| Hit::Card { card, row: None });
+                .map(|(card, _)| End::from(card));
         }
-        // The last card is painted on top.
-        let over = self
-            .cards
-            .iter()
-            .rposition(|card| card.area().contains(point));
-        if let Some(card) = over {
-            let corner = self.cards[card].corner;
-            let inside = (point.0 - corner.0, point.1 - corner.1);
-            let row = (0..self.cards[card].rows.len().min(MAX_ROWS))
-                .find(|&row| Card::row_area(row).contains(inside));
-            return Some(Hit::Card { card, row });
-        }
-        self.lines
-            .iter()
-            .zip(self.routes(None))
-            .position(|(line, route)| {
-                let (x, y) = view.to_stage(route.middle());
-                line.labelled
-                    && (at.0 - x).abs() <= LABEL_REACH.0
-                    && (at.1 - y).abs() <= LABEL_REACH.1
+        let point = view.to_map(at);
+        let over = |card: usize| self.cards[card].area().contains(point);
+        // As painted: the unfolded card on top, then what is lit, and
+        // among equals the last one.
+        let card = self
+            .unfolded
+            .filter(|&card| card < self.cards.len() && over(card))
+            .or_else(|| {
+                let lit = &lit?.cards;
+                (0..self.cards.len()).rfind(|card| lit.contains(card) && over(*card))
             })
-            .map(Hit::Line)
+            .or_else(|| (0..self.cards.len()).rfind(|&card| over(card)))?;
+        let found = &self.cards[card];
+        let inside = (point.0 - found.corner.0, point.1 - found.corner.1);
+        let row = (level != Level::Small)
+            .then(|| found.row_at(inside))
+            .flatten();
+        Some(End { card, row })
     }
 
-    /// Where the handle of card `card` is on the stage: the middle of
-    /// its top edge.
+    /// The row of a card that links a mouse at `at` is over, with `now`
+    /// the one it was over: its handle is partly outside the card.
     #[must_use]
-    pub(super) fn handle(&self, card: usize, view: View, moved: Moved) -> (f32, f32) {
-        let area = self.area(card, moved);
-        if Level::of(view.scale) == Level::Far {
-            let (x, y) = view.to_stage(area.center());
-            return (x, HANDLE_RADIUS.mul_add(-2.0, y - DOT_RADIUS));
+    pub(super) fn hovered(
+        &self,
+        at: (f32, f32),
+        view: View,
+        lit: Option<&Lit>,
+        now: Option<End>,
+    ) -> Option<End> {
+        let pointing = Pointing {
+            hover: now,
+            ..Pointing::default()
+        };
+        self.grabbed(at, view, pointing).or_else(|| {
+            self.card_at(at, view, lit, 0.0)
+                .filter(|end| end.row.is_some() && self.cards[end.card].links)
+        })
+    }
+
+    /// Where the handle of `end` is on the stage: the middle of the top
+    /// edge of a card, the right edge of a row. A card nothing can be
+    /// joined to has none, nor does a row too small to read.
+    #[must_use]
+    pub(super) fn handle(&self, end: End, view: View, moved: Moved) -> Option<(f32, f32)> {
+        self.cards.get(end.card).filter(|card| card.links)?;
+        Some(match (Level::of(view.scale), end.row) {
+            (Level::Far, None) => {
+                let (x, y) = view.to_stage(self.folded(end.card, moved).center());
+                (x, HANDLE_RADIUS.mul_add(-2.0, y - DOT_RADIUS))
+            }
+            (_, None) => {
+                let area = self.area(end.card, moved);
+                view.to_stage((area.center().0, area.y0))
+            }
+            (Level::Far | Level::Small, Some(_)) => return None,
+            (_, Some(_)) => {
+                let area = self.end_area(end, moved);
+                view.to_stage((area.x1, area.center().1))
+            }
+        })
+    }
+
+    /// What choosing `end` lights: the lines that touch it and what they
+    /// join it to. What is only proposed stays dimmed.
+    #[must_use]
+    #[sismo::function("map::lit")]
+    pub(super) fn lit(&self, end: End) -> Lit {
+        let lines: Vec<bool> = self
+            .lines
+            .iter()
+            .map(|line| {
+                line.stroke != Stroke::Proposed
+                    && [line.from, line.to].iter().any(|touched| {
+                        touched.card == end.card && (end.row.is_none() || touched.row == end.row)
+                    })
+            })
+            .collect();
+        let ends = || {
+            self.lines
+                .iter()
+                .zip(&lines)
+                .filter(|(_, lit)| **lit)
+                .flat_map(|(line, _)| [line.from, line.to])
+        };
+        let mut rows: HashSet<(usize, usize)> = ends()
+            .filter_map(|touched| Some((touched.card, touched.row?)))
+            .collect();
+        match (end.row, self.cards.get(end.card)) {
+            (Some(row), _) => {
+                rows.insert((end.card, row));
+            }
+            (None, Some(card)) => rows.extend((0..=card.rows.len()).map(|row| (end.card, row))),
+            (None, None) => {}
         }
-        view.to_stage((area.center().0, area.y0))
+        Lit {
+            cards: ends()
+                .map(|touched| touched.card)
+                .chain([end.card])
+                .collect(),
+            rows: Some(rows),
+            lines,
+        }
+    }
+
+    /// `cards` lit, and the lines between them.
+    #[must_use]
+    pub(super) fn lit_among(&self, cards: &HashSet<usize>) -> Lit {
+        Lit {
+            cards: cards.clone(),
+            rows: None,
+            lines: self
+                .lines
+                .iter()
+                .map(|line| cards.contains(&line.from.card) && cards.contains(&line.to.card))
+                .collect(),
+        }
+    }
+
+    /// The words that show over lines drawn along `routes`: those that
+    /// are lit, but for the ones that would cover another.
+    #[must_use]
+    pub(super) fn labels(&self, routes: &[Route], view: View, lit: Option<&Lit>) -> Vec<Label> {
+        let level = Level::of(view.scale);
+        let size = view.scale.clamp(LABEL_LEAST, 1.0);
+        let mut shown: Vec<Label> = Vec::new();
+        for (i, (line, route)) in self.lines.iter().zip(routes).enumerate() {
+            let Some(words) = line.label.as_deref() else {
+                continue;
+            };
+            let dimmed = lit.is_some_and(|lit| !lit.lines.get(i).copied().unwrap_or_default());
+            if dimmed || !(line.labelled || level == Level::Near) {
+                continue;
+            }
+            let at = view.to_stage(route.middle());
+            let (w, h) = (label_half(words) * size, LABEL_HALF * size);
+            let area = Bounds::new(at.0 - w, at.1 - h, at.0 + w, at.1 + h);
+            if shown.iter().all(|other| !other.area.touches(&area)) {
+                shown.push(Label {
+                    line: i,
+                    at,
+                    size,
+                    area,
+                });
+            }
+        }
+        shown
     }
 
     /// The scene with just `card` and what it is joined to, where they
@@ -482,6 +799,7 @@ impl Scene {
                 })
                 .collect(),
             groups: Vec::new(),
+            unfolded: None,
         }
     }
 
@@ -511,7 +829,12 @@ fn route(a: &Bounds, side_a: Side, oa: f32, b: &Bounds, side_b: Side, ob: f32) -
         Side::Left | Side::Right => (to.0 - from.0).abs(),
         Side::Top | Side::Bottom => (to.1 - from.1).abs(),
     };
-    let reach = (reach / 2.0).max(24.0);
+    let reach = if side_a == side_b {
+        // Out and back in, wider the farther it goes.
+        ((to.1 - from.1).abs() * 0.25).clamp(40.0, 110.0) + reach
+    } else {
+        (reach / 2.0).max(24.0)
+    };
     let out = |(x, y): (f32, f32), side: Side| {
         let (nx, ny) = side.normal();
         (nx.mul_add(reach, x), ny.mul_add(reach, y))
@@ -525,9 +848,11 @@ fn route(a: &Bounds, side_a: Side, oa: f32, b: &Bounds, side_b: Side, ob: f32) -
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::collections::HashSet;
+
     use freya::prelude::{Bytes, Color};
 
-    use super::{CARD_WIDTH, Card, End, Hit, Line, Scene, Stroke};
+    use super::{CARD_WIDTH, Card, End, Hit, Line, MAX_ROWS, Pointing, Scene, Stroke};
     use crate::screens::map::view::View;
 
     pub(in crate::screens::map) fn card(seed: u8, corner: (f32, f32)) -> Card {
@@ -540,6 +865,8 @@ pub(super) mod tests {
             icon: Bytes::new(),
             tint: Color::WHITE,
             rows: Vec::new(),
+            more: 0,
+            links: true,
         }
     }
 
@@ -553,6 +880,7 @@ pub(super) mod tests {
             label: None,
             labelled: false,
             invite: false,
+            sideways: false,
         }
     }
 
@@ -565,6 +893,14 @@ pub(super) mod tests {
             ],
             lines: vec![line(0, 2), line(0, 1)],
             groups: Vec::new(),
+            unfolded: None,
+        }
+    }
+
+    fn chose(end: impl Into<End>) -> Pointing {
+        Pointing {
+            selected: Some(end.into()),
+            ..Pointing::default()
         }
     }
 
@@ -588,13 +924,19 @@ pub(super) mod tests {
     fn the_handle_wins_over_the_card_under_it() {
         let scene = scene();
         let view = View::default();
-        let top = scene.handle(0, view, None);
-        assert_eq!(scene.hit(top, view, Some(0), 0.0), Some(Hit::Handle(0)));
+        let top = scene.handle(0.into(), view, None).unwrap();
         assert_eq!(
-            scene.hit((10.0, 30.0), view, Some(0), 0.0),
+            scene.hit(top, view, chose(0), None),
+            Some(Hit::Handle(0.into()))
+        );
+        assert_eq!(
+            scene.hit((10.0, 30.0), view, chose(0), None),
             Some(Hit::Card { card: 0, row: None })
         );
-        assert_eq!(scene.hit((300.0, 400.0), view, None, 0.0), None);
+        assert_eq!(
+            scene.hit((300.0, 400.0), view, Pointing::default(), None),
+            None
+        );
     }
 
     #[test]
@@ -606,7 +948,7 @@ pub(super) mod tests {
         };
         let (x, y) = view.to_stage(scene.cards[1].area().center());
         assert_eq!(
-            scene.hit((x + 6.0, y), view, None, 0.0),
+            scene.hit((x + 6.0, y), view, Pointing::default(), None),
             Some(Hit::Card { card: 1, row: None })
         );
     }
@@ -621,12 +963,142 @@ pub(super) mod tests {
         };
         let second = Card::row_area(1).center();
         assert_eq!(
-            scene.hit(second, View::default(), None, 0.0),
+            scene.hit(second, View::default(), Pointing::default(), None),
             Some(Hit::Card {
                 card: 0,
                 row: Some(1)
             })
         );
         assert!((scene.routes(None)[0].from.1 - second.1).abs() < f32::EPSILON);
+    }
+
+    /// A card of eight rows over a small one, and two more beside it.
+    fn unfolded() -> Scene {
+        let mut scene = scene();
+        scene.cards.push(card(3, (0.0, 280.0)));
+        scene.cards[0].rows = (10u8..18).map(|k| ([k; 16], format!("Row {k}"))).collect();
+        scene.unfolded = Some(0);
+        scene
+    }
+
+    #[test]
+    fn an_unfolded_card_is_over_its_neighbours_and_changes_no_edge() {
+        let open = unfolded();
+        let mut rest = open.clone();
+        rest.unfolded = None;
+        rest.cards[0].rows.truncate(MAX_ROWS);
+        rest.cards[0].more = 3;
+        assert_eq!(open.extent(), rest.extent());
+        assert_eq!(open.content().around(), rest.content().around());
+        let shared = (30.0, 290.0);
+        let hit = |scene: &Scene| scene.hit(shared, View::default(), Pointing::default(), None);
+        assert_eq!(
+            hit(&open),
+            Some(Hit::Card {
+                card: 0,
+                row: Some(7)
+            })
+        );
+        assert_eq!(hit(&rest), Some(Hit::Card { card: 3, row: None }));
+        // Seen from far away it is the same dot.
+        assert_eq!(open.folded(0, None), rest.area(0, None));
+    }
+
+    #[test]
+    fn a_row_has_its_handle_while_it_can_be_read() {
+        let mut scene = unfolded();
+        let end = End {
+            card: 0,
+            row: Some(2),
+        };
+        let near = View::default();
+        let at = scene.handle(end, near, None).unwrap();
+        assert!((at.0 - CARD_WIDTH).abs() < f32::EPSILON);
+        assert_eq!(
+            scene.hit(at, near, chose(end), None),
+            Some(Hit::Handle(end))
+        );
+        let beside = (at.0 + 10.0, at.1);
+        assert_eq!(scene.hovered(beside, near, None, None), None);
+        assert_eq!(scene.hovered(beside, near, None, Some(end)), Some(end));
+        let far = View { scale: 0.6, ..near };
+        assert_eq!(scene.handle(end, far, None), None);
+        let inside = far.to_stage((40.0, at.1));
+        assert_eq!(
+            scene.hit(inside, far, chose(end), None),
+            Some(Hit::Card { card: 0, row: None })
+        );
+        scene.cards[0].links = false;
+        assert_eq!(scene.handle(end, near, None), None);
+        assert_eq!(scene.hovered((40.0, at.1), near, None, None), None);
+    }
+
+    #[test]
+    fn lines_of_rows_leave_by_the_sides_even_of_stacked_cards() {
+        let mut scene = unfolded();
+        scene.lines = vec![Line {
+            from: End {
+                card: 0,
+                row: Some(1),
+            },
+            sideways: true,
+            ..line(0, 3)
+        }];
+        let route = scene.routes(None)[0];
+        let row = Card::row_area(1).center().1;
+        assert!((route.from.1 - row).abs() < f32::EPSILON);
+        assert!((route.from.0 - CARD_WIDTH).abs() < f32::EPSILON);
+        assert!((route.to.0 - CARD_WIDTH).abs() < f32::EPSILON);
+        assert!(route.middle().0 > CARD_WIDTH + 20.0);
+    }
+
+    #[test]
+    fn choosing_lights_its_lines_and_what_they_join() {
+        let mut scene = unfolded();
+        let row = |row| End {
+            card: 0,
+            row: Some(row),
+        };
+        scene.lines = vec![
+            Line {
+                from: row(1),
+                ..line(0, 1)
+            },
+            Line {
+                from: row(2),
+                ..line(0, 2)
+            },
+            Line {
+                stroke: Stroke::Proposed,
+                ..line(0, 3)
+            },
+        ];
+        let lit = scene.lit(row(1));
+        assert_eq!(lit.lines, [true, false, false]);
+        assert_eq!(lit.cards, HashSet::from([0, 1]));
+        assert!(lit.row(0, 1) && !lit.row(0, 2));
+        let lit = scene.lit(0.into());
+        assert_eq!(lit.lines, [true, true, false]);
+        assert_eq!(lit.cards, HashSet::from([0, 1, 2]));
+        assert!((0..8).all(|row| lit.row(0, row)));
+    }
+
+    #[test]
+    fn words_that_would_cover_others_are_left_out() {
+        let mut scene = scene();
+        for line in &mut scene.lines {
+            line.label = Some("is used in".into());
+            line.labelled = true;
+        }
+        let routes = scene.routes(None);
+        assert_eq!(scene.labels(&routes, View::default(), None).len(), 2);
+        scene.cards[2].corner = (400.0, -70.0);
+        let routes = scene.routes(None);
+        let shown = scene.labels(&routes, View::default(), None);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            scene.hit(shown[0].at, View::default(), Pointing::default(), None),
+            Some(Hit::Line(shown[0].line))
+        );
     }
 }

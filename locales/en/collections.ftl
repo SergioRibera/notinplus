@@ -178,3 +178,25 @@ collections-map-summary = { $collections ->
    *[other] { $relations } relations
 }
 collections-map-handle-hint = Drag the dot to relate
+# Over the line that stands for every relation of two collections.
+collections-over-many = { $count ->
+    [one] { $count } relation
+   *[other] { $count } relations
+}
+collections-map-row-hint = Drag the dot or use “Relate with…”
+# $name: the collection or the topic the line would land on.
+collections-map-drop = Relate with { $name }
+collections-map-drop-existing = Open the relation with { $name }
+collections-map-same-topics = These topics are already in the same collection
+collections-map-own-collection = This topic is already part of this collection
+# $name: the collection of the topic; $pieces: how many pieces the topic has.
+collections-map-topic-of = Topic of { $name }, { $pieces ->
+    [one] { $pieces } piece
+   *[other] { $pieces } pieces
+}
+collections-map-topics = Topics
+collections-map-whole = See the whole collection
+# Instead of the name of the collection being looked at, at the start and at the end of a sentence.
+collections-whole-start = The whole collection
+collections-whole-end = the whole collection
+collections-relate-read-only = Both are read-only, so they cannot be related

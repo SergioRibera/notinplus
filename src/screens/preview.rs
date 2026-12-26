@@ -23,6 +23,7 @@ mod map;
 mod quotes;
 mod readme;
 mod sheet;
+mod topics;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 

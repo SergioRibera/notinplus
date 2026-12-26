@@ -4,8 +4,9 @@
 //! they are drawn, not laid out: one pass over what shows, with text
 //! and icons kept from one frame to the next.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use freya::prelude::{Bytes, Color};
 use freya_engine::prelude::{
@@ -17,8 +18,8 @@ use notin_i18n::tr;
 use notin_ui_kit::theme::{Palette, on_color};
 
 use super::scene::{
-    CARD_HEAD, Card, DETAIL_HEIGHT, DOT_RADIUS, HANDLE_RADIUS, Level, Line, MAX_ROWS, Moved, Route,
-    Scene, Stroke,
+    CARD_HEAD, Card, DETAIL_HEIGHT, DOT_RADIUS, End, FINGER_HANDLE_RADIUS, HANDLE_RADIUS,
+    LABEL_HALF, LABEL_WIDTH, Level, Line, Lit, Moved, Route, Scene, Stroke,
 };
 use super::view::{Bounds, Frame, View};
 
@@ -34,30 +35,88 @@ const BADGE_INSET: f32 = 10.0;
 const ICON: f32 = 18.0;
 /// Opacity of what the selection leaves out.
 const RESTING: f32 = 0.35;
-/// Smallest size of the words over a line.
-const LABEL_LEAST: f32 = 0.75;
+/// Opacity of a row the selection leaves out of a card it lights.
+const RESTING_ROW: u8 = 96;
+/// Space between what a line would do and the card it would reach.
+const SAID_GAP: f32 = 16.0;
 /// Texts kept between frames before starting over.
 const TEXTS_KEPT: usize = 4096;
 
 /// What is picked out of the map, and what the hand is doing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Focus {
-    pub(super) selected: Option<usize>,
-    /// Cards that stay lit; `None` lights all of them.
-    pub(super) lit: Option<HashSet<usize>>,
+    pub(super) selected: Option<End>,
+    /// The row a mouse is over.
+    pub(super) hover: Option<End>,
+    /// What is used is a finger: handles are larger.
+    pub(super) finger: bool,
+    /// What stays lit; `None` lights everything.
+    pub(super) lit: Option<Rc<Lit>>,
     pub(super) moved: Moved,
-    /// Card a new line would reach.
-    pub(super) target: Option<usize>,
+    /// What a new line would reach.
+    pub(super) target: Option<End>,
     /// Loose end of a line being drawn, in stage pixels.
     pub(super) loose: Option<(LooseFrom, (f32, f32))>,
+    /// What letting go of the line would do, and the card it is said
+    /// under.
+    pub(super) said: Option<(String, usize)>,
     /// Words over the handle of the selected card.
     pub(super) hint: String,
+    /// Words at the foot of the stage while a row is selected.
+    pub(super) row_hint: String,
+}
+
+/// How a card is drawn.
+#[derive(Clone, Copy, Debug)]
+struct Look<'a> {
+    index: usize,
+    focus: &'a Focus,
+    scale: f32,
+}
+
+impl Look<'_> {
+    /// Chosen or aimed at as a whole.
+    fn picked(self) -> bool {
+        [self.focus.selected, self.focus.target].contains(&Some(self.index.into()))
+    }
+
+    /// The same for its row `row`.
+    fn row_picked(self, row: usize) -> bool {
+        let end = End {
+            card: self.index,
+            row: Some(row),
+        };
+        [self.focus.selected, self.focus.target, self.source()].contains(&Some(end))
+    }
+
+    /// Where the line being drawn starts.
+    const fn source(self) -> Option<End> {
+        match self.focus.loose {
+            Some((LooseFrom::Card(end), _)) => Some(end),
+            _ => None,
+        }
+    }
+
+    fn row_hovered(self, row: usize) -> bool {
+        self.focus.hover
+            == Some(End {
+                card: self.index,
+                row: Some(row),
+            })
+    }
+
+    fn row_lit(self, row: usize) -> bool {
+        self.focus
+            .lit
+            .as_ref()
+            .is_none_or(|lit| lit.row(self.index, row))
+    }
 }
 
 /// Where a line being drawn starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum LooseFrom {
-    Card(usize),
+    Card(End),
     /// A point of the stage, for something dragged in from outside.
     Stage((f32, f32)),
 }
@@ -96,6 +155,8 @@ impl Face {
 pub(super) struct Painter {
     texts: HashMap<(Face, String, u32, u32), Paragraph>,
     icons: HashMap<(u64, u32), Option<Picture>>,
+    /// The lines of the last scene with every card in its place.
+    routes: Option<(Rc<Scene>, Rc<Vec<Route>>)>,
 }
 
 impl std::fmt::Debug for Painter {
@@ -135,6 +196,8 @@ fn line_paint(stroke: Stroke, p: &Palette, unit: f32) -> Paint {
         Stroke::Strong => outline(p.accent, 2.4 * unit),
         Stroke::Plain => outline(p.t2, 1.8 * unit),
         Stroke::Thin => outline(p.t3, 1.1 * unit),
+        Stroke::Bundle => outline(p.t2, 3.0 * unit),
+        Stroke::Opened => outline(p.accent, 2.0 * unit),
         Stroke::Proposed => {
             let mut paint = outline(p.accent, 1.6 * unit);
             paint.set_path_effect(PathEffect::dash(&[8.0 * unit, 6.0 * unit], 0.0));
@@ -165,7 +228,7 @@ impl Painter {
     pub(super) fn paint(
         &mut self,
         on: &Target<'_>,
-        scene: &Scene,
+        scene: &Rc<Scene>,
         view: View,
         frame: &Frame,
         focus: &Focus,
@@ -175,8 +238,14 @@ impl Painter {
         }
         let shown = view.visible(frame).grown(DETAIL_HEIGHT);
         let level = Level::of(view.scale);
-        let routes = scene.routes(focus.moved);
-        let lit = |card: usize| focus.lit.as_ref().is_none_or(|lit| lit.contains(&card));
+        let routes = self.routes(scene, focus.moved);
+        let lit = |card: usize| focus.lit.as_ref().is_none_or(|l| l.cards.contains(&card));
+        let line_lit = |line: usize| {
+            focus
+                .lit
+                .as_ref()
+                .is_none_or(|l| l.lines.get(line).copied().unwrap_or_default())
+        };
         let canvas = on.canvas;
         // What rests goes first, faded as a whole, so what is lit is
         // never under it.
@@ -190,36 +259,42 @@ impl Painter {
             }
             canvas.translate((view.tx, view.ty));
             canvas.scale((view.scale, view.scale));
-            for (line, route) in scene.lines.iter().zip(&routes) {
-                let on_focus = focus.lit.is_none()
-                    || focus
-                        .selected
-                        .is_none_or(|s| line.from.card == s || line.to.card == s)
-                        && lit(line.from.card)
-                        && lit(line.to.card);
-                if on_focus == resting {
+            for (i, (line, route)) in scene.lines.iter().zip(routes.iter()).enumerate() {
+                if line_lit(i) == resting {
                     continue;
                 }
                 if level == Level::Far {
                     let (a, b) = (
-                        scene.area(line.from.card, focus.moved).center(),
-                        scene.area(line.to.card, focus.moved).center(),
+                        scene.folded(line.from.card, focus.moved).center(),
+                        scene.folded(line.to.card, focus.moved).center(),
                     );
                     canvas.draw_line(a, b, &line_paint(line.stroke, on.palette, 1.0 / view.scale));
                 } else {
                     draw_route(canvas, route, line.stroke, line.arrow, on.palette);
                 }
             }
-            for (i, card) in scene.cards.iter().enumerate() {
-                let area = scene.area(i, focus.moved);
+            // The unfolded card goes over its neighbours.
+            let over = scene.unfolded.filter(|&card| card < scene.cards.len());
+            let under = (0..scene.cards.len()).filter(|&card| Some(card) != over);
+            for i in under.chain(over) {
+                let (card, area) = (&scene.cards[i], scene.area(i, focus.moved));
                 if lit(i) == resting || !area.touches(&shown) {
                     continue;
                 }
-                let selected = focus.selected == Some(i) || focus.target == Some(i);
+                let look = Look {
+                    index: i,
+                    focus,
+                    scale: view.scale,
+                };
                 if level == Level::Far {
-                    dot(canvas, card, &area, selected, on.palette, view.scale);
+                    let chosen = [focus.selected, focus.target]
+                        .into_iter()
+                        .flatten()
+                        .any(|end| end.card == i);
+                    let area = scene.folded(i, focus.moved);
+                    dot(canvas, card, &area, chosen, on.palette, view.scale);
                 } else {
-                    self.card(on, card, &area, view.scale, selected);
+                    self.card(on, card, &area, look);
                 }
             }
             canvas.restore();
@@ -227,17 +302,32 @@ impl Painter {
                 canvas.restore();
             }
         }
-        self.over(on, scene, &routes, view, focus);
+        self.over(on, scene, &routes, (view, frame), focus);
+    }
+
+    /// The curves of `scene`, worked out once while nothing moves.
+    fn routes(&mut self, scene: &Rc<Scene>, moved: Moved) -> Rc<Vec<Route>> {
+        if moved.is_some() {
+            return Rc::new(scene.routes(moved));
+        }
+        match &self.routes {
+            Some((of, routes)) if Rc::ptr_eq(of, scene) => Rc::clone(routes),
+            _ => {
+                let routes = Rc::new(scene.routes(None));
+                self.routes = Some((Rc::clone(scene), Rc::clone(&routes)));
+                routes
+            }
+        }
     }
 
     /// Everything that keeps its size at any zoom: names of groups,
-    /// labels, the handle and the line being drawn.
+    /// labels, the handles, the line being drawn and what it would do.
     fn over(
         &mut self,
         on: &Target<'_>,
         scene: &Scene,
         routes: &[Route],
-        view: View,
+        (view, frame): (View, &Frame),
         focus: &Focus,
     ) {
         let (canvas, p) = (on.canvas, on.palette);
@@ -265,54 +355,106 @@ impl Painter {
             }
         }
         if level != Level::Far {
-            for (line, route) in scene.lines.iter().zip(routes) {
-                let near = focus
-                    .lit
-                    .as_ref()
-                    .is_none_or(|lit| lit.contains(&line.from.card) && lit.contains(&line.to.card));
-                if let Some(label) = line.label.as_deref()
-                    && near
-                    && (line.labelled || level == Level::Near)
-                {
-                    let at = view.to_stage(route.middle());
-                    canvas.save();
-                    canvas.translate(at);
-                    // Smaller with its cards, as far as it can be read.
-                    let size = view.scale.clamp(LABEL_LEAST, 1.0);
-                    canvas.scale((size, size));
-                    self.label(on, label, line);
-                    canvas.restore();
-                }
+            for label in scene.labels(routes, view, focus.lit.as_deref()) {
+                let line = &scene.lines[label.line];
+                canvas.save();
+                canvas.translate(label.at);
+                // Smaller with its cards, as far as it can be read.
+                canvas.scale((label.size, label.size));
+                self.label(on, line.label.as_deref().unwrap_or_default(), line);
+                canvas.restore();
             }
         }
         if let Some((from, to)) = focus.loose {
             let from = match from {
-                LooseFrom::Card(card) => scene.handle(card, view, focus.moved),
-                LooseFrom::Stage(at) => at,
+                LooseFrom::Card(end) => scene.handle(end, view, focus.moved),
+                LooseFrom::Stage(at) => Some(at),
             };
-            canvas.draw_line(from, to, &line_paint(Stroke::Plain, p, 1.0));
+            if let Some(from) = from {
+                canvas.draw_line(from, to, &line_paint(Stroke::Opened, p, 1.0));
+            }
             canvas.draw_circle(to, 4.0, &fill(p.accent));
         }
-        if let Some(card) = focus.selected.filter(|&c| c < scene.cards.len())
-            && focus.moved.is_none()
+        if focus.moved.is_none() {
+            self.handles(on, scene, view, focus);
+        }
+        if let Some((words, card)) = &focus.said {
+            let area = scene.area(*card, focus.moved);
+            let (x, below) = view.to_stage((area.center().0, area.y1));
+            let (_, above) = view.to_stage((area.center().0, area.y0));
+            let open = frame.open();
+            let low = below + SAID_GAP + LABEL_HALF;
+            let y = if low + LABEL_HALF > open.y1 {
+                above - SAID_GAP - LABEL_HALF
+            } else {
+                low
+            };
+            self.said(on, words, (x, y), &open);
+        } else if focus.loose.is_none()
+            && !focus.row_hint.is_empty()
+            && focus.selected.is_some_and(|end| end.row.is_some())
         {
-            let at = scene.handle(card, view, focus.moved);
-            canvas.draw_circle(at, HANDLE_RADIUS + 2.0, &fill(p.bg));
-            canvas.draw_circle(at, HANDLE_RADIUS, &fill(p.accent));
-            if focus.loose.is_none() {
-                let text = self.text(on, Face::Caption, &focus.hint, p.t3, 320.0);
-                text.paint(
-                    canvas,
-                    (
-                        at.0 - text.longest_line() / 2.0,
-                        at.1 - HANDLE_RADIUS - 24.0,
-                    ),
-                );
-            }
+            let open = frame.open();
+            let at = (open.center().0, open.y1 - 32.0);
+            self.said(on, &focus.row_hint, at, &open);
         }
     }
 
-    fn card(&mut self, on: &Target<'_>, card: &Card, area: &Bounds, scale: f32, selected: bool) {
+    /// The points lines are drawn from: full for what is chosen, hollow
+    /// for what a mouse is over.
+    fn handles(&mut self, on: &Target<'_>, scene: &Scene, view: View, focus: &Focus) {
+        let (canvas, p) = (on.canvas, on.palette);
+        let drawn = match focus.loose {
+            Some((LooseFrom::Card(end), _)) => Some(end),
+            _ => None,
+        };
+        let full = drawn.or(focus.selected);
+        if let Some(end) = focus.hover.filter(|end| full != Some(*end))
+            && focus.loose.is_none()
+            && let Some(at) = scene.handle(end, view, None)
+        {
+            canvas.draw_circle(at, HANDLE_RADIUS, &fill(p.bg));
+            canvas.draw_circle(at, HANDLE_RADIUS - 1.0, &outline(p.accent, 2.0));
+        }
+        let Some((end, at)) = full.and_then(|end| Some((end, scene.handle(end, view, None)?)))
+        else {
+            return;
+        };
+        let radius = if end.row.is_some() && focus.finger {
+            canvas.draw_circle(at, FINGER_HANDLE_RADIUS + 13.0, &fill(p.accent.with_a(40)));
+            FINGER_HANDLE_RADIUS
+        } else {
+            HANDLE_RADIUS
+        };
+        canvas.draw_circle(at, radius + 2.0, &fill(p.bg));
+        canvas.draw_circle(at, radius, &fill(p.accent));
+        if focus.loose.is_none() && end.row.is_none() {
+            let text = self.text(on, Face::Caption, &focus.hint, p.t3, 320.0);
+            text.paint(
+                canvas,
+                (at.0 - text.longest_line() / 2.0, at.1 - radius - 24.0),
+            );
+        }
+    }
+
+    /// Words on a light ground around `at`, kept inside `open`.
+    fn said(&mut self, on: &Target<'_>, words: &str, at: (f32, f32), open: &Bounds) {
+        let (canvas, p) = (on.canvas, on.palette);
+        let room = (open.width() - 56.0).max(1.0);
+        let text = self.text(on, Face::Label, words, p.bg, room);
+        let half = text.longest_line() / 2.0 + 16.0;
+        let least = open.x0 + half + 8.0;
+        let x = at.0.min(open.x1 - half - 8.0).max(least);
+        let pill = SkRect::new(x - half, at.1 - LABEL_HALF, x + half, at.1 + LABEL_HALF);
+        canvas.draw_round_rect(pill, LABEL_HALF, LABEL_HALF, &fill(p.t1));
+        text.paint(
+            canvas,
+            (x - text.longest_line() / 2.0, at.1 - text.height() / 2.0),
+        );
+    }
+
+    fn card(&mut self, on: &Target<'_>, card: &Card, area: &Bounds, look: Look<'_>) {
+        let (scale, selected) = (look.scale, look.picked());
         let (canvas, p) = (on.canvas, on.palette);
         let level = Level::of(scale);
         let mut body = *area;
@@ -369,9 +511,8 @@ impl Painter {
             canvas.scale((1.0 / scale, 1.0 / scale));
             title.paint(canvas, (0.0, 0.0));
             canvas.restore();
-            for row in 0..card.rows.len().min(MAX_ROWS) {
-                let inner = placed_row(area, row);
-                canvas.draw_round_rect(rect(&inner), 6.0, 6.0, &fill(p.s2));
+            for row in 0..card.rows.len() {
+                row_ground(canvas, &placed_row(area, row), look, row, p);
             }
             return;
         }
@@ -382,17 +523,22 @@ impl Painter {
         title.paint(canvas, (x, top));
         self.text(on, Face::Caption, &card.caption, p.t2, room)
             .paint(canvas, (x, top + title_height + 1.0));
-        for row in 0..card.rows.len().min(MAX_ROWS + 1) {
+        let more = (card.more > 0).then(|| tr!("map-card-more", "count" => card.more));
+        let names = card.rows.iter().map(|(_, name)| name.as_str());
+        for (row, name) in names.chain(more.as_deref()).enumerate() {
             let inner = placed_row(area, row);
-            let more = row == MAX_ROWS;
-            let name = if more {
-                tr!("map-card-more", "count" => card.rows.len() - MAX_ROWS)
+            let color = if row == card.rows.len() {
+                p.t3
             } else {
-                canvas.draw_round_rect(rect(&inner), 6.0, 6.0, &fill(p.s2));
-                card.rows[row].1.clone()
+                row_ground(canvas, &inner, look, row, p);
+                p.t1
             };
-            let color = if more { p.t3 } else { p.t1 };
-            let text = self.text(on, Face::Row, &name, color, inner.width() - 24.0);
+            let color = if look.row_lit(row) || look.row_picked(row) {
+                color
+            } else {
+                color.with_a(RESTING_ROW)
+            };
+            let text = self.text(on, Face::Row, name, color, inner.width() - 24.0);
             text.paint(
                 canvas,
                 (inner.x0 + 12.0, inner.center().1 - text.height() / 2.0),
@@ -415,8 +561,8 @@ impl Painter {
         } else {
             (p.t1, p.s3, None)
         };
-        let text = self.text(on, Face::Label, words, color, 220.0);
-        let (w, h) = (text.longest_line() / 2.0 + 14.0, 13.0);
+        let text = self.text(on, Face::Label, words, color, LABEL_WIDTH);
+        let (w, h) = (text.longest_line() / 2.0 + 14.0, LABEL_HALF);
         let pill = SkRect::new(-w, -h, w, h);
         canvas.draw_round_rect(pill, h, h, &fill(back));
         if let Some(edge) = edge {
@@ -492,6 +638,29 @@ fn placed_row(area: &Bounds, row: usize) -> Bounds {
         area.x0 + inner.x1,
         area.y0 + inner.y1,
     )
+}
+
+/// What is behind the words of row `row`.
+fn row_ground(canvas: &Canvas, area: &Bounds, look: Look<'_>, row: usize, p: &Palette) {
+    let radius = 6.0;
+    let picked = look.row_picked(row);
+    let ground = if look.row_lit(row) || picked {
+        p.s2
+    } else {
+        p.s2.with_a(RESTING_ROW)
+    };
+    canvas.draw_round_rect(rect(area), radius, radius, &fill(ground));
+    if picked || look.row_hovered(row) {
+        canvas.draw_round_rect(rect(area), radius, radius, &fill(p.accent_soft));
+    }
+    if picked {
+        canvas.draw_round_rect(
+            rect(&area.grown(-1.0)),
+            radius - 1.0,
+            radius - 1.0,
+            &outline(p.accent, 2.0),
+        );
+    }
 }
 
 fn dot(canvas: &Canvas, card: &Card, area: &Bounds, selected: bool, p: &Palette, scale: f32) {

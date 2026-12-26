@@ -5,7 +5,7 @@
 //! keeper): the one it starts at, or the other when that one can only be
 //! looked at.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{Collection, End, Phrase, Relation, RelationId, edit, get};
@@ -35,16 +35,29 @@ pub struct Tie {
 }
 
 /// `end`, or its whole collection when its topic is gone.
-fn settled(end: End) -> End {
-    let gone = end
+#[must_use]
+pub fn settled(end: End) -> End {
+    if end.topic.is_none() {
+        return end;
+    }
+    settled_in(end, Some(&get(end.item())))
+}
+
+/// The same, when its collection is at hand.
+fn settled_in(end: End, held: Option<&Collection>) -> End {
+    let there = end
         .topic
-        .is_some_and(|topic| get(end.item()).topic(topic).is_none());
-    if gone { End::whole(end.item()) } else { end }
+        .is_some_and(|topic| held.is_some_and(|held| held.topic(topic).is_some()));
+    if there { end } else { End::whole(end.item()) }
 }
 
 /// The two ends of `relation`, whichever way it goes.
 fn pair(relation: &Relation) -> (End, End) {
-    let (a, b) = (settled(relation.from), settled(relation.to));
+    joined(relation.from, relation.to)
+}
+
+/// Two ends in an order that does not depend on which comes first.
+fn joined(a: End, b: End) -> (End, End) {
     let order = |end: &End| (end.collection, end.topic.map(|t| t.0));
     if order(&a) <= order(&b) {
         (a, b)
@@ -57,7 +70,9 @@ fn pair(relation: &Relation) -> (End, End) {
 #[must_use]
 #[sismo::function("collections::lines")]
 pub fn lines(all: &Collections) -> Vec<Line> {
-    let live: HashSet<ItemId> = all.iter().map(|(id, _)| *id).collect();
+    let live: HashMap<ItemId, &Collection> =
+        all.iter().map(|(id, held)| (*id, held.as_ref())).collect();
+    let settled = |end: End| settled_in(end, live.get(&end.item()).copied());
     let mut seen = HashSet::new();
     all.iter()
         .flat_map(|(keeper, held)| {
@@ -72,9 +87,8 @@ pub fn lines(all: &Collections) -> Vec<Line> {
             // copied from.
             ends.contains(&line.keeper)
                 && ends[0] != ends[1]
-                && ends.iter().all(|end| live.contains(end))
+                && ends.iter().all(|end| live.contains_key(end))
         })
-        .filter(|line| seen.insert(pair(&line.relation)))
         .map(|line| Line {
             relation: Relation {
                 from: settled(line.relation.from),
@@ -83,6 +97,7 @@ pub fn lines(all: &Collections) -> Vec<Line> {
             },
             ..line
         })
+        .filter(|line| seen.insert(pair(&line.relation)))
         .collect()
 }
 
@@ -104,6 +119,14 @@ pub fn of(item: ItemId, all: &Collections) -> Vec<Tie> {
         .collect()
 }
 
+/// The line between `a` and `b`, two places that exist, among `lines`,
+/// whichever way it goes.
+#[must_use]
+pub fn between(lines: &[Line], a: End, b: End) -> Option<&Line> {
+    let wanted = joined(a, b);
+    lines.iter().find(|line| pair(&line.relation) == wanted)
+}
+
 /// Whether a line between `a` and `b` can be drawn from here.
 #[must_use]
 pub fn can_relate(a: ItemId, b: ItemId) -> bool {
@@ -117,6 +140,8 @@ pub fn relate(from: End, to: End, phrase: Phrase, arrow: bool) -> Option<Line> {
     if !can_relate(from.item(), to.item()) {
         return None;
     }
+    // A topic may have gone while the line was being drawn.
+    let (from, to) = (settled(from), settled(to));
     let relation = Relation {
         id: RelationId::fresh(),
         from,
@@ -130,7 +155,7 @@ pub fn relate(from: End, to: End, phrase: Phrase, arrow: bool) -> Option<Line> {
         get(end.item())
             .relations
             .iter()
-            .any(|held| pair(held) == wanted)
+            .any(|held| joined(settled(held.from), settled(held.to)) == wanted)
     });
     if related {
         return None;
@@ -200,6 +225,8 @@ mod tests {
         let seen = &of(b, &all)[0];
         assert!(!seen.outgoing);
         assert_eq!(seen.there, End::whole(a));
+        let found = between(&lines(&all), End::whole(b), End::whole(a)).cloned();
+        assert_eq!(found, Some(line));
     }
 
     #[test]
