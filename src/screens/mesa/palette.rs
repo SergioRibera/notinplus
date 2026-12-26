@@ -199,7 +199,7 @@ fn document_commands(data: &LibraryData, item: ItemId) -> Vec<Command> {
             out.push(Command::new(
                 tr!("actions-export-as"),
                 None,
-                lucide::file_output(),
+                lucide::file_down(),
                 move || {
                     flows::export_as(item);
                 },

@@ -124,7 +124,7 @@ pub fn for_item(data: &LibraryData, item: ItemId, origin: Origin) -> Vec<ActionE
                 tr!("actions-export-as"),
                 run(move || flows::export_as(item)),
             )
-            .icon(lucide::file_output()),
+            .icon(lucide::file_down()),
         ));
     }
     entries.push(ActionEntry::Item(

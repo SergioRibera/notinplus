@@ -736,7 +736,7 @@ impl Collections {
             .maybe_child((!compact).then(|| self.tabs.switch()).flatten())
             .maybe_child((!screen.scene.cards.is_empty()).then(|| {
                 let screen = screen.clone();
-                IconButton::new(lucide::file_output(), tr!("map-export"))
+                IconButton::new(lucide::file_down(), tr!("map-export"))
                     .enabled(!screen.area.is_on())
                     .on_press(move |_| export::open(&screen.material(), screen.area))
             }))
