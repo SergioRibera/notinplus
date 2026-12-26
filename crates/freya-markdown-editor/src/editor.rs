@@ -26,7 +26,7 @@ pub use suggest::{
 
 use self::block::{BlockView, TocEntry};
 use self::suggest::{MenuSource, SlashMenu};
-use crate::controller::{EditorController, EditorState, ImagePicker, RemoteCaret};
+use crate::controller::{EditorController, EditorState, FoundText, ImagePicker, RemoteCaret};
 use crate::decorator::{Decorator, Decorators};
 use crate::document::{Abbreviation, BlockId, BlockKind, Document, Inline, TextTarget};
 use crate::markdown::{Dialect, Extensions, ParseOptions};
@@ -208,6 +208,7 @@ pub(crate) struct Shared {
     pub(crate) abbreviations: Rc<Vec<Abbreviation>>,
     /// Other people's carets, with the text field each is in.
     pub(crate) remote_carets: Rc<Vec<(TextTarget, RemoteCaret)>>,
+    pub(crate) found: Rc<Vec<FoundText>>,
 }
 
 /// Block based Markdown editor and viewer.
@@ -255,6 +256,7 @@ pub struct MarkdownEditor {
     image_picker: Option<ImagePicker>,
     popup_area: Option<Area>,
     remote_carets: Vec<RemoteCaret>,
+    found: Rc<Vec<FoundText>>,
     layout: LayoutData,
     text_style: TextStyleData,
     key: DiffKey,
@@ -293,6 +295,7 @@ impl Default for MarkdownEditor {
             image_picker: None,
             popup_area: None,
             remote_carets: Vec::new(),
+            found: Rc::default(),
             layout: LayoutData::default(),
             text_style: TextStyleData::default(),
             key: DiffKey::None,
@@ -412,6 +415,14 @@ impl MarkdownEditor {
     #[must_use]
     pub fn remote_carets(mut self, carets: Vec<RemoteCaret>) -> Self {
         self.remote_carets = carets;
+        self
+    }
+
+    /// Words to wash, for a host that looks for them; see
+    /// [`EditorController::found_bounds`] to bring one into view.
+    #[must_use]
+    pub fn found(mut self, found: Rc<Vec<FoundText>>) -> Self {
+        self.found = found;
         self
     }
 
@@ -558,6 +569,7 @@ impl Component for MarkdownEditor {
             syntax_reveal: self.syntax_reveal,
             abbreviations: Rc::new(document.abbreviations.clone()),
             remote_carets: Rc::new(remote_targets(document, &self.remote_carets)),
+            found: Rc::clone(&self.found),
         };
 
         let empty = matches!(

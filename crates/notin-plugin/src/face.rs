@@ -202,6 +202,29 @@ impl<K: DocumentKind> FaceContext<K> {
         });
     }
 
+    /// Let the reader look for words in this document (Ctrl+F, the
+    /// document's menu): `on_find` runs with what they do in the find bar
+    /// and answers with [`FindRequest::answer`](crate::find::FindRequest::answer),
+    /// at once or later from another thread. A hook: call it from the
+    /// face's render. Without it the document has no find bar.
+    #[cfg_attr(feature = "sismo", sismo::function("plugin::face_use_find"))]
+    pub fn use_find(&self, mut on_find: impl FnMut(crate::find::FindRequest) + 'static) {
+        let (host, doc, pane) = (Arc::clone(&self.host), self.doc, self.pane);
+        use_hook(move || {
+            let rx = host.finds(doc, pane);
+            spawn(traced!("task::plugin::finds", async move {
+                while let Ok(request) = rx.recv_async().await {
+                    on_find(request);
+                }
+            }));
+        });
+    }
+
+    /// Open the find bar over this document in this pane.
+    pub fn open_find(&self) {
+        self.host.open_find(self.doc, self.pane);
+    }
+
     /// Run `on_jump` with the anchor this document was opened at, then
     /// with every move queued for it while it is on screen (an outline
     /// row, a chip). A hook: call it from the face's render.

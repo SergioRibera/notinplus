@@ -542,15 +542,21 @@ impl Component for BibleViewer {
         let mut width = use_state(|| 0.0_f32);
         let wide = track_wide(&reader, *width.read());
         use_drops(&self.ctx, &reader, gesture);
+        let found = search::use_find(&self.ctx, &reader);
         self.ctx.use_header_presses({
-            let reader = reader.clone();
+            let (reader, find) = (reader.clone(), self.ctx.clone());
             move |press| match press.action.as_str() {
                 "translation" => translation::open(&reader, press.at),
-                "search" => search::open(&reader),
+                "search" => find.open_find(),
                 _ => {}
             }
         });
 
+        // What was looked for stays washed while the bar is open.
+        let washed = reader
+            .flash
+            .read()
+            .or_else(|| found.read().as_ref()?.in_view(&reader));
         let st = reader.state.read();
         let chapter = st.current_chapter_data().cloned();
         let highlights: Vec<BibleBookmark> = st
@@ -591,7 +597,7 @@ impl Component for BibleViewer {
                     &highlights,
                     gesture,
                     others,
-                    scroll_ctx,
+                    (washed, scroll_ctx),
                     wide,
                 )
             },
@@ -675,7 +681,7 @@ fn chapter_body(
     highlights: &[BibleBookmark],
     gesture: highlight::Gesture,
     others: Rc<Vec<reader::Other>>,
-    scroll_ctx: VerseScrollCtx,
+    (washed, scroll_ctx): (Option<u16>, VerseScrollCtx),
     wide: bool,
 ) -> Element {
     let annotations = reader.annotations(data);
@@ -710,7 +716,7 @@ fn chapter_body(
         &plan_chapter(data),
         &highlights,
         &reading,
-        *reader.flash.read(),
+        washed,
         Some(scroll_ctx),
     )
     .into_element()

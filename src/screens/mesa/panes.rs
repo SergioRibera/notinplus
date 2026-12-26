@@ -234,10 +234,14 @@ fn body(tab: &PaneTab, data: &LibraryData, slot: ViewSlot) -> Element {
             }
             _ => rect().expanded().into_element(),
         },
-        TabTarget::Scratch(id) => CanvasPane {
-            mount: CanvasMount::Ephemeral(id),
-        }
-        .into_element(),
+        TabTarget::Scratch(id) => crate::find::around(
+            crate::find::scratch_doc(id),
+            None,
+            Some(slot),
+            CanvasPane {
+                mount: CanvasMount::Ephemeral(id),
+            },
+        ),
         TabTarget::Annotation(_) => rect().expanded().into_element(),
     };
     rect()

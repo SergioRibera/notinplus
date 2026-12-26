@@ -9,6 +9,8 @@ mod palette;
 pub(crate) mod panel;
 pub(crate) mod panes;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use freya::prelude::*;
@@ -312,6 +314,19 @@ impl Component for Open {
         let panel_tab = use_state(PanelTab::default);
         let ui = MesaUi { panel, panel_tab };
         let ops = Ops { mesa: self.id };
+        // What the find bar of a document opens with what it did not find.
+        let open_mesa = use_hook(|| Rc::new(Cell::new(self.id)));
+        open_mesa.set(self.id);
+        use_provide_context(move || {
+            crate::find::Everywhere(EventHandler::new(move |query: String| {
+                let mesa = open_mesa.get();
+                let Some(data) = LibraryView::get().data() else {
+                    return;
+                };
+                let focus = data.workspace(mesa).and_then(Focus::of);
+                palette::open_with(data, Ops { mesa }, ui, focus.as_ref(), query);
+            }))
+        });
         let Some(mesa) = self.data.workspace(self.id).cloned() else {
             return rect().into_element();
         };

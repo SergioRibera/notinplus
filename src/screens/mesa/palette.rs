@@ -293,14 +293,30 @@ fn parse(text: &str) -> (Option<String>, String) {
 /// Open the palette.
 #[sismo::function("mesa::palette_open")]
 pub(super) fn open(data: Arc<LibraryData>, ops: Ops, ui: MesaUi, focus: Option<&Focus>) {
+    open_with(data, ops, ui, focus, String::new());
+}
+
+/// Open the palette with `query` already typed.
+#[sismo::function("mesa::palette_open_with")]
+pub(super) fn open_with(
+    data: Arc<LibraryData>,
+    ops: Ops,
+    ui: MesaUi,
+    focus: Option<&Focus>,
+    query: String,
+) {
     sismo::marker("screen: palette");
     let commands = commands(&data, ops, ui, focus);
     ModalController::get().open(
-        Modal::new(Palette { data, commands })
-            .manual()
-            .instant()
-            .dismiss_on_backdrop(true)
-            .backdrop_alpha(100),
+        Modal::new(Palette {
+            data,
+            commands,
+            query,
+        })
+        .manual()
+        .instant()
+        .dismiss_on_backdrop(true)
+        .backdrop_alpha(100),
     );
 }
 
@@ -308,13 +324,15 @@ pub(super) fn open(data: Arc<LibraryData>, ops: Ops, ui: MesaUi, focus: Option<&
 struct Palette {
     data: Arc<LibraryData>,
     commands: Vec<Command>,
+    /// What is typed when it opens.
+    query: String,
 }
 
 impl Component for Palette {
     #[sismo::function("mesa::palette")]
     fn render(&self) -> impl IntoElement {
         let p = theme();
-        let query = use_state(String::new);
+        let query = use_state(|| self.query.clone());
         let (results, mut highlighted) = use_palette_search(query, &self.data);
         let raw = query.read().clone();
         let (kind_filter, text) = parse(&raw);

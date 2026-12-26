@@ -327,6 +327,8 @@ pub struct Board {
     guides: guides::Guides,
     /// What a search shows.
     found: Option<find::Found>,
+    /// Boxes of the words of a page that were found.
+    found_lines: Vec<Bounds>,
     /// Background layer painted underneath every stroke. Default is a
     /// [`SolidColorBackground`] matching the historical off-white fill;
     /// swap via [`Board::set_background`] to plug in PDF pages, image
@@ -543,6 +545,7 @@ impl Default for Board {
             connecting: connect::Connecting::default(),
             guides: guides::Guides::default(),
             found: None,
+            found_lines: Vec::new(),
             background: Arc::new(SolidColorBackground::new(SkColor::from_rgb(250, 250, 248))),
             redraw_handle: RedrawHandle::new(move || {
                 paper.fetch_add(1, Ordering::Relaxed);

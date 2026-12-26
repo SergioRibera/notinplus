@@ -348,6 +348,15 @@ impl Db {
         search::search(self, bible_id, query, limit)
     }
 
+    /// Book, chapter and verse of everything in `bible_id` that matches
+    /// `query`, in reading order.
+    ///
+    /// # Errors
+    /// The database could not be read.
+    pub fn search_places(&self, bible_id: &str, query: &str) -> Result<Vec<(String, u16, u16)>> {
+        search::places(self, bible_id, query)
+    }
+
     /// Cross-references originating in `(book, chapter)`. Returns a
     /// per-verse map so the reader can render inline chips without one
     /// query per verse. Includes ALL targets even for the same source

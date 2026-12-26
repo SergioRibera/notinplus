@@ -228,6 +228,8 @@ struct BlockLayout {
     blocks: HashMap<BlockId, (f32, f32)>,
     /// Measures the caret of the focused text field.
     caret: Option<(TextTarget, CaretProbe)>,
+    /// Measures the found text being shown.
+    found: Option<(TextTarget, CaretProbe)>,
 }
 
 /// Top and bottom edge of the caret, measured on the latest layout.
@@ -474,6 +476,18 @@ pub struct RemoteCaret {
     pub position: TextPosition,
     pub name: String,
     pub color: Color,
+}
+
+/// Words of the text to wash, for a host that looks for them. Set with
+/// [`MarkdownEditor::found`](crate::MarkdownEditor::found).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundText {
+    pub target: TextTarget,
+    /// UTF-16 code units inside [`Inline::text`].
+    pub range: Range<usize>,
+    /// The one being shown: washed stronger, and what
+    /// [`EditorController::found_bounds`] measures.
+    pub current: bool,
 }
 
 /// Where an atom (an image, an inline formula) sits: the text field holding
@@ -1936,6 +1950,31 @@ impl EditorController {
         })?;
         let caret = probe()?;
         Some((caret.top - root, caret.bottom - root))
+    }
+
+    /// Top and bottom edge of the [`FoundText`] being shown, measured like
+    /// [`block_offset`](Self::block_offset). `None` until it is laid out,
+    /// which a block far from what is on screen waits to be near for.
+    #[must_use]
+    pub fn found_bounds(&self) -> Option<(f32, f32)> {
+        let (probe, root) = self.peek(|state| {
+            let layout = state.layout.borrow();
+            Some((layout.found.as_ref()?.1.clone(), layout.root?))
+        })?;
+        let found = probe()?;
+        Some((found.top - root, found.bottom - root))
+    }
+
+    /// Where `target` drew the text being shown; `None` once it draws none.
+    pub(crate) fn track_found(&self, target: TextTarget, probe: Option<CaretProbe>) {
+        self.peek(|state| {
+            let mut layout = state.layout.borrow_mut();
+            if let Some(probe) = probe {
+                layout.found = Some((target, probe));
+            } else if layout.found.as_ref().is_some_and(|(at, _)| *at == target) {
+                layout.found = None;
+            }
+        });
     }
 
     /// The caret in window coordinates while the editor has the focus, for

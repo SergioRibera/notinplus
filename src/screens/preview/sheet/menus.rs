@@ -64,7 +64,7 @@ fn the_zoom_menu_hides_places_and_looks_for_words() {
         press(&mut runner, "Show points and zones");
         assert!(!lock(&board).places_hidden());
         press(&mut runner, "Zoom");
-        press(&mut runner, "Find words");
+        press(&mut runner, &tr!("find-bar-open"));
         for c in ["e", "v"] {
             letter(&mut runner, c, Modifiers::default());
         }

@@ -24,6 +24,12 @@ fn typed(runner: &mut TestingRunner, words: &str) {
     for c in words.chars() {
         letter(runner, &c.to_string(), Modifiers::default());
     }
+    searched(runner);
+}
+
+/// Wait for what is typed to be looked for, off this thread.
+fn searched(runner: &mut TestingRunner) {
+    runner.poll_n(Duration::from_millis(20), 20);
     settle(runner);
 }
 
@@ -53,11 +59,13 @@ fn words_are_found_one_after_another() {
         assert_ne!(found(&board), Some(first));
         runner.render_to_file(out(&format!("find-{name}-next")));
         press(&mut runner, "Next");
+        searched(&mut runner);
         assert_eq!(found(&board), Some(first), "round again");
         typed(&mut runner, "xx");
         runner.render_to_file(out(&format!("find-{name}-typed")));
         assert!(label(&runner, "Nothing").is_some());
         named_key(&mut runner, NamedKey::Escape);
+        searched(&mut runner);
         assert!(button(&runner, "Next").is_none(), "it closed");
         assert_eq!(found(&board), None);
     }
@@ -79,6 +87,7 @@ fn what_was_found_can_be_deleted_or_the_canvas_closed() {
     settle(&mut runner);
     runner.render_to_surface();
     press(&mut runner, "Next");
+    searched(&mut runner);
     assert!(label(&runner, "1 of 1").is_some());
     named_key(&mut runner, NamedKey::Enter);
     close(&mut runner);

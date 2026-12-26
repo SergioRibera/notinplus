@@ -49,13 +49,15 @@ pub fn render(item: ItemId, kind: &DocKind, slot: Option<ViewSlot>) -> Element {
             .into_element()
         },
         |face| {
-            face.render(FaceRequest {
-                doc: doc_id(item),
-                pane: slot.map(pane_key),
+            let (doc, pane) = (doc_id(item), slot.map(pane_key));
+            let shown = face.render(FaceRequest {
+                doc,
+                pane,
                 host: super::host::handle(),
                 ui: super::ui::handle(),
                 store: SnapshotStore::new(item, kind.plugin_id.clone()),
-            })
+            });
+            crate::find::around(doc, pane, slot, shown)
         },
     )
 }

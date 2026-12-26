@@ -96,6 +96,16 @@ impl Component for NotePage {
         let scroll = use_scroll_controller(ScrollConfig::default);
         let viewport_area = try_consume_context::<notin_ui_kit::ViewportArea>();
         let (mut viewport, content_top) = use_follow_typing(controller, scroll);
+        let found = crate::find::use_find(
+            ctx,
+            &crate::find::Page {
+                controller,
+                scroll,
+                viewport,
+                content_top: Rc::clone(&content_top),
+            },
+            markdown,
+        );
         let scroll_anchor = notin_ui_kit::use_scroll_anchor(scroll);
         use_side_effect({
             let (body, store) = (Arc::clone(&body), ctx.store.clone());
@@ -208,6 +218,7 @@ impl Component for NotePage {
                 ctx.doc,
             )
             .remote_carets(peers.read().iter().filter_map(remote_caret).collect())
+            .found(found.read().clone())
             .reorderable(true)
             .placeholder(tr!("notes-editor-placeholder"))
             .width(Size::fill())

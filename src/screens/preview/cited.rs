@@ -20,6 +20,7 @@ use crate::place::{Frame, PLACE_COLORS};
 use crate::references;
 
 mod broken;
+mod find;
 mod marks;
 mod once;
 mod visit;

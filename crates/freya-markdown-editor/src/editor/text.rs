@@ -25,7 +25,7 @@ use super::suggest::{
 };
 use super::{InputContext, Shared};
 use crate::controller::AtomSlot;
-use crate::controller::{CaretRequest, CaretSpot, Selection};
+use crate::controller::{CaretProbe, CaretRequest, CaretSpot, Selection};
 use crate::decorator::EmbedContext;
 use crate::document::{
     Atom, BlockType, HeadingLevel, Inline, MarkFamily, MarkKind, OBJECT_REPLACEMENT, TextRole,
@@ -131,6 +131,7 @@ impl Component for TextBlock {
             #[cfg(feature = "sismo")]
             sismo::scope!("markdown::text_block_drop");
             controller.track_focus(target, false, Rc::new(|| None));
+            controller.track_found(target, None);
         });
         let request = self
             .caret
@@ -238,7 +239,6 @@ impl Component for TextBlock {
         // are several ways, else put it in place of what was typed.
         let pick = {
             let reveal = reveal.clone();
-            let ways_shown = ways_shown.clone();
             let query = query.unwrap_or_default();
             move |open: OpenMenu, entries: &[MenuRow], index: usize| {
                 let Some(entry) = item(entries, index) else {
@@ -321,6 +321,13 @@ impl Component for TextBlock {
             sismo::scope!("markdown::key_down");
             let key = enter_from_text(event.key.clone());
             let modifiers = event.modifiers;
+            // Looking for words is up to whoever holds the editor.
+            if modifiers.contains(Modifiers::ctrl_or_meta())
+                && !modifiers.intersects(Modifiers::SHIFT | Modifiers::ALT)
+                && matches!(&key, Key::Character(letter) if letter.eq_ignore_ascii_case("f"))
+            {
+                return;
+            }
             event.stop_propagation();
             event.prevent_default();
             let command = modifiers.contains(Modifiers::ctrl_or_meta());
@@ -1111,6 +1118,35 @@ impl Component for TextBlock {
                 }
             })
             .collect();
+        let mut showing = None;
+        for found in shared.found.iter().filter(|found| found.target == target) {
+            let alpha = if found.current { 140 } else { 56 };
+            decor_list.push(Decor {
+                range: found.range.clone(),
+                kind: DecorKind::Fill(colors.accent.with_a(alpha).into()),
+            });
+            if found.current {
+                showing = Some(found.range.clone());
+            }
+        }
+        controller.track_found(
+            target,
+            showing.map(|range| -> CaretProbe {
+                Rc::new(move || {
+                    let holder = holder.try_peek()?;
+                    let inner = holder.0.borrow();
+                    let inner = inner.as_ref()?;
+                    let (left, top, _) = caret_place(inner, range.start)?;
+                    let (_, _, bottom) = caret_place(inner, range.end.checked_sub(1)?)?;
+                    let origin = area.try_peek()?.origin;
+                    Some(CaretSpot {
+                        left: origin.x + left,
+                        top: origin.y + top,
+                        bottom: origin.y + bottom,
+                    })
+                })
+            }),
+        );
         let decor_key = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();

@@ -56,6 +56,7 @@ pub mod doc;
 pub mod erased;
 pub mod face;
 pub mod failure;
+pub mod find;
 pub mod ids;
 pub mod info;
 pub mod kind;
@@ -90,6 +91,7 @@ pub use face::{
     ContentStore, CoverRequest, ErasedFace, Face, FaceContext, FaceRequest, HeaderAction, PaneKey,
 };
 pub use failure::{NetFailure, UserMessage};
+pub use find::{FindOutcome, FindReply, FindRequest, FindRow, FindRun, FindStep};
 pub use ids::{ActorId, BookmarkId, DeviceId, OpId, StrokeId, UserId};
 pub use info::PluginInfo;
 pub use kind::{
@@ -109,5 +111,5 @@ pub use services::{
     Share, TextBody, ToastTone,
 };
 pub use target::Target;
-pub use text::{Folded, fold};
+pub use text::{Folded, find_all, fold};
 pub use ui::{HostUi, SelectionMenu, Ui};

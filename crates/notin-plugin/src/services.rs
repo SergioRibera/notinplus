@@ -253,6 +253,24 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
         let _ = (doc, path);
         None
     }
+
+    /// What the find bar asks about `doc` in `pane` from now on. Taking
+    /// the receiver tells the shell the document can be searched; dropping
+    /// it stops that. See [`crate::face::FaceContext::use_find`].
+    fn finds(
+        &self,
+        doc: DocId,
+        pane: Option<PaneKey>,
+    ) -> flume::Receiver<crate::find::FindRequest> {
+        let _ = (doc, pane);
+        flume::unbounded().1
+    }
+
+    /// Open the find bar over `doc` in `pane`, as Ctrl+F does, for a face
+    /// with a button of its own for it.
+    fn open_find(&self, doc: DocId, pane: Option<PaneKey>) {
+        let _ = (doc, pane);
+    }
 }
 
 /// Something dropped on a document whose face takes drops.

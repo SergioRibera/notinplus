@@ -71,12 +71,27 @@ impl TabLook {
 }
 
 #[sismo::function("mesa::header_menu_for")]
-fn menu_for(tab: &PaneTab, data: &Arc<LibraryData>, at: CursorPoint) {
+fn menu_for(tab: &PaneTab, data: &Arc<LibraryData>, slot: Option<ViewSlot>, at: CursorPoint) {
     if let Some(item) = tab.item() {
-        crate::actions::show(
-            crate::actions::for_item(data, item, crate::actions::Origin::Header),
-            at,
+        let mut entries = crate::actions::for_item(data, item, crate::actions::Origin::Header);
+        let (doc, pane) = (
+            crate::plugins::content::doc_id(item),
+            slot.map(crate::plugins::faces::pane_key),
         );
+        if crate::find::offered(doc, pane) {
+            entries.insert(
+                0,
+                notin_ui_kit::ActionEntry::Item(
+                    notin_ui_kit::Action::new(
+                        tr!("find-bar-open"),
+                        crate::actions::run(move || crate::find::open(doc, pane)),
+                    )
+                    .icon(freya::icons::lucide::text_search())
+                    .shortcut("Ctrl F"),
+                ),
+            );
+        }
+        crate::actions::show(entries, at);
     }
 }
 
@@ -209,9 +224,15 @@ impl PaneHeader {
             .maybe_child(active.filter(|t| t.item().is_some()).map(|tab| {
                 let tab = tab.clone();
                 let data = Arc::clone(&self.data);
+                let slot = Some(ViewSlot {
+                    workspace: self.ops.mesa,
+                    pane,
+                });
                 IconButton::new(lucide::ellipsis(), tr!("mesa-more-actions"))
                     .size(tokens::size::BUTTON_SM)
-                    .on_press(move |e: Event<PressEventData>| menu_for(&tab, &data, anchor(&e)))
+                    .on_press(move |e: Event<PressEventData>| {
+                        menu_for(&tab, &data, slot, anchor(&e));
+                    })
             }))
             .maybe_child(self.can_close.then(|| {
                 IconButton::new(lucide::panel_right_close(), tr!("mesa-pane-close"))
@@ -343,7 +364,11 @@ impl Component for TabCell {
             .a11y_alt(self.look_title.clone())
             .on_tap(move |_| ops.select_tab(pane, index))
             .on_secondary_down(move |e: Event<PressEventData>| {
-                menu_for(&menu_tab, &data, anchor(&e));
+                let slot = Some(ViewSlot {
+                    workspace: ops.mesa,
+                    pane,
+                });
+                menu_for(&menu_tab, &data, slot, anchor(&e));
             })
             .child(Icon::new(look.icon).size(14.0).color(look.tint))
             .child(

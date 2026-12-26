@@ -870,7 +870,11 @@ impl BlockView {
             }
             BlockKind::Html(raw) => {
                 // Markup the editor cannot show stays out of the way until asked for.
-                let open = unfolded() || self.focused.is_some();
+                // So does looking for what it says.
+                let shown =
+                    |found: &crate::FoundText| found.current && found.target.block == self.block.id;
+                let open =
+                    unfolded() || self.focused.is_some() || self.shared.found.iter().any(shown);
                 Frame {
                     padding: (theme.px(2.), theme.px(10.), theme.px(4.), theme.px(10.)),
                     header: Some(self.html_header(open, unfolded)),

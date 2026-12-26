@@ -533,6 +533,9 @@ impl Component for CanvasPane {
     fn render(&self) -> impl IntoElement {
         let state = use_chrome_state();
         use_provide_context(move || state.text_editor.popup_reporter());
+        // The pages under the sheet, when it is over a PDF.
+        let pages = use_hook(try_consume_context::<crate::find::sheet::PagesSlot>);
+        crate::find::sheet::use_sheet(self.mount, pages);
         let insets = use_safe_area_insets();
         let pad = *insets.read();
         rect()
@@ -540,7 +543,7 @@ impl Component for CanvasPane {
             .height(Size::fill())
             .content(Content::Flex)
             .child(canvas_body(self.mount, &state))
-            .child(canvas_chrome(&state, pad, self.mount.slot()))
+            .child(canvas_chrome(&state, pad, self.mount))
     }
 }
 
@@ -810,7 +813,7 @@ fn seed_chrome_from_board(board: &Arc<Mutex<Board>>, state: &mut ChromeState, mo
 pub(crate) fn canvas_chrome(
     state: &ChromeState,
     pad: EdgeInsets,
-    slot: Option<ViewSlot>,
+    mount: CanvasMount,
 ) -> impl IntoElement {
     // Per-pane area probe. Descendants (bookmark card overlay, popups)
     // consume `PaneArea` to clamp against the pane's own bounds instead
@@ -845,7 +848,8 @@ pub(crate) fn canvas_chrome(
             item: *state.active_item.read(),
             state: state.ink,
             lift,
-            slot,
+            slot: mount.slot(),
+            find: crate::find::sheet::searched(mount),
         })
         .child(crate::ink::AskedPlace {
             board: Arc::clone(&board),

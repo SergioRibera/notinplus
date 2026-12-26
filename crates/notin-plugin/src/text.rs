@@ -82,6 +82,51 @@ pub fn fold(text: &str) -> String {
         .collect()
 }
 
+/// Byte ranges of `text` that say `query`, ignoring case, accents and how
+/// words are spaced or broken into lines. They never overlap.
+#[must_use]
+pub fn find_all(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let needle = spaced(query.trim()).0;
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let (folded, origin) = spaced(text);
+    folded
+        .match_indices(&needle)
+        .map(|(at, found)| {
+            let last = at + found.len() - 1;
+            // Up to the end of the character the last byte came from.
+            let end = text[origin[last]..]
+                .chars()
+                .next()
+                .map_or(text.len(), |c| origin[last] + c.len_utf8());
+            origin[at]..end
+        })
+        .collect()
+}
+
+/// `text` folded, each run of white space as one space, and where in
+/// `text` each byte came from.
+fn spaced(text: &str) -> (String, Vec<usize>) {
+    let mut folded = String::with_capacity(text.len());
+    let mut origin = Vec::with_capacity(text.len());
+    for (at, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if !folded.ends_with(' ') {
+                folded.push(' ');
+                origin.push(at);
+            }
+            continue;
+        }
+        for lower in ch.to_lowercase() {
+            let before = folded.len();
+            folded.push(plain(lower));
+            origin.extend(std::iter::repeat_n(at, folded.len() - before));
+        }
+    }
+    (folded, origin)
+}
+
 /// A lower-case letter without its accent.
 const fn plain(ch: char) -> char {
     match ch {
@@ -98,7 +143,21 @@ const fn plain(ch: char) -> char {
 
 #[cfg(test)]
 mod tests {
-    use super::{Folded, fold};
+    use super::{Folded, find_all, fold};
+
+    #[test]
+    fn every_place_is_found_across_lines_and_accents() {
+        let text = "Alta  PRESIÓN; la alta\r\npresion baja. İalta presión€";
+        let found: Vec<&str> = find_all(text, " alta presión ")
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(found, ["Alta  PRESIÓN", "alta\r\npresion", "alta presión"]);
+        assert_eq!(find_all("aaaa", "aa").len(), 2);
+        assert_eq!(find_all("cuesta 3€", "3€").first(), Some(&(7..11)));
+        assert_eq!(find_all(text, "  ").len(), 0);
+        assert_eq!(find_all("", "a").len(), 0);
+    }
 
     #[test]
     fn matches_map_back_to_the_original() {

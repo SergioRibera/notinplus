@@ -57,7 +57,10 @@ fn pane() -> Element {
             rect()
                 .expanded()
                 .padding(AROUND.get())
-                .maybe_child(open.read().then(|| CanvasPane { mount })),
+                .maybe_child(open.read().then(|| {
+                    let (doc, pane) = crate::find::sheet::searched(mount);
+                    crate::find::around(doc, pane, None, CanvasPane { mount })
+                })),
         )
         .child(notin_ui_kit::ToastHost::new(0.0))
         .into_element()

@@ -54,6 +54,7 @@ pub mod external;
 pub mod external_files;
 pub(crate) mod failure;
 pub mod files;
+pub(crate) mod find;
 pub mod flatten;
 pub mod flows;
 pub mod follow;

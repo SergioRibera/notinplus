@@ -9,6 +9,8 @@ use crate::text_box::TextBoxId;
 /// Room between what was found and the line around it, in surface pixels.
 const ROOM: f32 = 7.0;
 const ROUND: f32 = 8.0;
+/// Room around words of a page, in surface pixels.
+const WORD_ROOM: f32 = 2.0;
 /// Half the box around the drop of a point, in surface pixels.
 const POINT: f32 = 24.0;
 /// Closest and farthest a found text is shown from.
@@ -24,10 +26,10 @@ pub enum Found {
 
 impl Board {
     /// Everything with words on the visible layers, from top to bottom, with
-    /// them as markdown.
+    /// how far down they are and what they say as markdown.
     #[must_use]
     #[sismo::function("canvas_find::words")]
-    pub fn words(&self) -> Vec<(Found, String)> {
+    pub fn words_down(&self) -> Vec<(Found, f32, String)> {
         let named = |name: &str, note: &str| format!("{name}\n\n{note}");
         let texts = self
             .doc
@@ -56,7 +58,7 @@ impl Board {
         let mut all: Vec<_> = texts.chain(zones).chain(points).collect();
         all.sort_by(|(a, ..), (b, ..)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
         all.into_iter()
-            .map(|(_, found, words)| (found, words))
+            .map(|((y, _), found, words)| (found, y, words))
             .collect()
     }
 
@@ -90,6 +92,42 @@ impl Board {
         )
     }
 
+    /// The view that shows words of a page in the boxes `lines`, moving
+    /// sideways only when they would be out of sight.
+    #[must_use]
+    pub fn view_on_line(&self, lines: &[Bounds]) -> Option<Viewport> {
+        let first = lines.first()?;
+        let (x, y) = (
+            f32::midpoint(first.0, first.2),
+            f32::midpoint(first.1, first.3),
+        );
+        let (left, _) = self.screen_to_world(0.0, 0.0);
+        let (right, _) = self.screen_to_world(self.last_surface_size.0, 0.0);
+        let seen = left <= first.0 && first.2 <= right;
+        let x = if seen { f32::midpoint(left, right) } else { x };
+        self.view_at(x, y, self.viewport.scale)
+    }
+
+    /// How far down the sheet the view starts; `None` before it is
+    /// measured.
+    #[must_use]
+    pub fn world_top(&self) -> Option<f32> {
+        (self.last_surface_size.1 > 0.0).then(|| self.screen_to_world(0.0, 0.0).1)
+    }
+
+    /// Wash the words of a page in the boxes `lines`.
+    pub fn mark_words(&mut self, lines: Vec<Bounds>) {
+        self.found = None;
+        self.found_lines = lines;
+        self.notify();
+    }
+
+    /// The boxes of the words washed.
+    #[cfg(test)]
+    pub fn marked_words(&self) -> &[Bounds] {
+        &self.found_lines
+    }
+
     /// What has a line around it.
     #[cfg(test)]
     pub const fn found(&self) -> Option<Found> {
@@ -98,14 +136,30 @@ impl Board {
 
     /// Put a line around `found`, or around nothing.
     pub fn mark_found(&mut self, found: Option<Found>) {
-        if self.found != found {
+        if self.found != found || !self.found_lines.is_empty() {
             self.found = found;
+            self.found_lines.clear();
             self.notify();
         }
     }
 
     /// The line around what was found, in surface pixels.
     pub(super) fn paint_found(&self, canvas: &Canvas) {
+        for line in &self.found_lines {
+            let (x0, y0) = self.world_to_screen(line.0, line.1);
+            let (x1, y1) = self.world_to_screen(line.2, line.3);
+            let around = Rect::new(
+                x0 - WORD_ROOM,
+                y0 - WORD_ROOM,
+                x1 + WORD_ROOM,
+                y1 + WORD_ROOM,
+            );
+            let shape = RRect::new_rect_xy(around, WORD_ROOM, WORD_ROOM);
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_color(self.accent().with_a(90));
+            canvas.draw_rrect(shape, &paint);
+        }
         let Some(b) = self.found.and_then(|found| self.found_bounds(found)) else {
             return;
         };
@@ -164,7 +218,11 @@ mod tests {
         write(&mut board, (0.0, 300.0), "  ");
         board.drop_point((10.0, 500.0));
         let point = board.picked_place().expect("dropped");
-        let order: Vec<Found> = board.words().into_iter().map(|(found, _)| found).collect();
+        let order: Vec<Found> = board
+            .words_down()
+            .into_iter()
+            .map(|(found, ..)| found)
+            .collect();
         assert_eq!(
             order,
             [Found::Text(high), Found::Place(point), Found::Text(low)]
@@ -174,7 +232,7 @@ mod tests {
             id: layer,
             visible: false,
         });
-        assert_eq!(board.words().len(), 1, "only the point is left");
+        assert_eq!(board.words_down().len(), 1, "only the point is left");
     }
 
     #[test]

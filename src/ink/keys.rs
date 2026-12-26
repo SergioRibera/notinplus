@@ -45,8 +45,6 @@ pub(super) fn shift(key: &str) -> String {
 pub(super) struct Keys {
     pub(super) board: Arc<Mutex<Board>>,
     pub(super) item: Option<ItemId>,
-    /// Whether the bar that looks for words is open.
-    pub(super) find: State<bool>,
 }
 
 impl PartialEq for Keys {
@@ -140,11 +138,6 @@ impl Keys {
             "v" => clipboard::paste(&self.board, self.item, None),
             "d" => lock(&self.board).selection_duplicate(),
             "a" => lock(&self.board).select_all(),
-            // Over a PDF the words are the page's.
-            "f" if lock(&self.board).cites_places() => {
-                let mut find = self.find;
-                find.set_if_modified(true);
-            }
             _ => return false,
         }
         true

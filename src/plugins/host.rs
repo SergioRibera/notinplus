@@ -13,6 +13,7 @@ use notin_i18n::tr;
 use notin_plugin::bookmark::SourceRef;
 use notin_plugin::doc::DocId;
 use notin_plugin::face::{PaneKey, RawStore};
+use notin_plugin::find::FindRequest;
 use notin_plugin::services::{
     AnnotationDone, AnnotationPreview, AnnotationRequest, Dropped, HeaderPress, HistoryRequest,
     Host, HostServices, HostToast, Jump, Placement, Progress, Share, TextBody,
@@ -40,6 +41,10 @@ enum HostEvent {
 
 /// A face taking drops: its document, its pane and where drops go.
 type DropTarget = (DocId, Option<PaneKey>, flume::Sender<Dropped>);
+/// A face whose document can be searched, and where the find bar asks it.
+type FindTarget = (DocId, Option<PaneKey>, flume::Sender<FindRequest>);
+/// A document on screen that may show the find bar, and what opens it.
+type FindBarHost = (DocId, Option<PaneKey>, flume::Sender<()>);
 
 /// The shell's [`HostServices`].
 pub struct ShellHost {
@@ -51,6 +56,9 @@ pub struct ShellHost {
     history_listeners: Mutex<Vec<(String, flume::Sender<HistoryRequest>)>>,
     /// Faces that take drops ([`HostServices::drops`]).
     drop_targets: Mutex<Vec<DropTarget>>,
+    /// Faces that can be searched ([`HostServices::finds`]).
+    find_targets: Mutex<Vec<FindTarget>>,
+    find_bars: Mutex<Vec<FindBarHost>>,
 }
 
 impl std::fmt::Debug for ShellHost {
@@ -72,6 +80,8 @@ fn shell_host() -> &'static Arc<ShellHost> {
             header_listeners: Mutex::default(),
             history_listeners: Mutex::default(),
             drop_targets: Mutex::default(),
+            find_targets: Mutex::default(),
+            find_bars: Mutex::default(),
         })
     })
 }
@@ -171,6 +181,36 @@ pub(crate) fn deliver_drop(doc: DocId, dropped: &Dropped) -> bool {
         .any(|(_, _, tx)| tx.send(dropped.clone()).is_ok())
 }
 
+/// Where to ask the face of `doc` in `pane` what the find bar needs;
+/// `None` when it cannot be searched.
+#[must_use]
+pub(crate) fn finder(doc: DocId, pane: Option<PaneKey>) -> Option<flume::Sender<FindRequest>> {
+    let mut targets = shell_host()
+        .find_targets
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    targets.retain(|(_, _, tx)| !tx.is_disconnected());
+    // The newest: a face that remounts registers before the old one goes.
+    targets
+        .iter()
+        .rev()
+        .find(|(target, at, _)| *target == doc && *at == pane)
+        .map(|(_, _, tx)| tx.clone())
+}
+
+/// What asks for the find bar over `doc` in `pane`, for whoever shows it.
+pub(crate) fn find_openings(doc: DocId, pane: Option<PaneKey>) -> flume::Receiver<()> {
+    let (tx, rx) = flume::unbounded();
+    let mut bars = shell_host()
+        .find_bars
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    bars.retain(|(_, _, tx)| !tx.is_disconnected());
+    bars.push((doc, pane, tx));
+    drop(bars);
+    rx
+}
+
 impl HostServices for ShellHost {
     #[sismo::function("plugins::host_toast")]
     fn toast(&self, toast: HostToast) {
@@ -260,6 +300,22 @@ impl HostServices for ShellHost {
             .unwrap_or_else(PoisonError::into_inner)
             .push((doc, pane, tx));
         rx
+    }
+
+    fn finds(&self, doc: DocId, pane: Option<PaneKey>) -> flume::Receiver<FindRequest> {
+        let (tx, rx) = flume::unbounded();
+        self.find_targets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((doc, pane, tx));
+        rx
+    }
+
+    fn open_find(&self, doc: DocId, pane: Option<PaneKey>) {
+        self.find_bars
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(target, at, tx)| *target != doc || *at != pane || tx.send(()).is_ok());
     }
 
     fn can_share(&self) -> bool {

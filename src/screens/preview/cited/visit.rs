@@ -24,7 +24,7 @@ const LEFT_AT: Viewport = Viewport {
 pub(super) struct Desk {
     pub(super) runner: TestingRunner,
     mesa: WorkspaceId,
-    note: PaneId,
+    pub(super) note: PaneId,
     pub(super) beside: PaneId,
     _alone: MutexGuard<'static, ()>,
 }
@@ -40,30 +40,40 @@ fn body() -> Element {
         .into_element()
 }
 
+/// A note of its own that says `text`: one open before keeps what it had.
+pub(super) fn written_note(text: &str) -> ItemId {
+    let handle = scratch::enter();
+    let page = pollster::block_on(async {
+        let mut lib = handle.lock().await;
+        lib.create_item(
+            ROOT_FOLDER,
+            DocKind::plugin(notin_notes::kind::KIND),
+            "Apuntes",
+            None,
+            Vec::new(),
+            BackgroundStyle::Grid,
+        )
+        .await
+        .expect("a note")
+    });
+    crate::plugins::content::write(
+        page,
+        notin_notes::kind::KIND,
+        &notin_notes::kind::NoteContent::encode(text),
+    );
+    page
+}
+
 impl Desk {
     pub(super) fn new(size: (f32, f32), text: &str) -> Self {
-        let alone = DESK.lock().unwrap_or_else(PoisonError::into_inner);
         cited();
+        Self::showing(size, written_note(text), None)
+    }
+
+    /// `page` and, beside it, `other` or an empty pane.
+    pub(super) fn showing(size: (f32, f32), page: ItemId, other: Option<ItemId>) -> Self {
+        let alone = DESK.lock().unwrap_or_else(PoisonError::into_inner);
         let handle = scratch::enter();
-        // A note of its own: one open before keeps the text it had.
-        let page = pollster::block_on(async {
-            let mut lib = handle.lock().await;
-            lib.create_item(
-                ROOT_FOLDER,
-                DocKind::plugin(notin_notes::kind::KIND),
-                "Apuntes",
-                None,
-                Vec::new(),
-                BackgroundStyle::Grid,
-            )
-            .await
-            .expect("a note")
-        });
-        crate::plugins::content::write(
-            page,
-            notin_notes::kind::KIND,
-            &notin_notes::kind::NoteContent::encode(text),
-        );
         let (mesa, note, beside) = pollster::block_on(async {
             let mut lib = handle.lock().await;
             let mesa = lib.create_workspace("", None).await.expect("a mesa");
@@ -76,6 +86,11 @@ impl Desk {
                 .split_workspace_pane(mesa, note, SplitOrientation::Horizontal, SplitSide::Second)
                 .await
                 .expect("split");
+            if let Some(other) = other {
+                lib.add_tab(mesa, beside, TabTarget::Item(other))
+                    .await
+                    .expect("the other");
+            }
             lib.focus_workspace_pane(mesa, Some(note))
                 .await
                 .expect("focused");
@@ -111,7 +126,10 @@ impl Desk {
     pub(super) fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let since = Instant::now();
         while !done(self) {
-            assert!(since.elapsed() < Duration::from_secs(20), "waiting: {what}");
+            if since.elapsed() > Duration::from_secs(20) {
+                self.runner.render_to_file(out("desk-waiting"));
+                panic!("waiting: {what}");
+            }
             std::thread::sleep(Duration::from_millis(10));
             self.settle();
         }
@@ -124,7 +142,7 @@ impl Desk {
         }
     }
 
-    const fn slot(&self, pane: PaneId) -> ViewSlot {
+    pub(super) const fn slot(&self, pane: PaneId) -> ViewSlot {
         ViewSlot {
             workspace: self.mesa,
             pane,
@@ -141,6 +159,25 @@ impl Desk {
             DocView::from_viewport(LEFT_AT, None),
         )
         .expect("saved");
+    }
+
+    pub(super) fn key(&mut self, key: &Key, modifiers: Modifiers) {
+        for name in [KeyboardEventName::KeyDown, KeyboardEventName::KeyUp] {
+            self.runner.send_event(PlatformEvent::Keyboard {
+                name,
+                key: key.clone(),
+                code: Code::Unidentified,
+                modifiers,
+            });
+            self.runner.sync_and_update();
+        }
+        self.settle();
+    }
+
+    pub(super) fn write(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.key(&Key::Character(letter.to_string()), Modifiers::empty());
+        }
     }
 
     pub(super) fn find(&self, text: &str) -> Option<(f64, f64)> {

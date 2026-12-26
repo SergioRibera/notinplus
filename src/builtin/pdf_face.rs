@@ -24,6 +24,7 @@ use freya_pdf::{PdfBackground, PdfDocument};
 use crate::app::{AnchorSourceCtx, CanvasMount, CanvasPane};
 use crate::bookmark::SourceRef;
 use crate::canvas::{AnchorSourceRef, lock};
+use crate::find::sheet::{Pages, PagesSlot};
 use crate::library::{ItemId, ViewSlot, bodies};
 use crate::pdf_select_overlay::PdfSelectOverlay;
 
@@ -65,7 +66,8 @@ impl Component for PdfFace {
         // mounts share the same item id. First render spawns the
         // async load; later renders no-op because `use_hook` runs once
         // per component instance.
-        let pages = use_hook(|| Arc::new(std::sync::Mutex::new(None::<Vec<(f32, f32, f32, f32)>>)));
+        // The sheet searches them (Ctrl+F).
+        let pages = use_provide_context(PagesSlot::default);
         crate::plugins::faces::use_jumps(
             crate::plugins::builtin::pdf::KIND,
             item,
@@ -103,7 +105,7 @@ impl Component for PdfFace {
 
 /// Load `item`'s file and put it under the ink of `mount`'s board.
 #[sismo::function("pdf_face::install_background")]
-fn install_background(item: ItemId, mount: CanvasMount, pages: &PageRects) {
+fn install_background(item: ItemId, mount: CanvasMount, pages: &PagesSlot) {
     let bg = match load_pdf_background(item, pages) {
         Ok(bg) => bg,
         Err(err) => {
@@ -118,9 +120,6 @@ fn install_background(item: ItemId, mount: CanvasMount, pages: &PageRects) {
     sismo::scope!("pdf_face::set_background");
     lock(&board).set_background(bg);
 }
-
-/// World rectangles `(x, y, w, h)` of the pages, once the PDF is open.
-type PageRects = std::sync::Mutex<Option<Vec<(f32, f32, f32, f32)>>>;
 
 /// Why a PDF could not become the canvas background.
 #[derive(Debug)]
@@ -145,7 +144,7 @@ impl std::error::Error for LoadError {}
 #[sismo::function("pdf_face::load")]
 fn load_pdf_background(
     id: ItemId,
-    pages: &PageRects,
+    pages: &PagesSlot,
 ) -> Result<Arc<dyn freya_canvas_bg::CanvasBackground>, LoadError> {
     let bytes = {
         sismo::scope!("pdf_face::read_file");
@@ -154,9 +153,10 @@ fn load_pdf_background(
     let doc = PdfDocument::open_bytes(bytes).map_err(LoadError::Open)?;
     *pages
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
-        freya_pdf::write::page_world_rects(doc.page_sizes(), freya_pdf::write::PAGE_GAP),
-    );
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Pages {
+        rects: freya_pdf::write::page_world_rects(doc.page_sizes(), freya_pdf::write::PAGE_GAP),
+        index: freya_pdf::PdfSearchIndex::new(doc.clone()),
+    });
     let bg = {
         sismo::scope!("pdf_face::build_background");
         PdfBackground::new(doc)
@@ -190,7 +190,7 @@ fn pdf_anchor_source(item: ItemId) -> AnchorSourceRef {
 #[derive(Clone)]
 struct PageTarget {
     mount: CanvasMount,
-    pages: Arc<PageRects>,
+    pages: PagesSlot,
 }
 
 impl crate::plugins::faces::Apply for PageTarget {
@@ -205,7 +205,7 @@ impl crate::plugins::faces::Apply for PageTarget {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map(|pages| pages.get(anchor.page as usize).copied());
+            .map(|pages| pages.rects.get(anchor.page as usize).copied());
         let Some(rect) = rect else {
             return false;
         };

@@ -98,13 +98,19 @@ impl Fit {
     }
 }
 
+/// A document and the pane it is in.
+type Searched = (
+    notin_plugin::doc::DocId,
+    Option<notin_plugin::face::PaneKey>,
+);
+
 /// Zoom percentage; tapping it opens what there is to see.
 #[derive(Clone)]
 pub(super) struct Zoom {
     pub(super) board: Arc<Mutex<Board>>,
     pub(super) state: InkState,
-    /// Whether the bar that looks for words is open.
-    pub(super) find: State<bool>,
+    /// The document and the pane to search.
+    pub(super) find: Searched,
 }
 
 impl PartialEq for Zoom {
@@ -116,15 +122,15 @@ impl PartialEq for Zoom {
 }
 
 impl Zoom {
-    fn open(board: &Arc<Mutex<Board>>, find: State<bool>, at: Area) {
+    fn open(board: &Arc<Mutex<Board>>, (doc, pane): Searched, at: Area) {
         use freya::icons::lucide;
-        let (selected, places, hidden, words) = {
+        let words = crate::find::offered(doc, pane);
+        let (selected, places, hidden) = {
             let board = lock(board);
             (
                 board.selection().is_some(),
                 board.has_places(),
                 board.places_hidden(),
-                board.cites_places(),
             )
         };
         let fit = |fit: Fit| {
@@ -154,9 +160,8 @@ impl Zoom {
         }
         if words {
             entries.push(ActionEntry::Item(
-                Action::closing(tr!("ink-find"), move || {
-                    let mut find = find;
-                    find.set_if_modified(true);
+                Action::closing(tr!("find-bar-open"), move || {
+                    crate::find::open(doc, pane);
                 })
                 .icon(lucide::text_search())
                 .shortcut(ctrl("F")),

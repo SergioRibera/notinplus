@@ -98,6 +98,33 @@ pub(crate) fn search(
     })
 }
 
+/// Where the verses of `bible_id` that match `query` are, in reading
+/// order.
+#[cfg_attr(feature = "sismo", sismo::function("bible::db_search_places"))]
+pub(crate) fn places(db: &Db, bible_id: &str, query: &str) -> Result<Vec<(String, u16, u16)>> {
+    let query = sanitise(query);
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    db.with_conn(|conn| {
+        let mut stmt = conn.prepare_cached(
+            r"
+            SELECT f.book_id, f.chapter, f.verse
+            FROM verses_fts f
+            JOIN books b ON b.bible_id = f.bible_id AND b.book_id = f.book_id
+            WHERE f.verses_fts MATCH ?1 AND f.bible_id = ?2
+            ORDER BY b.order_num, CAST(f.chapter AS INTEGER), CAST(f.verse AS INTEGER)
+            ",
+        )?;
+        let places = stmt
+            .query_map(params![&query, bible_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(places)
+    })
+}
+
 fn map_hit(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
     Ok(SearchHit {
         bible_id: r.get(0)?,
