@@ -533,6 +533,7 @@ fn marco_drawing() {
                 opacity: 1.0,
                 points,
                 done: false,
+                tip: None,
             },
         );
         board.apply_live(

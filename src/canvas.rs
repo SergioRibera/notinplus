@@ -37,7 +37,8 @@ use notin_i18n::tr;
 
 use crate::bookmark::{Bookmark, Rgba, SourceRef, StrokeAnchor, TimestampMs, WorldPoint};
 use crate::brush::{
-    BrushConfig, BrushId, BrushKind, BrushPreset, CapStyle, EraserMode, InkPoint, ShapeMode, Stroke,
+    BrushConfig, BrushId, BrushKind, BrushPreset, CapStyle, EraserMode, HighlighterTip, InkPoint,
+    ShapeMode, Stroke,
 };
 use crate::doc::{Doc, DocError};
 use crate::doc_op::DocOp;
@@ -407,6 +408,8 @@ pub struct RemoteHand {
 struct RemoteStroke {
     stroke: Stroke,
     preset: BrushPreset,
+    /// Of a highlight, when its author says it.
+    tip: Option<HighlighterTip>,
     opacity: f32,
     /// Set once the author lifted the pen; the ghost stays until the
     /// committed stroke lands or a moment passes.
@@ -2781,7 +2784,7 @@ impl Board {
             paint.set_color(base.with_a(scaled));
             let path = self
                 .brush_registry
-                .stroke_path(&remote.preset, &remote.stroke, None);
+                .stroke_path(&remote.preset, &remote.stroke, remote.tip);
             canvas.draw_path(&path, &paint);
         }
         self.paint_settling(canvas);
@@ -2979,6 +2982,7 @@ impl Board {
                 opacity,
                 points,
                 done,
+                tip,
             } => {
                 let same = hand
                     .stroke
@@ -2997,12 +3001,14 @@ impl Board {
                     hand.stroke = Some(RemoteStroke {
                         stroke: ghost,
                         preset,
+                        tip,
                         opacity,
                         done_at: None,
                     });
                 } else if let Some(remote) = hand.stroke.as_mut() {
                     remote.stroke.points.extend(points);
                     remote.preset = preset;
+                    remote.tip = tip;
                     remote.opacity = opacity;
                 }
                 if done && let Some(remote) = hand.stroke.as_mut() {
@@ -3107,6 +3113,8 @@ impl Board {
             opacity,
             points,
             done,
+            tip: (self.current_preset.kind == BrushKind::Highlighter)
+                .then(|| self.highlighter_state.get()),
         });
         self.live_sent = stroke.points.len();
         self.live_last = Some(Instant::now());
@@ -3708,6 +3716,7 @@ mod tests {
                     crate::brush::InkPoint::new(5.0, 5.0, 128, 0, 0),
                 ],
                 done: false,
+                tip: None,
             },
         );
         b.apply_live(

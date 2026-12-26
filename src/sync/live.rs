@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use notin_sync::DeviceId;
 
-use crate::brush::{BrushPreset, InkPoint};
+use crate::brush::{BrushPreset, HighlighterTip, InkPoint};
 use crate::ids::StrokeId;
 use crate::library::ItemId;
 
@@ -28,6 +28,10 @@ pub enum LiveMessage {
         opacity: f32,
         points: Vec<InkPoint>,
         done: bool,
+        /// The tip of a highlight. Written after the message, where
+        /// versions that do not know it never look.
+        #[wincode(skip)]
+        tip: Option<HighlighterTip>,
     },
     /// Where the pen hovers, in world units. `shown: false` hides it.
     Pointer { x: f32, y: f32, shown: bool },
@@ -42,13 +46,23 @@ impl LiveMessage {
     #[must_use]
     #[sismo::function("sync::live::encode")]
     pub fn to_bytes(&self) -> Vec<u8> {
-        notin_plugin::encode(self).unwrap_or_default()
+        let mut bytes = notin_plugin::encode(self).unwrap_or_default();
+        if let Self::Ink { tip: Some(tip), .. } = self
+            && !bytes.is_empty()
+        {
+            bytes.extend(notin_plugin::encode(tip).unwrap_or_default());
+        }
+        bytes
     }
 
     #[must_use]
     #[sismo::function("sync::live::decode")]
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        notin_plugin::decode_bounded(bytes, LIVE_CAP).ok()
+        let (mut message, read) = istmo::codec::decode_capped::<Self>(bytes, LIVE_CAP).ok()?;
+        if let Self::Ink { tip, .. } = &mut message {
+            *tip = notin_plugin::decode(bytes.get(read..)?).ok();
+        }
+        Some(message)
     }
 }
 
@@ -86,6 +100,60 @@ fn listeners() -> std::sync::MutexGuard<'static, Vec<(ItemId, flume::Sender<Live
 #[cfg(test)]
 mod tests {
     use super::LiveMessage;
+    use crate::brush::{BrushPreset, HighlighterTip, InkPoint};
+    use crate::ids::StrokeId;
+
+    /// Ink as versions from before highlights sent their tip know it.
+    #[derive(wincode::SchemaWrite, wincode::SchemaRead, PartialEq, Debug)]
+    enum Before {
+        Ink {
+            stroke: StrokeId,
+            preset: BrushPreset,
+            color: [u8; 4],
+            opacity: f32,
+            points: Vec<InkPoint>,
+            done: bool,
+        },
+    }
+
+    #[test]
+    fn a_tip_travels_past_versions_that_do_not_know_it() {
+        let stroke = StrokeId([4; 16]);
+        let preset = BrushPreset::highlighter();
+        let points = vec![InkPoint::new(1.0, 2.0, 128, 0, 0)];
+        let before = Before::Ink {
+            stroke,
+            preset,
+            color: [1, 2, 3, 4],
+            opacity: 0.5,
+            points: points.clone(),
+            done: false,
+        };
+        let now = |tip| LiveMessage::Ink {
+            stroke,
+            preset,
+            color: [1, 2, 3, 4],
+            opacity: 0.5,
+            points: points.clone(),
+            done: false,
+            tip,
+        };
+        let old = notin_plugin::encode(&before).expect("encode");
+        assert_eq!(LiveMessage::from_bytes(&old), Some(now(None)));
+        assert_eq!(now(None).to_bytes(), old, "as before without one");
+        for tip in [
+            HighlighterTip::Round,
+            HighlighterTip::Bevel { angle_deg: 30.0 },
+        ] {
+            let bytes = now(Some(tip)).to_bytes();
+            assert_eq!(LiveMessage::from_bytes(&bytes), Some(now(Some(tip))));
+            let read: Before = notin_plugin::decode_bounded(&bytes, 1 << 20).expect("decode");
+            assert_eq!(read, before);
+        }
+        // A tip of a later version: the ink still shows.
+        let later = [old, vec![9, 9]].concat();
+        assert_eq!(LiveMessage::from_bytes(&later), Some(now(None)));
+    }
 
     #[test]
     fn a_forged_length_from_a_peer_is_dropped() {
