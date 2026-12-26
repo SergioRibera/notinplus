@@ -1137,7 +1137,11 @@ impl Board {
                     self.stroke_look(stroke, layer.opacity.clamp(0.0, 1.0)),
                     self.doc.preset(stroke.brush),
                 ) {
-                    canvas.draw_path(&self.brush_registry.stroke_path(preset, &moved), &paint);
+                    let tip = self.doc.tip(stroke.id);
+                    canvas.draw_path(
+                        &self.brush_registry.stroke_path(preset, &moved, tip),
+                        &paint,
+                    );
                 }
             }
         }

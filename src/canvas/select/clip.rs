@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::reshape::Reshape;
 use super::{Bounds, Selection};
-use crate::brush::{BrushPreset, Stroke};
+use crate::brush::{BrushPreset, HighlighterTip, Stroke};
 use crate::canvas::Board;
 use crate::doc_op::DocOp;
 use crate::ids::StrokeId;
@@ -19,7 +19,8 @@ const LETTER: f32 = 12.0;
 /// Copies of selected things, free of the canvas they came from.
 #[derive(Clone, Debug, Default)]
 pub struct Clip {
-    strokes: Vec<(Stroke, BrushPreset)>,
+    /// With the tip of highlights that say theirs.
+    strokes: Vec<(Stroke, BrushPreset, Option<HighlighterTip>)>,
     /// With the height each was laid out at.
     texts: Vec<(TextBox, f32)>,
     images: Vec<ImageBox>,
@@ -75,7 +76,10 @@ impl Board {
         Some(Clip {
             strokes: strokes
                 .filter(|stroke| selection.strokes.contains(&stroke.id))
-                .filter_map(|stroke| Some((stroke.clone(), *self.doc.preset(stroke.brush)?)))
+                .filter_map(|stroke| {
+                    let preset = *self.doc.preset(stroke.brush)?;
+                    Some((stroke.clone(), preset, self.doc.tip(stroke.id)))
+                })
                 .collect(),
             texts: selection
                 .texts
@@ -111,7 +115,7 @@ impl Board {
         let by = Reshape::shift(wx - f32::midpoint(x0, x1), wy - f32::midpoint(y0, y1));
         let mut pasted = Selection::default();
         let mut ops = Vec::new();
-        for (stroke, preset) in &clip.strokes {
+        for (stroke, preset, tip) in &clip.strokes {
             let Some(brush) = self.doc.register_brush(*preset) else {
                 tracing::warn!("this canvas holds no more brushes, a stroke was not pasted");
                 continue;
@@ -120,7 +124,7 @@ impl Board {
             stroke.id = StrokeId::new_v4();
             stroke.brush = brush;
             pasted.strokes.push(stroke.id);
-            ops.push(DocOp::PushStroke { layer_id, stroke });
+            ops.extend(DocOp::push_stroke(layer_id, stroke, *tip));
         }
         for (text, height) in &clip.texts {
             let text = TextBox {

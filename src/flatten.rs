@@ -80,7 +80,8 @@ pub fn paint_paper(canvas: &Canvas, paper: Paper, area: (f32, f32, f32, f32)) {
 /// Draw `doc` in world units under the canvas's current transform. Images
 /// come from `item`'s `assets/` folder; one that cannot be read is skipped.
 /// Text boxes that follow the theme are dark on light `paper` (RGBA) and
-/// light on dark. Highlights have the tip `item` is highlighted with.
+/// light on dark. Highlights that do not say their tip have the one `item`
+/// is highlighted with.
 #[sismo::function("flatten::paint")]
 pub fn paint(canvas: &Canvas, doc: &Doc, item: ItemId, paper: [u8; 4]) {
     let registry = BrushRegistry::highlighting_with(crate::brushes::tip_on(item));
@@ -98,7 +99,7 @@ pub fn paint(canvas: &Canvas, doc: &Doc, item: ItemId, paper: [u8; 4]) {
                 let Some(preset) = doc.preset(stroke.brush) else {
                     continue;
                 };
-                let path = registry.stroke_path(preset, stroke);
+                let path = registry.stroke_path(preset, stroke, doc.tip(stroke.id));
                 let paint: Paint = registry.brush(preset.kind).paint(preset, stroke.color);
                 canvas.draw_path(&path, &paint);
             }

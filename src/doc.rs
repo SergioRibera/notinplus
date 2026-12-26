@@ -15,12 +15,13 @@
 //! the store.
 
 mod store;
+mod tips;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::bookmark::Bookmark;
-use crate::brush::{BrushId, BrushPreset, Stroke};
+use crate::brush::{BrushId, BrushPreset, HighlighterTip, Stroke};
 use crate::doc_op::DocOp;
 use crate::ids::{BookmarkId, StrokeId};
 use crate::image_box::{ImageBox, ImageBoxId};
@@ -28,6 +29,7 @@ use crate::place::{Trace, Zone};
 use crate::text_box::{TextBox, TextBoxId};
 
 use self::store::DocStore;
+use self::tips::Tips;
 
 /// One editable layer.
 ///
@@ -174,6 +176,7 @@ pub struct Doc {
     /// at paint time. UUID ids mean cross-device merges never collide.
     pub bookmarks: Vec<Bookmark>,
     places: Places,
+    tips: Tips,
     store: DocStore,
 }
 
@@ -195,6 +198,7 @@ impl Default for Doc {
             next_layer_id: 1,
             bookmarks: Vec::new(),
             places: Places::default(),
+            tips: Tips::default(),
             store,
         }
     }
@@ -211,6 +215,7 @@ impl Clone for Doc {
             next_layer_id: self.next_layer_id,
             bookmarks: self.bookmarks.clone(),
             places: self.places.clone(),
+            tips: self.tips.clone(),
             store: self.store.fork(),
         }
     }
@@ -227,6 +232,7 @@ impl PartialEq for Doc {
             && self.next_layer_id == other.next_layer_id
             && self.bookmarks == other.bookmarks
             && self.places == other.places
+            && self.tips == other.tips
     }
 }
 
@@ -245,6 +251,7 @@ impl Doc {
             next_layer_id: 0,
             bookmarks: Vec::new(),
             places: Places::default(),
+            tips: Tips::default(),
             store,
         };
         doc.refresh()?;
@@ -305,6 +312,7 @@ impl Doc {
         self.next_layer_id = state.next_layer_id;
         self.bookmarks = state.bookmarks;
         self.places = state.places;
+        self.tips = state.tips;
         Ok(())
     }
 
@@ -417,8 +425,20 @@ impl Doc {
     #[allow(clippy::needless_pass_by_value)] // callers hand the op over; it has landed once this returns
     #[sismo::function("doc::emit")]
     pub fn emit(&mut self, op: DocOp) {
-        if let Err(err) = self.store.apply(&op, self) {
+        // Named here: the store and the fields go by the same entry.
+        let entry = match &op {
+            DocOp::SetStrokeTip { id, tip: Some(_) } => tips::new_entry(*id),
+            _ => String::new(),
+        };
+        if let Err(err) = self.store.apply(&op, self, &entry) {
             tracing::error!("doc store apply: {err}");
+        }
+        if let DocOp::SetStrokeTip { id, tip } = op {
+            match tip {
+                Some(tip) => self.tips.set(id, tip, entry),
+                None => self.tips.remove(id),
+            }
+            return;
         }
         self.apply(&op);
     }
@@ -443,6 +463,7 @@ impl Doc {
                 }
             }
             DocOp::RemoveStroke { id } => {
+                self.tips.remove(*id);
                 for layer in &mut self.layers {
                     if let Some(pos) = layer.strokes.iter().position(|s| s.id == *id) {
                         layer.strokes.remove(pos);
@@ -451,6 +472,7 @@ impl Doc {
                 }
             }
             DocOp::Clear => {
+                self.tips.clear();
                 self.layers.clear();
                 self.layers.push(Layer::new(0, "Layer 1"));
                 self.active_layer = 0;
@@ -469,7 +491,9 @@ impl Doc {
                 let Some(idx) = self.layers.iter().position(|l| l.id == *id) else {
                     return;
                 };
-                self.layers.remove(idx);
+                for stroke in self.layers.remove(idx).strokes {
+                    self.tips.remove(stroke.id);
+                }
                 if self.active_layer == *id {
                     let fallback = idx.min(self.layers.len().saturating_sub(1));
                     self.active_layer = self.layers[fallback].id;
@@ -628,6 +652,8 @@ impl Doc {
                     self.places.traces.remove(id);
                 }
             },
+            // Lands in `emit`, which names its entry.
+            DocOp::SetStrokeTip { .. } => {}
         }
     }
 
@@ -648,7 +674,9 @@ impl Doc {
             DocOp::PushStroke { stroke, .. } => vec![DocOp::RemoveStroke { id: stroke.id }],
             DocOp::RemoveStroke { id } => self
                 .locate_stroke(*id)
-                .map(|(layer_id, stroke)| vec![DocOp::PushStroke { layer_id, stroke }])
+                .map(|(layer_id, stroke)| {
+                    DocOp::push_stroke(layer_id, stroke, self.tip(*id)).collect()
+                })
                 .unwrap_or_default(),
             DocOp::Clear => {
                 let mut ops: Vec<DocOp> = Vec::new();
@@ -679,10 +707,11 @@ impl Doc {
                         opacity: layer.opacity,
                     });
                     for stroke in &layer.strokes {
-                        ops.push(DocOp::PushStroke {
-                            layer_id: layer.id,
-                            stroke: stroke.clone(),
-                        });
+                        ops.extend(DocOp::push_stroke(
+                            layer.id,
+                            stroke.clone(),
+                            self.tip(stroke.id),
+                        ));
                     }
                     for text in &layer.texts {
                         ops.push(DocOp::AddText {
@@ -736,10 +765,7 @@ impl Doc {
                     },
                 ];
                 for stroke in &layer.strokes {
-                    ops.push(DocOp::PushStroke {
-                        layer_id: *id,
-                        stroke: stroke.clone(),
-                    });
+                    ops.extend(DocOp::push_stroke(*id, stroke.clone(), self.tip(stroke.id)));
                 }
                 for text in &layer.texts {
                     ops.push(DocOp::AddText {
@@ -946,6 +972,10 @@ impl Doc {
                 id: *id,
                 trace: self.trace(*id).cloned(),
             }],
+            DocOp::SetStrokeTip { id, .. } => vec![DocOp::SetStrokeTip {
+                id: *id,
+                tip: self.tip(*id),
+            }],
         }
     }
 
@@ -1034,6 +1064,13 @@ impl Doc {
             min_x + anchor.offset_in_bbox.0,
             min_y + anchor.offset_in_bbox.1,
         )
+    }
+
+    /// The tip highlight `id` was drawn with. `None` for other ink, and for
+    /// highlights from before it was kept.
+    #[must_use]
+    pub fn tip(&self, id: StrokeId) -> Option<HighlighterTip> {
+        self.tips.get(id)
     }
 
     /// What point `id` is called, when it has a name.

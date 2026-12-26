@@ -153,6 +153,9 @@ pub enum EraserMode {
 /// Highlighter tip shape. `Bevel` picks the perpendicular offset from a
 /// user-configured angle so a stroke drawn along the bevel direction
 /// stays thin.
+///
+/// Written by position: variants only ever go at the end.
+#[istmo::message]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum HighlighterTip {
     Round,

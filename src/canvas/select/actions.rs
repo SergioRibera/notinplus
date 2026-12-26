@@ -68,9 +68,10 @@ impl Board {
         for id in &selection.strokes {
             if let Some((layer_id, stroke)) = self.doc.locate_stroke(*id) {
                 let mut stroke = by.stroke(&stroke);
+                let tip = self.doc.tip(*id);
                 stroke.id = StrokeId::new_v4();
                 copy.strokes.push(stroke.id);
-                ops.push(DocOp::PushStroke { layer_id, stroke });
+                ops.extend(DocOp::push_stroke(layer_id, stroke, tip));
             }
         }
         for id in &selection.texts {
@@ -170,10 +171,11 @@ impl Board {
             .filter(|s| selection.strokes.contains(&s.id))
         {
             ops.push(DocOp::RemoveStroke { id: stroke.id });
-            ops.push(DocOp::PushStroke {
+            ops.extend(DocOp::push_stroke(
                 layer_id,
-                stroke: stroke.clone(),
-            });
+                stroke.clone(),
+                self.doc.tip(stroke.id),
+            ));
         }
         for text in selection.texts.iter().filter_map(|id| self.doc.text(*id)) {
             ops.push(DocOp::DeleteText { id: text.id });

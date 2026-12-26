@@ -422,7 +422,9 @@ impl Board {
                 }),
                 ..stroke.clone()
             };
-            let path = self.brush_registry.stroke_path(preset, &shown);
+            let path = self
+                .brush_registry
+                .stroke_path(preset, &shown, self.doc.tip(stroke.id));
             let paint = self
                 .brush_registry
                 .brush(preset.kind)

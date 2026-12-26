@@ -24,13 +24,14 @@
 //!               color: i64 (RGBA), created: i64, updated: i64,
 //!           } … }
 //! traces    Map  { "<uuid>": [name, x0, y0, x1, y1] … }  // deleted points and zones
+//! tips      Map  { "<stroke uuid>:<nonce>": ["round"] | ["bevel", degrees] … }
 //! ```
 //!
 //! Domain payloads stay encoded blobs: Loro only needs identity and
 //! order to merge them, and the renderer decodes them once at
 //! materialisation.
 //!
-//! `point_names`, `zones` and `traces` came later. Versions of the app
+//! `point_names`, `zones`, `traces` and `tips` came later. Versions of the app
 //! that do not know a root keep it as it is, and here whatever in them
 //! does not read is skipped: only what older versions also need can keep
 //! a document from opening.
@@ -43,6 +44,7 @@ use loro::{
     LoroMovableList, LoroValue, UndoManager, UpdateOptions, ValueOrContainer, VersionVector,
 };
 
+use super::tips::{self, Tips};
 use super::{BodyView, Doc, DocError, Layer, Places};
 use crate::bookmark::Bookmark;
 use crate::brush::{BrushPreset, Stroke};
@@ -62,6 +64,7 @@ const BODY: &str = "body";
 const POINT_NAMES: &str = "point_names";
 const ZONES: &str = "zones";
 const TRACES: &str = "traces";
+const TIPS: &str = "tips";
 
 const ZONE_FRAME: &str = "frame";
 const ZONE_NAME: &str = "name";
@@ -100,6 +103,7 @@ pub(super) struct State {
     pub next_layer_id: u32,
     pub bookmarks: Vec<Bookmark>,
     pub places: Places,
+    pub tips: Tips,
 }
 
 /// Loro document behind a [`Doc`].
@@ -357,16 +361,16 @@ impl DocStore {
 
     /// Translate `op` into container edits. `state` is the
     /// materialised state *before* the op so positional lookups match
-    /// the containers.
+    /// the containers. `entry` names what a [`DocOp::SetStrokeTip`] writes.
     #[sismo::function("doc_store::apply")]
-    pub(super) fn apply(&self, op: &DocOp, state: &Doc) -> Result<(), DocError> {
-        self.apply_inner(op, state)?;
+    pub(super) fn apply(&self, op: &DocOp, state: &Doc, entry: &str) -> Result<(), DocError> {
+        self.apply_inner(op, state, entry)?;
         self.commit_not_body();
         Ok(())
     }
 
     #[allow(clippy::too_many_lines)]
-    fn apply_inner(&self, op: &DocOp, state: &Doc) -> Result<(), DocError> {
+    fn apply_inner(&self, op: &DocOp, state: &Doc, entry: &str) -> Result<(), DocError> {
         match op {
             DocOp::RegisterBrush { preset } => {
                 if !state.brushes.iter().any(|b| b == preset) {
@@ -382,6 +386,7 @@ impl DocStore {
                 }
             }
             DocOp::RemoveStroke { id } => {
+                self.drop_tips(state.tips.entries(*id))?;
                 let found = state.layers.iter().enumerate().find_map(|(pos, l)| {
                     l.strokes
                         .iter()
@@ -393,7 +398,10 @@ impl DocStore {
                     child_list(&layer, LAYER_STROKES)?.delete(idx, 1)?;
                 }
             }
-            DocOp::Clear => self.reset_layers()?,
+            DocOp::Clear => {
+                self.drop_tips(state.tips.all_entries())?;
+                self.reset_layers()?;
+            }
             DocOp::AddLayer { id, name } => {
                 if state.layer(*id).is_none() {
                     self.push_layer(*id, name)?;
@@ -408,6 +416,9 @@ impl DocStore {
                 let Some(pos) = state.layers.iter().position(|l| l.id == *id) else {
                     return Ok(());
                 };
+                for stroke in &state.layers[pos].strokes {
+                    self.drop_tips(state.tips.entries(stroke.id))?;
+                }
                 self.doc.get_movable_list(LAYERS).delete(pos, 1)?;
                 if state.active_layer == *id {
                     let remaining: Vec<&Layer> =
@@ -589,8 +600,42 @@ impl DocStore {
                     None => delete_key(&traces, &bookmark_key(*id))?,
                 }
             }
+            DocOp::SetStrokeTip { id, tip } => {
+                self.drop_tips(state.tips.entries(*id))?;
+                if let Some(tip) = tip {
+                    self.doc
+                        .get_map(TIPS)
+                        .insert(entry, tips::tip_value(*tip))?;
+                }
+            }
         }
         Ok(())
+    }
+
+    fn drop_tips<'a>(&self, entries: impl IntoIterator<Item = &'a String>) -> Result<(), DocError> {
+        let tips = self.doc.get_map(TIPS);
+        for entry in entries {
+            delete_key(&tips, entry)?;
+        }
+        Ok(())
+    }
+
+    /// Tips of the highlights that say theirs.
+    fn tips(&self) -> Tips {
+        let mut entries = Vec::new();
+        self.doc.get_map(TIPS).for_each(|entry, value| {
+            let value = match value {
+                ValueOrContainer::Value(value) => Some(value),
+                ValueOrContainer::Container(_) => None,
+            };
+            entries.push((entry.to_owned(), value));
+        });
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut tips = Tips::default();
+        for (entry, value) in &entries {
+            tips.read(entry, value.as_ref());
+        }
+        tips
     }
 
     /// Write what changed of `zone`: two people editing different things of
@@ -727,6 +772,7 @@ impl DocStore {
             next_layer_id,
             bookmarks,
             places: self.places(),
+            tips: self.tips(),
         })
     }
 
@@ -745,6 +791,22 @@ impl DocStore {
             .insert_container(&bookmark_key(BookmarkId::new_v4()), LoroMap::new())
             .expect("insert");
         zone.insert(ZONE_FRAME, "round").expect("insert");
+        self.doc.commit();
+    }
+
+    /// How many tips are written.
+    #[cfg(test)]
+    pub(super) fn tip_count(&self) -> usize {
+        self.doc.get_map(TIPS).len()
+    }
+
+    /// Write `value` as a tip of `id`.
+    #[cfg(test)]
+    pub(super) fn write_tip(&self, id: StrokeId, value: impl Into<LoroValue>) {
+        self.doc
+            .get_map(TIPS)
+            .insert(&tips::new_entry(id), value)
+            .expect("insert");
         self.doc.commit();
     }
 

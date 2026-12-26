@@ -55,6 +55,8 @@ mod connect;
 mod find;
 mod guides;
 mod hand;
+#[cfg(test)]
+mod highlight_tests;
 mod ink_cache;
 mod picture;
 mod place;
@@ -795,11 +797,9 @@ impl Board {
         }
         self.brush_configs.insert(kind, config);
         if let BrushConfig::Highlighter { tip, .. } = config {
-            // Mirror into the shared handle the renderer reads at
-            // every `build_path`. Committed strokes carry the tip
-            // they were built with (cached path); toggling `tip`
-            // affects the in-flight active stroke plus every
-            // subsequently committed highlighter.
+            // Mirror into the shared handle the renderer reads for the
+            // stroke under the pen and for highlights that do not say
+            // their tip. A committed one keeps its own in the document.
             self.highlighter_state.set(tip);
         }
         self.ink_rev += 1;
@@ -1150,7 +1150,7 @@ impl Board {
                 self.spatial.insert(stroke.id, &stroke.display_points());
                 self.stroke_index.insert(stroke.id, (layer.id, idx));
                 if let Some(preset) = self.doc.preset(stroke.brush) {
-                    let path = registry.stroke_path(preset, stroke);
+                    let path = registry.stroke_path(preset, stroke, self.doc.tip(stroke.id));
                     self.cached_paths.insert(stroke.id, path);
                 }
             }
@@ -1849,14 +1849,19 @@ impl Board {
         if stroke.points.is_empty() {
             return;
         }
-        if self.doc.preset(stroke.brush).is_none() {
+        let Some(preset) = self.doc.preset(stroke.brush) else {
             return;
-        }
+        };
+        let tip = (preset.kind == BrushKind::Highlighter).then(|| self.highlighter_state.get());
         self.note_ink();
         if self.doc.layer(layer_id).is_none() {
             return;
         }
-        self.apply_op(DocOp::PushStroke { layer_id, stroke });
+        self.undo.begin();
+        for op in DocOp::push_stroke(layer_id, stroke, tip) {
+            self.apply_op(op);
+        }
+        self.undo.commit();
     }
 
     /// Record one op in the undo stack and apply it to the doc + the
@@ -1940,7 +1945,9 @@ impl Board {
                 if let Some(preset) = preset {
                     sismo::scope!("canvas::build_stroke_path");
                     sismo::counter!("canvas.stroke_points", stroke.points.len());
-                    let path = self.brush_registry.stroke_path(&preset, &stroke);
+                    let path = self
+                        .brush_registry
+                        .stroke_path(&preset, &stroke, self.doc.tip(id));
                     self.cached_paths.insert(id, path);
                 }
                 self.spatial.insert(id, &stroke.display_points());
@@ -1956,6 +1963,7 @@ impl Board {
             op @ (DocOp::SetStrokeFix { id, .. }
             | DocOp::SetStrokeShape { id, .. }
             | DocOp::MoveStroke { id, .. }
+            | DocOp::SetStrokeTip { id, .. }
             | DocOp::SetStroke {
                 stroke: Stroke { id, .. },
             }) => {
@@ -1970,7 +1978,9 @@ impl Board {
                 if let Some(stroke) = self.doc.find_stroke(id) {
                     self.spatial.insert(id, &stroke.display_points());
                     if let Some(preset) = self.doc.preset(stroke.brush) {
-                        let path = self.brush_registry.stroke_path(preset, stroke);
+                        let path =
+                            self.brush_registry
+                                .stroke_path(preset, stroke, self.doc.tip(id));
                         self.cached_paths.insert(id, path);
                     }
                 }
@@ -2145,6 +2155,7 @@ impl Board {
                     left
                 })
                 .collect();
+            let tip = self.doc.tip(original.id);
             self.apply_op(DocOp::RemoveStroke { id: original.id });
             for fragment in fragments {
                 if fragment.points.len() < 2 {
@@ -2163,10 +2174,9 @@ impl Board {
                     fix: None,
                     shape: None,
                 };
-                self.apply_op(DocOp::PushStroke {
-                    layer_id,
-                    stroke: frag,
-                });
+                for op in DocOp::push_stroke(layer_id, frag, tip) {
+                    self.apply_op(op);
+                }
             }
         }
     }
@@ -2748,7 +2758,7 @@ impl Board {
             paint.set_color(base.with_a(scaled));
         }
         if !self.paint_morph(canvas, active, &paint) {
-            let path = self.brush_registry.stroke_path(preset, active);
+            let path = self.brush_registry.stroke_path(preset, active, None);
             canvas.draw_path(&path, &paint);
         }
     }
@@ -2771,7 +2781,7 @@ impl Board {
             paint.set_color(base.with_a(scaled));
             let path = self
                 .brush_registry
-                .stroke_path(&remote.preset, &remote.stroke);
+                .stroke_path(&remote.preset, &remote.stroke, None);
             canvas.draw_path(&path, &paint);
         }
         self.paint_settling(canvas);

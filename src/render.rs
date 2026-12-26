@@ -74,6 +74,18 @@ pub trait BrushRenderer: Send + Sync + Debug {
     fn build_path(&self, preset: &BrushPreset, stroke: &Stroke, caps: &CapRegistry) -> Path;
     fn paint(&self, preset: &BrushPreset, stroke_color: [u8; 4]) -> Paint;
 
+    /// [`Self::build_path`] of a stroke that says which highlighter tip it
+    /// was drawn with. Only highlighters look at it.
+    fn build_path_with(
+        &self,
+        _tip: HighlighterTip,
+        preset: &BrushPreset,
+        stroke: &Stroke,
+        caps: &CapRegistry,
+    ) -> Path {
+        self.build_path(preset, stroke, caps)
+    }
+
     /// Visual cue for the pointer indicator — a floating circle (or
     /// nothing) painted at the current pen / mouse surface position so
     /// the user can gauge how much they're about to paint or erase.
@@ -296,7 +308,17 @@ impl HighlighterBrush {
 impl BrushRenderer for HighlighterBrush {
     #[sismo::function("render::highlighter_build_path")]
     fn build_path(&self, preset: &BrushPreset, stroke: &Stroke, caps: &CapRegistry) -> Path {
-        match self.state.get() {
+        self.build_path_with(self.state.get(), preset, stroke, caps)
+    }
+
+    fn build_path_with(
+        &self,
+        tip: HighlighterTip,
+        preset: &BrushPreset,
+        stroke: &Stroke,
+        caps: &CapRegistry,
+    ) -> Path {
+        match tip {
             HighlighterTip::Round => self.round.build_path(preset, stroke, caps),
             HighlighterTip::Bevel { angle_deg } => build_bevel_path(preset, stroke, angle_deg),
         }
@@ -474,10 +496,21 @@ impl BrushRegistry {
     /// traced with the same brush, so beautified ink and figures keep the
     /// look of the pen that drew them.
     #[must_use]
-    pub fn stroke_path(&self, preset: &BrushPreset, stroke: &Stroke) -> Path {
+    pub fn stroke_path(
+        &self,
+        preset: &BrushPreset,
+        stroke: &Stroke,
+        tip: Option<HighlighterTip>,
+    ) -> Path {
         let brush = self.brush(preset.kind);
+        let build = |stroke: &Stroke| {
+            tip.map_or_else(
+                || brush.build_path(preset, stroke, &self.caps),
+                |tip| brush.build_path_with(tip, preset, stroke, &self.caps),
+            )
+        };
         if !stroke.is_corrected() {
-            return brush.build_path(preset, stroke, &self.caps);
+            return build(stroke);
         }
         let mut builder = PathBuilder::new();
         for line in stroke.display() {
@@ -491,7 +524,7 @@ impl BrushRegistry {
                 fix: None,
                 shape: None,
             };
-            builder.add_path(&brush.build_path(preset, &part, &self.caps), None);
+            builder.add_path(&build(&part), None);
         }
         builder.detach()
     }
@@ -805,8 +838,11 @@ mod tests {
         for &(x, y) in &points[1..] {
             stroke.points.push(InkPoint::new(x, y, 128, 0, 0));
         }
-        BrushRegistry::highlighting_with(HighlighterTip::Bevel { angle_deg: 30.0 })
-            .stroke_path(&BrushPreset::highlighter(), &stroke)
+        BrushRegistry::highlighting_with(HighlighterTip::Bevel { angle_deg: 30.0 }).stroke_path(
+            &BrushPreset::highlighter(),
+            &stroke,
+            None,
+        )
     }
 
     /// How thick `path` is at `(x, y)`, across the direction `(dx, dy)`.

@@ -244,7 +244,13 @@ fn straight_highlights_are_as_wide_at_every_angle_also_when_exported() {
     std::fs::write(out("canvas-highlighter-angles-cover"), cover).expect("written");
 
     let mut alone = Board::default();
-    alone.set_highlights_straight(true);
+    alone.set_brush_config(
+        BrushKind::Highlighter,
+        BrushConfig::Highlighter {
+            tip: HighlighterTip::Bevel { angle_deg: 30.0 },
+            straight: true,
+        },
+    );
     alone.set_current_preset(BrushPreset::highlighter());
     alone.begin(point(100.0, 100.0));
     alone.extend(point(200.0, 100.0));
@@ -259,9 +265,76 @@ fn straight_highlights_are_as_wide_at_every_angle_also_when_exported() {
         (103, 93),
         (197, 93),
     ];
-    let there = painted_at(alone.doc(), item, &spots);
+    let mut doc = alone.doc().clone();
+    let own = painted_at(&doc, ItemId::new_v4(), &spots);
+    assert_eq!(own[..4], [true, true, false, false]);
+    assert_ne!(own[4], own[5], "slanted ends, whatever the document has");
+    // One that does not say its tip goes by the document.
+    let id = doc.strokes().next().expect("a highlight").id;
+    doc.emit(crate::doc_op::DocOp::SetStrokeTip { id, tip: None });
+    let there = painted_at(&doc, item, &spots);
     assert_eq!(there[..4], [true, true, false, false]);
     assert_ne!(there[4], there[5], "slanted ends");
-    let round = painted_at(alone.doc(), ItemId::new_v4(), &[(150, 93), (150, 106)]);
-    assert_eq!(round, [true, true], "as wide with a round tip");
+    let round = painted_at(&doc, ItemId::new_v4(), &[(150, 93), (150, 106), (97, 100)]);
+    assert_eq!(round, [true, true, true], "as wide with a round tip");
+}
+
+#[test]
+fn round_and_slanted_highlights_look_the_same_after_reopening() {
+    use crate::brush::{BrushConfig, HighlighterTip};
+    let item = ItemId::new_v4();
+    let (mut runner, board) = opened(item);
+    {
+        let mut board = lock(&board);
+        board.choose_preset(BrushPreset::highlighter());
+        let tips = [
+            HighlighterTip::Round,
+            HighlighterTip::Bevel { angle_deg: 30.0 },
+            HighlighterTip::Bevel { angle_deg: -45.0 },
+        ];
+        for (row, y) in [220.0_f32, 330.0, 440.0, 550.0].into_iter().enumerate() {
+            let tip = tips[row % tips.len()];
+            board.set_brush_config(
+                BrushKind::Highlighter,
+                BrushConfig::Highlighter {
+                    tip,
+                    straight: false,
+                },
+            );
+            board.begin(InkPoint::new(200.0, y, 128, 0, 0));
+            for step in 1..=60_u8 {
+                let x = f32::from(step).mul_add(10.0, 200.0);
+                let y = (x / 60.0).sin().mul_add(30.0, y);
+                board.extend(InkPoint::new(x, y, 128, 0, 8_000));
+            }
+            board.end();
+        }
+    }
+    settle(&mut runner);
+    runner.render_to_file(out("canvas-highlighter-tips"));
+    let doc = lock(&board).doc().clone();
+    let bytes = doc.snapshot_bytes().expect("saves");
+    drop(runner);
+
+    // Another device, which highlights with a round tip.
+    let (mut runner, board) = opened(ItemId::new_v4());
+    {
+        let mut board = lock(&board);
+        board.set_brush_config(
+            BrushKind::Highlighter,
+            BrushConfig::Highlighter {
+                tip: HighlighterTip::Round,
+                straight: true,
+            },
+        );
+        board.replace_doc(crate::doc::Doc::from_snapshot(&bytes).expect("opens"));
+    }
+    settle(&mut runner);
+    runner.render_to_file(out("canvas-highlighter-tips-reopened"));
+    let again = lock(&board).doc().clone();
+    assert_eq!(again, doc);
+    let cover = |item| crate::thumbnail::canvas(&again, item, [255; 4]).expect("a cover");
+    let (here, there) = (cover(item), cover(ItemId::new_v4()));
+    assert_eq!(here, there);
+    std::fs::write(out("canvas-highlighter-tips-cover"), here).expect("written");
 }

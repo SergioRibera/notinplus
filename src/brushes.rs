@@ -321,7 +321,7 @@ impl BrushSet {
             .filter_map(|stroke| {
                 let preset = doc.preset(stroke.brush)?;
                 Some(Ink {
-                    path: registry.stroke_path(preset, stroke),
+                    path: registry.stroke_path(preset, stroke, doc.tip(stroke.id)),
                     paint: registry.brush(preset.kind).paint(preset, stroke.color),
                 })
             })
@@ -479,7 +479,8 @@ pub(crate) fn on(mount: CanvasMount, created_at: Option<u64>) -> BrushSet {
     })
 }
 
-/// The tip the highlights of `item` are drawn with away from its board. A
+/// The tip the highlights of `item` that do not say theirs are drawn with
+/// away from its board. A
 /// document that never had its brushes changed has a round one.
 #[must_use]
 #[sismo::function("brushes::tip_on")]

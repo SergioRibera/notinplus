@@ -5,7 +5,7 @@
 //! keeps the inverse list computed before the op landed.
 
 use crate::bookmark::{Bookmark, Rgba, SourceRef, StrokeAnchor, TimestampMs};
-use crate::brush::{BrushPreset, Stroke};
+use crate::brush::{BrushPreset, HighlighterTip, Stroke};
 use crate::ids::{BookmarkId, StrokeId};
 use crate::image_box::{ImageBox, ImageBoxId};
 use crate::place::{Trace, Zone};
@@ -162,4 +162,28 @@ pub enum DocOp {
         id: BookmarkId,
         trace: Option<Trace>,
     },
+    /// Draw highlight `id` with `tip` wherever it is seen; `None` leaves it
+    /// to the brushes of who looks. Goes before the stroke itself, and
+    /// goes away with it.
+    SetStrokeTip {
+        id: StrokeId,
+        tip: Option<HighlighterTip>,
+    },
+}
+
+impl DocOp {
+    /// Put `stroke` on `layer_id`, with the tip it is drawn with if it has
+    /// one of its own.
+    pub fn push_stroke(
+        layer_id: u32,
+        stroke: Stroke,
+        tip: Option<HighlighterTip>,
+    ) -> impl Iterator<Item = Self> {
+        tip.map(|tip| Self::SetStrokeTip {
+            id: stroke.id,
+            tip: Some(tip),
+        })
+        .into_iter()
+        .chain(std::iter::once(Self::PushStroke { layer_id, stroke }))
+    }
 }

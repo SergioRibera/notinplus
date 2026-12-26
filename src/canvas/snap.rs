@@ -293,7 +293,10 @@ impl Board {
             fix: None,
             ..active.clone()
         };
-        canvas.draw_path(&self.brush_registry.stroke_path(preset, &shown), paint);
+        canvas.draw_path(
+            &self.brush_registry.stroke_path(preset, &shown, None),
+            paint,
+        );
         if let Some(notifier) = &self.notifier {
             notifier.ping();
         }
