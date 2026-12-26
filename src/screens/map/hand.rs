@@ -40,6 +40,10 @@ pub(super) enum Act {
     Draw(Spot, Point),
     /// A line was let go at this stage point.
     Link(Spot, Point),
+    /// An outline goes on from the first stage point to the second.
+    Outline(Point, Point),
+    /// The outline is closed.
+    Enclose,
     /// The gesture ended without doing anything.
     Cancel,
 }
@@ -87,6 +91,10 @@ enum Press {
     Drawing {
         from: Spot,
     },
+    /// Drawing around cards, from the last point.
+    Outlining {
+        from: Point,
+    },
     Pinching {
         middle: Point,
         spread: f32,
@@ -102,6 +110,9 @@ pub(super) struct Hand {
     fingers: Vec<(u64, Point)>,
     press: Option<Press>,
     last_tap: Option<(Spot, Instant)>,
+    /// One finger or the mouse only picks cards out: it draws around
+    /// them, or taps them.
+    picks: bool,
 }
 
 fn distance(a: Point, b: Point) -> f32 {
@@ -120,6 +131,11 @@ impl Hand {
     #[must_use]
     pub(super) const fn busy(&self) -> bool {
         self.press.is_some()
+    }
+
+    /// From the next press on, whether it only picks cards out.
+    pub(super) const fn pick(&mut self, picks: bool) {
+        self.picks = picks;
     }
 
     /// Pointer `id` went down at `at`, over `hit`.
@@ -181,6 +197,7 @@ impl Hand {
                 }
                 let held = id == MOUSE || now.duration_since(since) >= HOLD;
                 self.press = Some(match on {
+                    _ if self.picks => Press::Outlining { from },
                     On::Handle(from) => Press::Drawing { from },
                     On::Card(spot) if held => lift(scene, spot.card, start.to_map(from))?.0,
                     _ => Press::Pushing {
@@ -200,6 +217,10 @@ impl Hand {
                 Some(Act::Carry(key, (x - grip.0, y - grip.1)))
             }
             Press::Drawing { from } => Some(Act::Draw(from, at)),
+            Press::Outlining { from } => {
+                self.press = Some(Press::Outlining { from: at });
+                Some(Act::Outline(from, at))
+            }
             Press::Pinching {
                 middle,
                 spread,
@@ -235,7 +256,7 @@ impl Hand {
             at,
             view,
             ..
-        }) = self.press
+        }) = self.press.filter(|_| !self.picks)
         else {
             return None;
         };
@@ -262,6 +283,7 @@ impl Hand {
                 Some(Act::Drop(key, (x - grip.0, y - grip.1)))
             }
             Press::Drawing { from } => Some(Act::Link(from, at)),
+            Press::Outlining { .. } => Some(Act::Enclose),
         }
     }
 
@@ -269,7 +291,9 @@ impl Hand {
         let last = self.last_tap.take();
         match on {
             On::Card(spot) | On::Handle(spot) => {
-                if last.is_some_and(|(k, at)| k == spot && now.duration_since(at) <= DOUBLE) {
+                if !self.picks
+                    && last.is_some_and(|(k, at)| k == spot && now.duration_since(at) <= DOUBLE)
+                {
                     return Act::Open(spot);
                 }
                 self.last_tap = Some((spot, now));

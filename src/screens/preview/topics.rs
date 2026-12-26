@@ -578,3 +578,64 @@ fn what_changes_under_a_line_does_not_break_it() {
     settle(&mut runner);
     assert!(!shows(&runner, &tr!("map-title")));
 }
+
+/// Where the control called `name` is.
+fn control(runner: &TestingRunner, name: &str) -> Option<(f64, f64)> {
+    let area = runner.find(|node, element| {
+        let a11y = element.accessibility();
+        (a11y.builder.label()? == name).then(|| node.layout().area)
+    })?;
+    Some((f64::from(area.center().x), f64::from(area.center().y)))
+}
+
+/// Drawing around cards picks them, a tap adds one, and the sheet comes
+/// back with them; Escape only leaves the drawing.
+#[test]
+fn part_of_the_map_is_drawn_around_to_export_it() {
+    let _alone = alone();
+    for (name, size) in [("desktop", DESKTOP), ("phone", PHONE)] {
+        let mut runner = runner(size);
+        let ask = |runner: &mut TestingRunner| {
+            let button = control(runner, &tr!("map-export")).expect("the button");
+            runner.click_cursor(button);
+            settle(runner);
+        };
+        ask(&mut runner);
+        assert!(shows(&runner, &tr!("map-export-whole")));
+        runner.render_to_file(out(&format!("export-{name}-sheet")));
+        press(&mut runner, &tr!("map-export-area"));
+        assert!(shows(&runner, &tr!("map-export-area-how")));
+
+        // Around the first collection.
+        let (x, y) = at(&runner, End::whole(MATHS));
+        let reach: f64 = if size == PHONE { 45.0 } else { 150.0 };
+        let around = [(-1.0, -0.4), (1.0, -0.4), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(dx, dy)| (reach.mul_add(dx, x), reach.mul_add(dy, y)));
+        runner.press_cursor(around[0]);
+        for at in around {
+            runner.move_cursor(at);
+        }
+        settle(&mut runner);
+        runner.render_to_file(out(&format!("export-{name}-drawing")));
+        runner.release_cursor(around[3]);
+        settle(&mut runner);
+        assert!(shows(&runner, &tr!("map-export-picked", "count" => 1)));
+        let other = at(&runner, End::whole(HISTORY));
+        runner.click_cursor(other);
+        settle(&mut runner);
+        assert!(shows(&runner, &tr!("map-export-picked", "count" => 2)));
+        runner.render_to_file(out(&format!("export-{name}-picked")));
+        press(&mut runner, &tr!("map-export-area-use"));
+        assert!(shows(&runner, &tr!("map-export-area-change")));
+        runner.render_to_file(out(&format!("export-{name}-back")));
+
+        press(&mut runner, &tr!("map-export-area-change"));
+        runner.press_key(Key::Named(NamedKey::Escape));
+        settle(&mut runner);
+        assert!(!shows(&runner, &tr!("map-export-picked", "count" => 2)));
+        assert!(
+            control(&runner, &tr!("map-export")).is_some(),
+            "still there"
+        );
+    }
+}

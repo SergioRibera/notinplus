@@ -64,6 +64,7 @@ pub mod hooks;
 pub mod ids;
 pub mod image_box;
 pub mod ink;
+pub(crate) mod lasso;
 pub mod library;
 pub mod notebooks;
 pub mod opened_files;

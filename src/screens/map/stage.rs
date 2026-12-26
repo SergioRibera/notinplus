@@ -2,6 +2,7 @@
 //! and keeps the view inside the map.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,8 @@ use freya::prelude::Key as Pressed;
 use notin_i18n::tr;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{Divider, IconButton, tokens};
+
+use crate::lasso;
 
 use super::hand::{Act, HOLD, Hand, MOUSE, SLOP};
 use super::paint::{Focus, LooseFrom, Painter, Target};
@@ -123,6 +126,15 @@ impl Navigator {
     #[must_use]
     pub(super) fn chosen(&self) -> Option<View> {
         (self.ground.borrow().aim != Aim::Whole).then(|| self.now())
+    }
+
+    /// The part of the map on screen now, but for what is under the last
+    /// `hidden` pixels of the stage.
+    #[must_use]
+    pub(super) fn seen(&self, hidden: f32) -> Bounds {
+        let (_, mut frame) = self.stage();
+        frame.height = (frame.height - hidden).max(1.0);
+        self.now().visible(&frame)
     }
 
     /// What the map holds and the stage it is on.
@@ -367,7 +379,7 @@ pub(super) struct Stage {
     pub(super) nav: Navigator,
     pub(super) selected: Option<Spot>,
     /// Cards that stay lit while none is selected.
-    pub(super) lit: Option<Rc<std::collections::HashSet<usize>>>,
+    pub(super) lit: Option<Rc<HashSet<usize>>>,
     /// What covers each edge: left, top, right, bottom.
     pub(super) covered: (f32, f32, f32, f32),
     pub(super) incoming: State<Option<Incoming>>,
@@ -377,7 +389,17 @@ pub(super) struct Stage {
     pub(super) row_hint: String,
     /// Asked while a line is drawn. Without it, any other card will do.
     pub(super) on_aim: Option<Foresee>,
+    /// Cards are picked out instead of anything else.
+    pub(super) picking: Option<Picking>,
     pub(super) on_do: EventHandler<Did>,
+}
+
+/// Picking cards out by drawing around them or tapping them.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Picking {
+    /// The ones picked so far.
+    pub(super) picked: Rc<HashSet<Key>>,
+    pub(super) on_pick: EventHandler<HashSet<Key>>,
 }
 
 impl std::fmt::Debug for Stage {
@@ -405,6 +427,9 @@ struct Surface {
     nav: Navigator,
     selected: Option<End>,
     lit: Option<Rc<Lit>>,
+    picking: Option<Picking>,
+    /// What is being drawn around, in map units.
+    outline: State<Vec<(f32, f32)>>,
     /// The row a mouse is over.
     hover: State<Option<Spot>>,
     /// What went down last was a finger.
@@ -449,10 +474,11 @@ impl Surface {
             slack: if touch { FINGER } else { 0.0 },
         };
         let hit = self.scene.hit(at, view, pointing, self.lit.as_deref());
-        let act = self
-            .hand
-            .borrow_mut()
-            .down(id, at, hit, &self.scene, view, Instant::now());
+        let act = {
+            let mut hand = self.hand.borrow_mut();
+            hand.pick(self.picking.is_some());
+            hand.down(id, at, hit, &self.scene, view, Instant::now())
+        };
         let turn = self.turn();
         self.act(act);
         if id != MOUSE && matches!(hit, Some(Hit::Card { .. })) {
@@ -485,7 +511,7 @@ impl Surface {
 
     /// A mouse went over `at` with nothing down.
     fn hovers(&self, at: CursorPoint) {
-        if self.hand.borrow().busy() {
+        if self.picking.is_some() || self.hand.borrow().busy() {
             return;
         }
         let mut hover = self.hover;
@@ -510,11 +536,62 @@ impl Surface {
         self.act(act);
     }
 
+    /// What is done while cards are picked out. Returns whether `act` was
+    /// that.
+    fn pick(&self, picking: &Picking, act: Act) -> bool {
+        let mut outline = self.outline;
+        match act {
+            Act::Outline(from, to) => {
+                let view = self.nav.now();
+                let (from, to) = (view.to_map(from), view.to_map(to));
+                let step = lasso::STEP / view.scale.max(f32::EPSILON);
+                let last = outline.peek().last().copied();
+                let far = |(x, y): (f32, f32)| (to.0 - x).hypot(to.1 - y) >= step;
+                if last.is_none_or(far) {
+                    let mut outline = outline.write();
+                    if last.is_none() {
+                        outline.push(from);
+                    }
+                    outline.push(to);
+                }
+            }
+            Act::Enclose => {
+                let path = std::mem::take(&mut *outline.write());
+                let caught = self.scene.enclosed(&path);
+                // Around nothing says nothing about what is picked.
+                if path.len() >= lasso::LEAST && !caught.is_empty() {
+                    picking.on_pick.call(caught);
+                }
+            }
+            Act::Select(Some(spot)) => {
+                let mut picked = HashSet::clone(&picking.picked);
+                if !picked.remove(&spot.card) {
+                    picked.insert(spot.card);
+                }
+                picking.on_pick.call(picked);
+            }
+            Act::Cancel => {
+                if !outline.peek().is_empty() {
+                    outline.write().clear();
+                }
+            }
+            Act::Select(None) | Act::Line(_) => {}
+            _ => return false,
+        }
+        true
+    }
+
     #[sismo::function("map::act")]
     fn act(&self, act: Option<Act>) {
+        if let (Some(picking), Some(act)) = (&self.picking, act)
+            && self.pick(picking, act)
+        {
+            return;
+        }
         let mut held = self.held;
         match act {
-            None => {}
+            // The last two only while picking.
+            None | Some(Act::Outline(..) | Act::Enclose) => {}
             Some(Act::Look(view)) => self.nav.follow(view),
             Some(Act::Settle) => self.nav.settle(),
             Some(Act::Select(key)) => self.on_do.call(Did::Select(key)),
@@ -565,7 +642,7 @@ struct Lighted {
 }
 
 /// The cards something else than a selection lights.
-type Lamp = Option<Rc<std::collections::HashSet<usize>>>;
+type Lamp = Option<Rc<HashSet<usize>>>;
 
 impl Lights {
     fn of(&mut self, scene: &Rc<Scene>, selected: Option<End>, lamp: &Lamp) -> Option<Rc<Lit>> {
@@ -605,6 +682,7 @@ impl Component for Stage {
         let selected = self.selected.and_then(|spot| scene.end(spot));
         let hover = use_state(|| None::<Spot>);
         let finger = use_state(|| false);
+        let outline = use_state(Vec::new);
         let lights = use_hook(|| Rc::new(RefCell::new(Lights::default())));
         let lit = lights.borrow_mut().of(&scene, selected, &self.lit);
 
@@ -626,6 +704,8 @@ impl Component for Stage {
             nav: self.nav.clone(),
             selected,
             lit: lit.clone(),
+            picking: self.picking.clone(),
+            outline,
             hover,
             finger,
             hand,
@@ -699,6 +779,15 @@ impl Component for Stage {
             } else {
                 String::new()
             },
+            picked: self.picking.as_ref().map(|picking| {
+                let picked = picking.picked.iter();
+                Rc::new(picked.filter_map(|key| scene.position(*key)).collect())
+            }),
+            outline: outline
+                .read()
+                .iter()
+                .map(|&at| self.nav.view().to_stage(at))
+                .collect(),
         };
         let view = self.nav.view();
         let shown = Rc::clone(&scene);

@@ -14,6 +14,8 @@ use notin_ui_kit::{
     Toasts, WidthClass, tokens, width_class,
 };
 
+use super::collections::on_a_control;
+use super::export::{self, AreaBar, Choosing, Material, use_area};
 use super::graph::{Doc, DocumentMap, Graph, Shown, Tie, TieKind};
 use super::placing::{Placing, use_placing};
 use super::scene::Stroke;
@@ -35,6 +37,9 @@ pub(super) const CARD_WIDTH: f32 = 340.0;
 const TRAY_WIDTH: f32 = 260.0;
 /// Height of the "no connections" row and the expand button on a phone.
 pub(super) const FOOT_COMPACT: f32 = 52.0;
+/// Height of the bar that picks part of a map out, and on a phone.
+pub(super) const AREA_BAR: f32 = 60.0;
+pub(super) const AREA_BAR_COMPACT: f32 = 112.0;
 
 /// Everything the parts of the screen share.
 #[derive(Clone)]
@@ -47,6 +52,9 @@ struct Screen {
     list: State<bool>,
     placing: Placing,
     incoming: State<Option<Incoming>>,
+    area: Choosing,
+    compact: bool,
+    card_height: State<f32>,
 }
 
 impl PartialEq for Screen {
@@ -62,6 +70,8 @@ impl PartialEq for Screen {
             && self.list == other.list
             && self.placing == other.placing
             && self.incoming == other.incoming
+            && self.area == other.area
+            && self.compact == other.compact
     }
 }
 
@@ -146,9 +156,29 @@ impl Screen {
         self.nav.fit();
     }
 
-    /// Leave the innermost thing open: the isolated view, the card, or
-    /// the map.
+    /// The map, to be exported.
+    fn material(&self) -> Material {
+        let scene = &self.map.scene;
+        let under_card = if self.compact && self.current().is_some() {
+            *self.card_height.peek()
+        } else {
+            0.0
+        };
+        Material {
+            name: tr!("map-export-documents"),
+            whole: Rc::clone(scene),
+            shown: (Rc::clone(scene), self.nav.seen(under_card)),
+            related: None,
+        }
+    }
+
+    /// Leave the innermost thing open: picking part of the map out, the
+    /// isolated view, the card, or the map.
     fn back(&self) {
+        if self.area.is_on_now() {
+            self.area.cancel();
+            return;
+        }
         let mut selected = self.selected;
         let only = self.shown.peek().only.is_some();
         let card = self.current().is_some();
@@ -187,6 +217,7 @@ impl Component for Documents {
         let selected = use_state(|| None::<ItemId>);
         let placing = use_placing(MapId::Documents, &nav);
         let incoming = use_state(|| None::<Incoming>);
+        let area = use_area();
         let query = use_state(String::new);
         let searching = use_state(|| false);
         let found = use_state(|| 0usize);
@@ -216,7 +247,12 @@ impl Component for Documents {
             list,
             placing,
             incoming,
+            area,
+            compact,
+            card_height,
         };
+        let picking = area.picking().filter(|_| !*list.read());
+        let choosing = picking.is_some();
 
         {
             let nav = nav.clone();
@@ -237,12 +273,16 @@ impl Component for Documents {
                     .collect::<HashSet<usize>>(),
             )
         });
-        let current = selected.read().and_then(|id| screen.graph.position(id));
+        let current = selected
+            .read()
+            .filter(|_| !choosing)
+            .and_then(|id| screen.graph.position(id));
 
         let edge = if compact { EDGE_COMPACT } else { EDGE };
         let bottom = edge + self.bottom_inset;
         let has_loose = !screen.map.loose.is_empty();
         let covered = match (compact, current.is_some()) {
+            _ if choosing => (0.0, 0.0, 0.0, bottom + area_bar(compact)),
             (true, true) => (0.0, 0.0, 0.0, *card_height.read()),
             (_, false) if !wide => (0.0, 0.0, 0.0, bottom + FOOT_COMPACT),
             (false, true) if !wide => (0.0, 0.0, CARD_WIDTH + edge, 0.0),
@@ -276,13 +316,14 @@ impl Component for Documents {
                 .child(Stage {
                     scene: Rc::clone(&screen.map.scene),
                     nav,
-                    selected: selected.read().as_ref().map(|id| id.0.into()),
-                    lit,
+                    selected: current.map(|doc| screen.graph.docs[doc].id.0.into()),
+                    lit: lit.filter(|_| !choosing),
                     covered,
                     incoming,
                     handle_hint: tr!("map-handle-hint"),
                     row_hint: String::new(),
                     on_aim: None,
+                    picking,
                     on_do: EventHandler::new(move |did| done.done(did)),
                 })
                 .into_element()
@@ -309,9 +350,14 @@ impl Component for Documents {
                     e.stop_propagation();
                     keys.back();
                 } else if !typing.peek().is_focused() && !*keys.list.peek() {
-                    if e.key == freya::prelude::Key::Named(NamedKey::Enter)
-                        && let Some(id) = keys.current()
-                    {
+                    let enter = e.key == freya::prelude::Key::Named(NamedKey::Enter);
+                    if keys.area.is_on_now() {
+                        if enter && !on_a_control() {
+                            keys.area.finish(|| keys.material());
+                        } else {
+                            keys.nav.key(&e.key);
+                        }
+                    } else if enter && let Some(id) = keys.current() {
                         close_and(|| crate::flows::open(id));
                     } else {
                         keys.nav.key(&e.key);
@@ -342,18 +388,20 @@ impl Component for Documents {
                             .is_some_and(Vec::is_empty)
                             .then(|| over(nothing_found(window.width))),
                     )
-                    .maybe_child((on_map && shown.read().only.is_some()).then(|| {
-                        let screen = screen.clone();
-                        over(rect())
-                            .position(Position::new_absolute().top(8.0).left(edge))
-                            .child(
-                                Button::new(tr!("map-see-all-documents"))
-                                    .tonal()
-                                    .small()
-                                    .icon(lucide::arrow_left())
-                                    .on_press(move |_| screen.isolate(None)),
-                            )
-                    }))
+                    .maybe_child(
+                        (on_map && !choosing && shown.read().only.is_some()).then(|| {
+                            let screen = screen.clone();
+                            over(rect())
+                                .position(Position::new_absolute().top(8.0).left(edge))
+                                .child(
+                                    Button::new(tr!("map-see-all-documents"))
+                                        .tonal()
+                                        .small()
+                                        .icon(lucide::arrow_left())
+                                        .on_press(move |_| screen.isolate(None)),
+                                )
+                        }),
+                    )
                     .maybe_child((on_map && wide).then(|| {
                         over(rect())
                             .position(Position::new_absolute().left(edge).bottom(bottom))
@@ -367,23 +415,39 @@ impl Component for Documents {
                                 nav: screen.nav.clone(),
                             })
                     }))
-                    .maybe_child((on_map && wide && current.is_none()).then(|| {
+                    .maybe_child((on_map && wide && !choosing && current.is_none()).then(|| {
                         over(legend()).position(Position::new_absolute().right(edge).bottom(bottom))
                     }))
-                    .maybe_child((on_map && wide && current.is_none() && has_loose).then(|| {
-                        over(rect())
-                            .position(Position::new_absolute().right(edge).top(12.0))
-                            .child(Tray {
-                                screen: screen.clone(),
-                                matches: matches.clone(),
-                                most: stage_height.read().max(0.0) - 12.0 - bottom - 72.0,
-                            })
+                    .maybe_child(
+                        (on_map && wide && !choosing && current.is_none() && has_loose).then(
+                            || {
+                                over(rect())
+                                    .position(Position::new_absolute().right(edge).top(12.0))
+                                    .child(Tray {
+                                        screen: screen.clone(),
+                                        matches: matches.clone(),
+                                        most: stage_height.read().max(0.0) - 12.0 - bottom - 72.0,
+                                    })
+                            },
+                        ),
+                    )
+                    .maybe_child((on_map && choosing).then(|| {
+                        let screen = screen.clone();
+                        over(area_at(compact, window.width, edge, bottom)).child(AreaBar {
+                            area,
+                            compact,
+                            on_done: EventHandler::new(move |()| {
+                                area.finish(|| screen.material());
+                            }),
+                        })
                     }))
-                    .maybe_child((on_map && !wide && current.is_none()).then(|| {
-                        over(foot(&screen, has_loose))
-                            .width(Size::px(2.0f32.mul_add(-edge, window.width)))
-                            .position(Position::new_absolute().left(edge).bottom(bottom))
-                    }))
+                    .maybe_child(
+                        (on_map && !wide && !choosing && current.is_none()).then(|| {
+                            over(foot(&screen, has_loose))
+                                .width(Size::px(2.0f32.mul_add(-edge, window.width)))
+                                .position(Position::new_absolute().left(edge).bottom(bottom))
+                        }),
+                    )
                     .maybe_child(current.map(|doc| {
                         over(rect())
                             .maybe(compact, |r| r.width(Size::px(window.width)))
@@ -401,6 +465,19 @@ impl Component for Documents {
                     })),
             )
     }
+}
+
+pub(super) const fn area_bar(compact: bool) -> f32 {
+    if compact { AREA_BAR_COMPACT } else { AREA_BAR }
+}
+
+/// Where the bar that picks part of a map out goes: the middle of the
+/// bottom.
+pub(super) fn area_at(compact: bool, width: f32, edge: f32, bottom: f32) -> Rect {
+    rect()
+        .width(Size::px(2.0f32.mul_add(-edge, width)))
+        .position(Position::new_absolute().left(edge).bottom(bottom))
+        .maybe(!compact, |r| r.cross_align(Alignment::Center))
 }
 
 /// What covers the stage when the minimap sits in its corner: its column
@@ -699,6 +776,14 @@ impl Component for Header {
         } else {
             rect().width(Size::px(270.0)).child(search).into_element()
         })
+        .maybe_child(
+            (!*screen.list.read() && !screen.map.scene.cards.is_empty()).then(|| {
+                let screen = screen.clone();
+                IconButton::new(lucide::file_output(), tr!("map-export"))
+                    .enabled(!screen.area.is_on())
+                    .on_press(move |_| export::open(&screen.material(), screen.area))
+            }),
+        )
         .child(
             rect()
                 .on_sized(move |e: Event<SizedEventData>| anchor.set_if_modified(e.area))

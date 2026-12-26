@@ -371,7 +371,7 @@ pub(super) struct Label {
 /// About half the width of a label that says `words`: whether two of
 /// them meet is asked before any is laid out.
 #[expect(clippy::cast_precision_loss, reason = "a few words")]
-fn label_half(words: &str) -> f32 {
+pub(super) fn label_half(words: &str) -> f32 {
     (words.chars().count() as f32 * 7.0).min(LABEL_WIDTH) / 2.0 + 14.0
 }
 
@@ -775,12 +775,28 @@ impl Scene {
     /// were.
     #[must_use]
     pub(super) fn only(&self, card: usize) -> Self {
-        let near = self.around(card);
-        let mut kept: Vec<usize> = near.into_iter().collect();
+        let mut only = self.keep(&self.around(card), |line| {
+            line.from.card == card || line.to.card == card
+        });
+        only.groups.clear();
+        only
+    }
+
+    /// The scene with just `cards` and the lines between them, where
+    /// they were. A group is named while all of it is there.
+    #[must_use]
+    pub(super) fn among(&self, cards: &HashSet<usize>) -> Self {
+        self.keep(cards, |_| true)
+    }
+
+    fn keep(&self, cards: &HashSet<usize>, line: impl Fn(&Line) -> bool) -> Self {
+        let mut kept: Vec<usize> = cards.iter().copied().collect();
+        kept.retain(|&card| card < self.cards.len());
         kept.sort_unstable();
-        let place = |end: End| {
+        let place = |card: usize| kept.binary_search(&card).ok();
+        let end = |end: End| {
             Some(End {
-                card: kept.binary_search(&end.card).ok()?,
+                card: place(end.card)?,
                 row: end.row,
             })
         };
@@ -789,18 +805,72 @@ impl Scene {
             lines: self
                 .lines
                 .iter()
-                .filter(|l| l.from.card == card || l.to.card == card)
+                .filter(|l| line(l))
                 .filter_map(|l| {
                     Some(Line {
-                        from: place(l.from)?,
-                        to: place(l.to)?,
+                        from: end(l.from)?,
+                        to: end(l.to)?,
                         ..l.clone()
                     })
                 })
                 .collect(),
-            groups: Vec::new(),
-            unfolded: None,
+            groups: self
+                .groups
+                .iter()
+                .filter_map(|group| {
+                    Some(Group {
+                        name: group.name.clone(),
+                        cards: group
+                            .cards
+                            .iter()
+                            .map(|&c| place(c))
+                            .collect::<Option<_>>()?,
+                    })
+                })
+                .collect(),
+            unfolded: self.unfolded.and_then(place),
         }
+    }
+
+    /// The scene as it is without the app around it: no suggestions, and
+    /// no words that only invite to write some.
+    #[must_use]
+    pub(super) fn plain(&self) -> Self {
+        let mut plain = self.clone();
+        plain.lines.retain(|l| l.stroke != Stroke::Proposed);
+        for line in plain.lines.iter_mut().filter(|l| l.invite) {
+            line.label = None;
+        }
+        plain
+    }
+
+    /// Make room for the unfolded card when it covers others: everything
+    /// under where it ends at rest goes down by what it grew.
+    pub(super) fn make_room(&mut self) {
+        let Some(open) = self.unfolded.filter(|&card| card < self.cards.len()) else {
+            return;
+        };
+        let (whole, rest) = (self.area(open, None), self.folded(open, None));
+        let others = || (0..self.cards.len()).filter(|&card| card != open);
+        if !others().any(|card| self.area(card, None).touches(&whole)) {
+            return;
+        }
+        for card in &mut self.cards {
+            if card.corner.1 >= rest.y1 {
+                card.corner.1 += whole.y1 - rest.y1;
+            }
+        }
+    }
+
+    /// Cards whose middle is inside `outline`, in map units: a picture
+    /// or a text of a canvas is caught the same way.
+    #[must_use]
+    pub(super) fn enclosed(&self, outline: &[(f32, f32)]) -> HashSet<Key> {
+        self.cards
+            .iter()
+            .filter(|card| crate::lasso::inside(outline, card.folded_at(card.corner).center()))
+            .map(|card| card.key)
+            .collect()
     }
 
     /// `card` and everything a line joins it to.

@@ -4,7 +4,7 @@
 //! they are drawn, not laid out: one pass over what shows, with text
 //! and icons kept from one frame to the next.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -64,6 +64,19 @@ pub(super) struct Focus {
     pub(super) hint: String,
     /// Words at the foot of the stage while a row is selected.
     pub(super) row_hint: String,
+    /// Cards picked out one by one, all of them as chosen as a selected
+    /// one.
+    pub(super) picked: Option<Rc<HashSet<usize>>>,
+    /// What is being drawn around, in stage pixels.
+    pub(super) outline: Vec<(f32, f32)>,
+}
+
+impl Focus {
+    fn picks(&self, card: usize) -> bool {
+        self.picked
+            .as_ref()
+            .is_some_and(|cards| cards.contains(&card))
+    }
 }
 
 /// How a card is drawn.
@@ -77,7 +90,8 @@ struct Look<'a> {
 impl Look<'_> {
     /// Chosen or aimed at as a whole.
     fn picked(self) -> bool {
-        [self.focus.selected, self.focus.target].contains(&Some(self.index.into()))
+        self.focus.picks(self.index)
+            || [self.focus.selected, self.focus.target].contains(&Some(self.index.into()))
     }
 
     /// The same for its row `row`.
@@ -290,7 +304,8 @@ impl Painter {
                     let chosen = [focus.selected, focus.target]
                         .into_iter()
                         .flatten()
-                        .any(|end| end.card == i);
+                        .any(|end| end.card == i)
+                        || focus.picks(i);
                     let area = scene.folded(i, focus.moved);
                     dot(canvas, card, &area, chosen, on.palette, view.scale);
                 } else {
@@ -398,6 +413,7 @@ impl Painter {
             let at = (open.center().0, open.y1 - 32.0);
             self.said(on, &focus.row_hint, at, &open);
         }
+        crate::lasso::paint(canvas, focus.outline.iter().copied(), sk(p.accent));
     }
 
     /// The points lines are drawn from: full for what is chosen, hollow

@@ -122,9 +122,9 @@ pub fn paint(canvas: &Canvas, doc: &Doc, item: ItemId, paper: [u8; 4]) {
     }
 }
 
-/// Fonts text boxes are laid out with: the canvas hand, every plugin's
-/// fonts and the system's.
-fn text_fonts() -> FontCollection {
+/// Fonts to lay text out with away from a window: the canvas hand, every
+/// plugin's fonts and the system's.
+pub(crate) fn text_fonts() -> FontCollection {
     let mut provider = TypefaceFontProvider::new();
     let loader = FontMgr::custom_empty().unwrap_or_default();
     let mut add = |family: &str, bytes: &[u8]| {

@@ -3,6 +3,7 @@
 
 mod collections;
 mod documents;
+mod export;
 mod graph;
 mod hand;
 mod layout;

@@ -70,6 +70,11 @@ notin-plugin = { version = "0.1.0-alpha.7", path = "crates/notin-plugin", featur
 notin-beautify = { version = "0.1.0-alpha.7", path = "crates/notin-beautify", features = ["sismo"] }
 notin-ui-kit = { version = "0.1.0-alpha.7", path = "crates/notin-ui-kit", features = ["sismo"] }
 notin-sync = { version = "0.1.0-alpha.7", path = "crates/notin-sync", features = ["sismo"] }
+# Vector PDFs: Skia here is built without its PDF backend, so what it draws
+# goes through SVG.
+krilla = { version = "0.8.2", default-features = false }
+krilla-svg = "0.8.1"
+usvg = "0.47"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 freya-markdown-editor = { version = "0.1.0-alpha.7", path = "crates/freya-markdown-editor", features = ["sismo"] }
 freya-markdown-math = { version = "0.1.0-alpha.7", path = "crates/freya-markdown-math", optional = true, features = ["sismo"] }

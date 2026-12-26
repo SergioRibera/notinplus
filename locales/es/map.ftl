@@ -85,3 +85,30 @@ map-words-mentions = { $count ->
 map-list-tie = { $name }, { $words }
 map-linked = Documentos vinculados
 map-already-linked = Ya están vinculados
+
+## Exportar un mapa.
+map-export = Exportar el mapa
+map-export-documents = Mapa de documentos
+map-export-collections = Mapa de colecciones
+map-export-whole = Todo el mapa
+map-export-shown = Lo que se ve ahora
+map-export-shown-hint = Cortado por los bordes de la pantalla
+map-export-area = Una zona
+map-export-area-hint = Dibuja alrededor de las tarjetas que quieres
+map-export-area-change = Cambiar
+map-export-area-how = Dibuja alrededor de lo que quieres exportar, o toca las tarjetas
+map-export-area-use = Usar estas
+map-export-related = { $name } y sus relaciones
+map-export-cards = { $count ->
+    [one] { $count } tarjeta
+   *[other] { $count } tarjetas
+}
+map-export-picked = { $count ->
+    [one] { $count } tarjeta elegida
+   *[other] { $count } tarjetas elegidas
+}
+map-export-light = Claro
+map-export-dark = Oscuro
+map-export-large = Es demasiado grande para una imagen de ese tamaño
+map-export-large-detail = Saldrá de { $width } por { $height } píxeles. En PDF sale entero y se lee bien de cerca.
+map-export-failed = No se pudo dibujar el mapa

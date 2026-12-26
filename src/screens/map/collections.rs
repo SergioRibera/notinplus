@@ -17,8 +17,10 @@ use notin_ui_kit::{
 };
 
 use super::documents::{
-    CARD_WIDTH, EDGE, EDGE_COMPACT, FOOT_COMPACT, around_minimap, close_and, side_card,
+    CARD_WIDTH, EDGE, EDGE_COMPACT, FOOT_COMPACT, area_at, area_bar, around_minimap, close_and,
+    side_card,
 };
+use super::export::{self, AreaBar, Choosing, Material, use_area};
 use super::layout::{self, Input};
 use super::placing::{Placing, use_placing};
 use super::scene::{self, Card, Key, Line, MAX_ROWS, Scene, Spot, Stroke};
@@ -423,6 +425,8 @@ struct Screen {
     nav: Navigator,
     placing: Placing,
     chosen: State<Option<Chosen>>,
+    area: Choosing,
+    card_height: State<f32>,
 }
 
 impl PartialEq for Screen {
@@ -436,6 +440,7 @@ impl PartialEq for Screen {
             && self.nav == other.nav
             && self.placing == other.placing
             && self.chosen == other.chosen
+            && self.area == other.area
     }
 }
 
@@ -597,9 +602,42 @@ impl Screen {
         true
     }
 
-    /// From a topic to its collection, from there to the whole map, and
-    /// out of it.
+    /// How much of the stage the card of a phone covers.
+    fn under_card(&self) -> f32 {
+        if self.compact && self.current().is_some() {
+            *self.card_height.peek()
+        } else {
+            0.0
+        }
+    }
+
+    /// The map, to be exported.
+    fn material(&self) -> Material {
+        let related = match self.current() {
+            Some(Chosen::Place(end)) => {
+                let scene = self.map.scene(Some(end.item()));
+                scene.unfolded.map(|card| {
+                    let name = scene.cards[card].title.clone();
+                    (Rc::new(scene), card, name)
+                })
+            }
+            _ => None,
+        };
+        Material {
+            name: tr!("map-export-collections"),
+            whole: Rc::new(self.map.scene(None)),
+            shown: (Rc::clone(&self.scene), self.nav.seen(self.under_card())),
+            related,
+        }
+    }
+
+    /// From picking part of the map out, a topic to its collection, from
+    /// there to the whole map, and out of it.
     fn back(&self) {
+        if self.area.is_on_now() {
+            self.area.cancel();
+            return;
+        }
         let mut chosen = self.chosen;
         match self.current() {
             Some(Chosen::Place(end)) if end.topic.is_some() => {
@@ -612,7 +650,7 @@ impl Screen {
 }
 
 /// Whether something that can be pressed has the keyboard.
-fn on_a_control() -> bool {
+pub(super) fn on_a_control() -> bool {
     let role = Platform::get()
         .current_window()
         .focused_accessibility_node
@@ -696,6 +734,12 @@ impl Collections {
                     ),
             )
             .maybe_child((!compact).then(|| self.tabs.switch()).flatten())
+            .maybe_child((!screen.scene.cards.is_empty()).then(|| {
+                let screen = screen.clone();
+                IconButton::new(lucide::file_output(), tr!("map-export"))
+                    .enabled(!screen.area.is_on())
+                    .on_press(move |_| export::open(&screen.material(), screen.area))
+            }))
             .child(if compact {
                 IconButton::new(lucide::layout_grid(), tr!("map-tidy"))
                     .on_press(move |_| placing.tidy())
@@ -734,6 +778,9 @@ impl Component for Collections {
         let nav = use_navigator(left.borrow().collections.view());
         let placing = use_placing(MapId::Collections, &nav);
         let chosen = use_state(|| None::<Chosen>);
+        let area = use_area();
+        let picking = area.picking();
+        let choosing = picking.is_some();
         let incoming = use_state(|| None);
         let card_height = use_state(|| 0.0f32);
         {
@@ -771,6 +818,7 @@ impl Component for Collections {
         let map = Rc::clone(&map.read());
         // What was chosen may have left the map since.
         let selected = match *chosen.read() {
+            _ if choosing => None,
             Some(Chosen::Place(end)) => map.settled(end),
             _ => None,
         };
@@ -783,11 +831,13 @@ impl Component for Collections {
             nav: nav.clone(),
             placing,
             chosen,
+            area,
+            card_height,
         };
         let scene = &screen.scene;
         let now = *chosen.read();
         let proposal = match now {
-            Some(Chosen::Proposal(key)) => screen.map.proposal(key).cloned(),
+            Some(Chosen::Proposal(key)) if !choosing => screen.map.proposal(key).cloned(),
             _ => None,
         };
         let lit = proposal.as_ref().map(|proposal| {
@@ -803,6 +853,7 @@ impl Component for Collections {
         let edge = if compact { EDGE_COMPACT } else { EDGE };
         let bottom = edge + self.bottom_inset;
         let covered = match (compact, carded) {
+            _ if choosing => (0.0, 0.0, 0.0, bottom + area_bar(compact)),
             (true, true) => (0.0, 0.0, 0.0, *card_height.read()),
             (_, false) if !wide => (0.0, 0.0, 0.0, bottom + FOOT_COMPACT),
             (false, true) if !wide => (0.0, 0.0, CARD_WIDTH + edge, 0.0),
@@ -844,6 +895,7 @@ impl Component for Collections {
                     let data = LibraryView::get().peek_data()?;
                     aimed.foresee(&data, end_of(from), end_of(to))
                 })),
+                picking,
                 on_do: EventHandler::new(move |did| done.done(did)),
             }
             .into_element()
@@ -888,8 +940,13 @@ impl Component for Collections {
                         e.stop_propagation();
                         keys.back();
                     }
+                    freya::prelude::Key::Named(NamedKey::Enter)
+                        if keys.area.is_on_now() && !on_a_control() =>
+                    {
+                        keys.area.finish(|| keys.material());
+                    }
                     key => {
-                        if !keys.key(&e) {
+                        if keys.area.is_on_now() || !keys.key(&e) {
                             keys.nav.key(key);
                         }
                     }
@@ -914,7 +971,19 @@ impl Component for Collections {
                             })
                             .child(ZoomBar { nav: nav.clone() })
                     }))
-                    .maybe_child((!empty && !wide && !carded).then(|| {
+                    .maybe_child((!empty && choosing).then(|| {
+                        let screen = screen.clone();
+                        area_at(compact, window.width, edge, bottom)
+                            .layer(Layer::Relative(10))
+                            .child(AreaBar {
+                                area,
+                                compact,
+                                on_done: EventHandler::new(move |()| {
+                                    area.finish(|| screen.material());
+                                }),
+                            })
+                    }))
+                    .maybe_child((!empty && !wide && !carded && !choosing).then(|| {
                         over()
                             .position(Position::new_absolute().right(edge).bottom(bottom))
                             .child(

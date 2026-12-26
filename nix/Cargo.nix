@@ -17814,6 +17814,15 @@ rec {
             target = { target, features }: ("android" == target."os" or null);
           }
           {
+            name = "krilla";
+            packageId = "krilla";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "krilla-svg";
+            packageId = "krilla-svg";
+          }
+          {
             name = "libc";
             packageId = "libc";
             target = { target, features }: (target."unix" or false);
@@ -17925,6 +17934,10 @@ rec {
             name = "tracing-subscriber";
             packageId = "tracing-subscriber";
             features = [ "env-filter" ];
+          }
+          {
+            name = "usvg";
+            packageId = "usvg";
           }
           {
             name = "uuid";
