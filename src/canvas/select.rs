@@ -13,8 +13,9 @@ use freya_engine::prelude::{Canvas, Color as SkColor, Paint, PaintStyle, PathBui
 use notin_beautify::ShapeGeom;
 
 pub(super) use self::reshape::Reshape;
+use super::Board;
 use super::connect::Follower;
-use super::{Board, stroke_touches};
+use super::erase::line_near;
 use crate::brush::Stroke;
 use crate::doc_op::DocOp;
 use crate::ids::{BookmarkId, StrokeId};
@@ -597,7 +598,7 @@ impl Board {
                         .doc
                         .preset(s.brush)
                         .map_or(0.0, |p| p.width(0.5, 0.0) * 0.5);
-                    stroke_touches(s, wx, wy, reach + half)
+                    line_near(s, wx, wy, reach + half)
                 });
             if let Some(stroke) = stroke {
                 return Some(Item::Stroke(stroke.id));

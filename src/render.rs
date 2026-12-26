@@ -339,7 +339,7 @@ const BEVEL_LEAN: f32 = 0.577;
 /// the width across the line, and some of it along the line. It turns with
 /// the line, and drawing from `b` to `a` gives the same outline. `None`
 /// when the line goes nowhere.
-fn straight_tip(a: &InkPoint, b: &InkPoint, half: f32) -> Option<(f32, f32)> {
+pub(crate) fn straight_tip(a: &InkPoint, b: &InkPoint, half: f32) -> Option<(f32, f32)> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let length = dx.hypot(dy);
     if !length.is_finite() || length <= f32::EPSILON {
@@ -550,7 +550,11 @@ fn build_ribbon_path(
         return builder.detach();
     }
     let mut halves = smoothed_halves(preset, points);
-    apply_flat_cap_taper(&mut halves, cap_start, cap_end);
+    // Highlights end square: thinned towards the cut, what is left of a
+    // straight one would be a wedge.
+    if preset.kind != BrushKind::Highlighter {
+        apply_flat_cap_taper(&mut halves, cap_start, cap_end);
+    }
     if n == 1 {
         let p = points[0];
         let half = halves[0];
@@ -575,7 +579,11 @@ fn build_ribbon_path(
     // does a full-width knot punch through the tapered cut end.
     for (i, p) in points[1..(n - 1)].iter().enumerate() {
         let half = halves[i + 1];
-        if half > 0.0 {
+        // One next to a cut end would bulge back over what was erased.
+        let bulges = |end: &InkPoint, cap: CapStyle| {
+            cap == CapStyle::Flat && (p.x - end.x).hypot(p.y - end.y) < half
+        };
+        if half > 0.0 && !bulges(&points[0], cap_start) && !bulges(&points[n - 1], cap_end) {
             builder.add_circle((p.x, p.y), half, PathDirection::CCW);
         }
     }

@@ -14,10 +14,9 @@
 //! samples in decor-view / fullscreen coordinates land on the same
 //! pixels the finger / stylus touched.
 //!
-//! Eraser input skips the paint path entirely — every sample runs a
-//! circle-vs-polyline hit test against strokes pruned through
-//! [`SpatialIndex`], and intersecting strokes are split at the circle
-//! boundary. See [`Board::erase_at`].
+//! Eraser input skips the paint path entirely: every sample is tested
+//! against the ink of strokes pruned through [`SpatialIndex`], and what it
+//! touches is cut. See the `erase` module.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,15 +29,13 @@ use freya_canvas_bg::{
     BgPaintCtx, CanvasBackground, Rect as BgRect, RedrawHandle, SolidColorBackground,
     clamp_translation,
 };
-use freya_engine::prelude::{
-    BlendMode, Color as SkColor, Paint, PaintStyle, Path, PathBuilder, SaveLayerRec,
-};
+use freya_engine::prelude::{BlendMode, Color as SkColor, Paint, PaintStyle, Path, PathBuilder};
 use notin_i18n::tr;
 
 use crate::bookmark::{Bookmark, Rgba, SourceRef, StrokeAnchor, TimestampMs, WorldPoint};
 use crate::brush::{
-    BrushConfig, BrushId, BrushKind, BrushPreset, CapStyle, EraserMode, HighlighterTip, InkPoint,
-    ShapeMode, Stroke,
+    BrushConfig, BrushId, BrushKind, BrushPreset, EraserMode, HighlighterTip, InkPoint, ShapeMode,
+    Stroke,
 };
 use crate::doc::{Doc, DocError};
 use crate::doc_op::DocOp;
@@ -50,9 +47,14 @@ use crate::text_box::TextBoxId;
 use crate::undo::UndoStack;
 use notin_beautify::Pt;
 
+use self::erase::EraseSession;
+
 mod beautify;
 mod choose;
 mod connect;
+mod erase;
+#[cfg(test)]
+mod erase_tests;
 mod find;
 mod guides;
 mod hand;
@@ -245,7 +247,7 @@ pub struct Board {
     /// and localises index shifting to the affected layer.
     stroke_index: HashMap<StrokeId, (u32, usize)>,
     undo: UndoStack,
-    erase_session: Option<EraseAccum>,
+    erase_session: Option<EraseSession>,
     /// Active [`EraserMode::SelectionRect`] drag, expressed as
     /// `(anchor_x, anchor_y, cursor_x, cursor_y)` in world coords.
     /// `Some` while the pen is down; `None` between drags. The paint
@@ -432,39 +434,6 @@ const REMOTE_DONE_TTL: Duration = Duration::from_secs(3);
 struct GestureBaseline {
     centroid: (f32, f32),
     distance: f32,
-}
-
-/// Deferred-split accumulator for an eraser gesture. Collects every
-/// clip circle and a one-shot snapshot per touched stroke; the actual
-/// `RemoveStroke` + `PushStroke` ops fire once at pen-up inside a
-/// single [`UndoStack`] transaction so the whole gesture undoes as
-/// one entry.
-#[derive(Debug, Default)]
-struct EraseAccum {
-    /// `(layer_id, stroke)` captured the first time each stroke was
-    /// grazed. Kept so finalize can clip each original against the
-    /// cumulative circle set in one pass.
-    originals: Vec<(u32, Stroke)>,
-    circles: Vec<(f32, f32, f32)>,
-    touched: HashSet<StrokeId>,
-}
-
-impl EraseAccum {
-    fn push_circle(&mut self, cx: f32, cy: f32, r: f32) {
-        self.circles.push((cx, cy, r));
-    }
-
-    fn snapshot(&mut self, layer_id: u32, stroke: Stroke) -> bool {
-        if !self.touched.insert(stroke.id) {
-            return false;
-        }
-        self.originals.push((layer_id, stroke));
-        true
-    }
-
-    fn contains(&self, id: StrokeId) -> bool {
-        self.touched.contains(&id)
-    }
 }
 
 /// How single-point pen input maps onto the board. Toggled from the UI;
@@ -1183,7 +1152,7 @@ impl Board {
             // filter.
             match self.eraser_mode() {
                 EraserMode::Point => {
-                    self.erase_session = Some(EraseAccum::default());
+                    self.erase_session = Some(EraseSession::default());
                     self.apply_erase(point);
                 }
                 EraserMode::Stroke => {
@@ -1314,9 +1283,9 @@ impl Board {
 
     #[sismo::function("canvas::end")]
     pub fn end(&mut self) {
-        if let Some(mut session) = self.erase_session.take() {
+        if let Some(session) = self.erase_session.take() {
             self.undo.begin();
-            self.finalize_erase_session(&mut session);
+            self.finalize_erase(session);
             self.undo.commit();
             self.notify_commit();
             return;
@@ -2033,157 +2002,6 @@ impl Board {
         Some((layer_id, stroke.display_points().into_owned(), idx))
     }
 
-    /// Accumulate one eraser sample. Snapshots any touched original
-    /// stroke into the active session and records the clip circle —
-    /// the doc itself is not mutated here. The final split runs once
-    /// at pen-up in [`Board::finalize_erase_session`], keeping the
-    /// stroke count minimal and letting cancel be a true no-op.
-    #[sismo::function("canvas::apply_erase")]
-    fn apply_erase(&mut self, sample: InkPoint) {
-        if self.erase_session.is_none() {
-            return;
-        }
-        let preset = self.current_preset;
-        let radius = 0.5 * preset.width(sample.pressure_f32(), sample.tilt_f32());
-        if radius <= 0.0 {
-            return;
-        }
-        let candidates = self.spatial.query_circle(sample.x, sample.y, radius);
-        sismo::counter!("canvas.erase_candidates", candidates.len());
-        // Erase gestures are scoped to the active layer only. Strokes
-        // on other layers (even overlapping the eraser circle) stay
-        // untouched — layer isolation is what users expect from a
-        // layered raster tool.
-        let active_layer = self.doc.active_layer;
-
-        // Two-phase: collect fresh snapshots under immutable self
-        // borrows, then hand them to the session under a mutable one.
-        let mut fresh: Vec<(u32, Stroke)> = Vec::new();
-        {
-            let Some(session) = self.erase_session.as_ref() else {
-                return;
-            };
-            for id in candidates {
-                if session.contains(id) {
-                    continue;
-                }
-                let Some(&(layer_id, idx)) = self.stroke_index.get(&id) else {
-                    continue;
-                };
-                if layer_id != active_layer {
-                    continue;
-                }
-                let Some(layer) = self.doc.layer(layer_id) else {
-                    continue;
-                };
-                if !layer.visible || layer.locked {
-                    continue;
-                }
-                let stroke = &layer.strokes[idx];
-                // Spatial query is bbox-only — confirm actual
-                // intersection before snapshotting.
-                if !stroke_touches(stroke, sample.x, sample.y, radius) {
-                    continue;
-                }
-                fresh.push((layer_id, stroke.clone()));
-            }
-        }
-
-        let Some(session) = self.erase_session.as_mut() else {
-            return;
-        };
-        session.push_circle(sample.x, sample.y, radius);
-        for (layer_id, stroke) in fresh {
-            session.snapshot(layer_id, stroke);
-        }
-    }
-
-    /// Materialize the deferred split for every snapshotted original:
-    /// emit a `RemoveStroke` for the original + a `PushStroke` for
-    /// each resulting fragment. The caller wraps this in a single
-    /// [`UndoStack`] transaction, so the whole gesture rolls back as
-    /// one undo entry.
-    #[sismo::function("canvas::finalize_erase_session")]
-    fn finalize_erase_session(&mut self, session: &mut EraseAccum) {
-        sismo::counter!("canvas.eraser_circles", session.circles.len());
-        sismo::counter!("canvas.erase_originals", session.originals.len());
-        let mut texts: Vec<TextBoxId> = Vec::new();
-        let mut images: Vec<crate::image_box::ImageBoxId> = Vec::new();
-        {
-            sismo::scope!("canvas::erase_hit_texts");
-            for &(cx, cy, r) in &session.circles {
-                for id in self.texts_touching_circle(cx, cy, r) {
-                    if !texts.contains(&id) {
-                        texts.push(id);
-                    }
-                }
-                for id in self.images_touching_circle(cx, cy, r) {
-                    if !images.contains(&id) {
-                        images.push(id);
-                    }
-                }
-            }
-        }
-        self.erase_texts(&texts);
-        self.erase_images(&images);
-        if session.originals.is_empty() {
-            return;
-        }
-        let circles = std::mem::take(&mut session.circles);
-        let originals = std::mem::take(&mut session.originals);
-        for (layer_id, original) in originals {
-            sismo::scope!("canvas::erase_split_stroke");
-            let highlights = self
-                .doc
-                .preset(original.brush)
-                .is_some_and(|preset| preset.kind == BrushKind::Highlighter);
-            // A beautified stroke or figure is cut where it is shown; the
-            // pieces keep that shape as plain ink.
-            let fragments: Vec<_> = original
-                .display()
-                .iter()
-                .flat_map(|line| {
-                    let mut left =
-                        cumulative_split(line, original.cap_start, original.cap_end, &circles);
-                    // What is left of a line drawn by hand is not a
-                    // straight one.
-                    if line.len() > 2 && highlights {
-                        for piece in &mut left {
-                            if let [a, b] = piece.points.as_slice() {
-                                let between = interp(a, b, 0.5);
-                                piece.points.insert(1, between);
-                            }
-                        }
-                    }
-                    left
-                })
-                .collect();
-            let tip = self.doc.tip(original.id);
-            self.apply_op(DocOp::RemoveStroke { id: original.id });
-            for fragment in fragments {
-                if fragment.points.len() < 2 {
-                    // Solitary points are hard to see and easy to
-                    // accidentally leave behind; drop them so the
-                    // eraser fully clears where the user gestured.
-                    continue;
-                }
-                let frag = Stroke {
-                    id: self.doc.allocate_stroke_id(),
-                    brush: original.brush,
-                    color: original.color,
-                    cap_start: fragment.cap_start,
-                    cap_end: fragment.cap_end,
-                    points: fragment.points,
-                    fix: None,
-                    shape: None,
-                };
-                for op in DocOp::push_stroke(layer_id, frag, tip) {
-                    self.apply_op(op);
-                }
-            }
-        }
-    }
-
     /// Current eraser mode. Reads through [`Board::brush_config`] so an
     /// unset config resolves to [`EraserMode::Point`] — matches the
     /// pre-config default.
@@ -2244,99 +2062,6 @@ impl Board {
             }
             _ => point,
         }
-    }
-
-    /// Half-width of the eraser tip at the currently-active preset's
-    /// mid-pressure sample. Used as the tap radius for the `Stroke`
-    /// eraser mode so the hit test scales with the size slider.
-    fn eraser_tap_radius(&self) -> f32 {
-        let r = 0.5 * self.current_preset.width(0.5, 0.0);
-        r.max(4.0)
-    }
-
-    /// Delete the topmost stroke intersecting a tap at `(x, y)` in the
-    /// active layer. No-op when no stroke is hit. Emits a single
-    /// `RemoveStroke` op so [`Board::undo`] restores it exactly.
-    #[sismo::function("canvas::erase_stroke_at")]
-    fn erase_stroke_at(&mut self, x: f32, y: f32) {
-        let radius = self.eraser_tap_radius();
-        let active_layer = self.doc.active_layer;
-        let candidates = self.spatial.query_circle(x, y, radius);
-        let mut best: Option<(usize, StrokeId)> = None;
-        for id in candidates {
-            let Some(&(layer_id, idx)) = self.stroke_index.get(&id) else {
-                continue;
-            };
-            if layer_id != active_layer {
-                continue;
-            }
-            let Some(layer) = self.doc.layer(layer_id) else {
-                continue;
-            };
-            if !layer.visible || layer.locked {
-                continue;
-            }
-            let stroke = &layer.strokes[idx];
-            if !stroke_touches(stroke, x, y, radius) {
-                continue;
-            }
-            if best.is_none_or(|(bidx, _)| idx > bidx) {
-                best = Some((idx, id));
-            }
-        }
-        let Some((_, id)) = best else {
-            if let Some(&text) = self.texts_touching_circle(x, y, radius).last() {
-                self.erase_texts(&[text]);
-            } else if let Some(&image) = self.images_touching_circle(x, y, radius).last() {
-                self.erase_images(&[image]);
-            }
-            return;
-        };
-        self.apply_op(DocOp::RemoveStroke { id });
-    }
-
-    /// Delete every stroke on the active layer whose polyline
-    /// intersects the world-space rect. Empty selection is a no-op —
-    /// no undo entry is pushed. All removals fall under one transaction
-    /// so a marquee erase undoes in a single step.
-    #[sismo::function("canvas::erase_strokes_in_rect")]
-    fn erase_strokes_in_rect(&mut self, min_x: f32, min_y: f32, max_x: f32, max_y: f32) {
-        if (max_x - min_x).abs() < f32::EPSILON || (max_y - min_y).abs() < f32::EPSILON {
-            return;
-        }
-        let active_layer = self.doc.active_layer;
-        let candidates = self.spatial.query_rect(min_x, min_y, max_x, max_y);
-        let mut targets: Vec<StrokeId> = Vec::new();
-        for id in candidates {
-            let Some(&(layer_id, idx)) = self.stroke_index.get(&id) else {
-                continue;
-            };
-            if layer_id != active_layer {
-                continue;
-            }
-            let Some(layer) = self.doc.layer(layer_id) else {
-                continue;
-            };
-            if !layer.visible || layer.locked {
-                continue;
-            }
-            let stroke = &layer.strokes[idx];
-            if polyline_intersects_rect(&stroke.display_points(), min_x, min_y, max_x, max_y) {
-                targets.push(id);
-            }
-        }
-        let texts = self.texts_in_rect(min_x, min_y, max_x, max_y);
-        let images = self.images_in_rect(min_x, min_y, max_x, max_y);
-        if targets.is_empty() && texts.is_empty() && images.is_empty() {
-            return;
-        }
-        self.undo.begin();
-        for id in targets {
-            self.apply_op(DocOp::RemoveStroke { id });
-        }
-        self.erase_texts(&texts);
-        self.erase_images(&images);
-        self.undo.commit();
     }
 
     /// Paint the slice of the document `pass` names onto `canvas`.
@@ -2424,7 +2149,7 @@ impl Board {
         let erasing = self
             .erase_session
             .as_ref()
-            .is_some_and(|s| !s.circles.is_empty());
+            .is_some_and(|session| !session.is_blank());
         if erasing {
             sismo::instant!("canvas::cache_skip_erasing");
             return false;
@@ -2607,18 +2332,9 @@ impl Board {
             sismo::counter!("canvas.strokes_visible", set.len());
         }
 
-        // Live eraser preview. During an in-flight erase gesture the
-        // doc is not mutated (see `finalize_erase_session`) — instead
-        // we composite a `DstOut` mask over the active layer so the
-        // user sees the cut immediately. The mask is scoped to that
-        // one layer via `save_layer`: other layers keep their strokes
-        // intact, matching the active-layer-only erase semantics.
-        let mask_circles = self
-            .erase_session
-            .as_ref()
-            .map(|s| s.circles.as_slice())
-            .filter(|c| !c.is_empty());
-        let active_layer = self.doc.active_layer;
+        // What the eraser has touched so far shows as the pieces that will
+        // stay of it; the document changes when it lifts.
+        let erasing = self.erase_session.as_ref();
         let world = self.visible_world(surface);
         let world = (world.min_x, world.min_y, world.max_x, world.max_y);
         // What is being dragged is painted apart: see `paint_dragged`.
@@ -2645,11 +2361,6 @@ impl Board {
                 opacity,
                 &self.redraw_handle,
             );
-            let mask_this = mask_circles.is_some() && layer.id == active_layer;
-            if mask_this {
-                sismo::scope!("canvas::eraser_save_layer");
-                canvas.save_layer(&SaveLayerRec::default());
-            }
             let mut drawn = 0usize;
             {
                 sismo::scope!("canvas::paint_strokes");
@@ -2663,29 +2374,24 @@ impl Board {
                         continue;
                     }
                     drawn += 1;
-                    if let Some((path, paint)) = self.stroke_look(stroke, opacity) {
-                        canvas.draw_path(path, &paint);
+                    let Some((path, paint)) = self.stroke_look(stroke, opacity) else {
+                        continue;
+                    };
+                    match erasing.and_then(|session| session.left_of(stroke.id)) {
+                        Some(rubbed) => {
+                            for path in rubbed.paths(&self.brush_registry) {
+                                canvas.draw_path(path, &paint);
+                            }
+                        }
+                        None => {
+                            canvas.draw_path(path, &paint);
+                        }
                     }
                 }
             }
             sismo::counter!("canvas.layer_strokes_drawn", drawn);
             if live == Some(first + offset) {
                 self.paint_live_stroke(canvas);
-            }
-            if mask_this {
-                if let Some(circles) = mask_circles {
-                    sismo::scope!("canvas::eraser_mask");
-                    sismo::counter!("canvas.eraser_circles", circles.len());
-                    let mut mask = Paint::default();
-                    mask.set_blend_mode(BlendMode::DstOut);
-                    mask.set_color(SkColor::from_argb(255, 0, 0, 0));
-                    mask.set_anti_alias(true);
-                    for &(cx, cy, r) in circles {
-                        canvas.draw_circle((cx, cy), r, &mask);
-                    }
-                }
-                sismo::scope!("canvas::eraser_restore_layer");
-                canvas.restore();
             }
         }
     }
@@ -3260,19 +2966,6 @@ pub fn glide(board: &Arc<Mutex<Board>>, target: Viewport) {
     });
 }
 
-#[derive(Debug)]
-struct Fragment {
-    points: Vec<InkPoint>,
-    cap_start: CapStyle,
-    cap_end: CapStyle,
-}
-
-#[derive(Debug)]
-struct SplitOutcome {
-    touched: bool,
-    fragments: Vec<Fragment>,
-}
-
 /// Pointer indicator (hover disc). Projects a brush's world-unit
 /// radius through the current viewport scale so the on-screen circle
 /// matches the stroke width the user would commit. Halo + inner ring
@@ -3365,287 +3058,6 @@ fn draw_selection_rect(canvas: &freya_engine::prelude::Canvas, ax: f32, ay: f32,
     canvas.draw_rect(rect, &outline);
 }
 
-/// Does any sample or connecting segment of `points` intersect the
-/// axis-aligned rectangle `[min_x, max_x] × [min_y, max_y]`? Used by
-/// the [`EraserMode::SelectionRect`] path to filter spatial-broad
-/// candidates down to true hits. Two consecutive points that both lie
-/// outside the rect can still cross it — Liang-Barsky clip handles
-/// that case.
-fn polyline_intersects_rect(
-    points: &[InkPoint],
-    min_x: f32,
-    min_y: f32,
-    max_x: f32,
-    max_y: f32,
-) -> bool {
-    let inside = |p: &InkPoint| p.x >= min_x && p.x <= max_x && p.y >= min_y && p.y <= max_y;
-    if points.iter().any(inside) {
-        return true;
-    }
-    let rect = (min_x, min_y, max_x, max_y);
-    for pair in points.windows(2) {
-        let a = pair[0];
-        let b = pair[1];
-        if segment_hits_rect((a.x, a.y), (b.x, b.y), rect) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Liang-Barsky segment vs axis-aligned rectangle. Returns `true` when
-/// any portion of segment `AB` lies inside the rect. Endpoints already
-/// tested for containment upstream — this fires only when both are
-/// outside, so the clip only needs to detect a non-empty intersection.
-fn segment_hits_rect(
-    a: (f32, f32),
-    b: (f32, f32),
-    (min_x, min_y, max_x, max_y): (f32, f32, f32, f32),
-) -> bool {
-    let (ax, ay) = a;
-    let (bx, by) = b;
-    let dx = bx - ax;
-    let dy = by - ay;
-    let mut t0: f32 = 0.0;
-    let mut t1: f32 = 1.0;
-    let clip = |p: f32, q: f32, t0: &mut f32, t1: &mut f32| -> bool {
-        if p == 0.0 {
-            return q >= 0.0;
-        }
-        let r = q / p;
-        if p < 0.0 {
-            if r > *t1 {
-                return false;
-            }
-            if r > *t0 {
-                *t0 = r;
-            }
-        } else {
-            if r < *t0 {
-                return false;
-            }
-            if r < *t1 {
-                *t1 = r;
-            }
-        }
-        true
-    };
-    clip(-dx, ax - min_x, &mut t0, &mut t1)
-        && clip(dx, max_x - ax, &mut t0, &mut t1)
-        && clip(-dy, ay - min_y, &mut t0, &mut t1)
-        && clip(dy, max_y - ay, &mut t0, &mut t1)
-        && t0 < t1
-}
-
-/// Whether an eraser circle touches `stroke` where it is shown.
-fn stroke_touches(stroke: &Stroke, cx: f32, cy: f32, r: f32) -> bool {
-    stroke
-        .display()
-        .iter()
-        .any(|line| split_polyline(line, stroke.cap_start, stroke.cap_end, cx, cy, r).touched)
-}
-
-/// Clip `points` against a circle. Fragments outside the circle are
-/// preserved; parts inside are dropped, with fresh interpolated
-/// vertices inserted at every circle-boundary crossing. Cap style at
-/// each endpoint tracks whether the point survived from the input
-/// polyline (inherits the input cap) or was produced by a cut
-/// (`CapStyle::Flat`) — the renderer terminates the ribbon
-/// perpendicular to the local tangent at every cut, avoiding the
-/// unwanted round bulge that used to appear where the eraser bit
-/// the stroke.
-#[sismo::function("canvas::split_polyline")]
-fn split_polyline(
-    points: &[InkPoint],
-    stroke_cap_start: CapStyle,
-    stroke_cap_end: CapStyle,
-    cx: f32,
-    cy: f32,
-    r: f32,
-) -> SplitOutcome {
-    let mut out = SplitOutcome {
-        touched: false,
-        fragments: Vec::new(),
-    };
-    if points.is_empty() {
-        return out;
-    }
-    let r2 = r * r;
-    let dist2 = |p: &InkPoint| {
-        let dx = p.x - cx;
-        let dy = p.y - cy;
-        dx.mul_add(dx, dy * dy)
-    };
-    let inside = |p: &InkPoint| dist2(p) <= r2;
-
-    let mut cur: Vec<InkPoint> = Vec::new();
-    let mut cur_cap: CapStyle = stroke_cap_start;
-
-    if inside(&points[0]) {
-        out.touched = true;
-        // First sample dropped; next fragment opens at a cut.
-    } else {
-        cur.push(points[0]);
-    }
-
-    for i in 1..points.len() {
-        let a = points[i - 1];
-        let b = points[i];
-        let a_in = inside(&a);
-        let b_in = inside(&b);
-
-        match (a_in, b_in) {
-            (false, false) => {
-                if let Some((t0, t1)) = seg_circle_intersections(&a, &b, cx, cy, r) {
-                    out.touched = true;
-                    let clip0 = t0.clamp(0.0, 1.0);
-                    let clip1 = t1.clamp(0.0, 1.0);
-                    let p_enter = interp(&a, &b, clip0);
-                    let p_exit = interp(&a, &b, clip1);
-                    cur.push(p_enter);
-                    out.fragments.push(Fragment {
-                        points: std::mem::take(&mut cur),
-                        cap_start: cur_cap,
-                        cap_end: CapStyle::Flat,
-                    });
-                    cur_cap = CapStyle::Flat;
-                    cur.push(p_exit);
-                }
-                cur.push(b);
-            }
-            (false, true) => {
-                out.touched = true;
-                if let Some(t) = enter_t(&a, &b, cx, cy, r) {
-                    cur.push(interp(&a, &b, t));
-                }
-                if !cur.is_empty() {
-                    out.fragments.push(Fragment {
-                        points: std::mem::take(&mut cur),
-                        cap_start: cur_cap,
-                        cap_end: CapStyle::Flat,
-                    });
-                }
-                cur_cap = CapStyle::Flat;
-            }
-            (true, false) => {
-                out.touched = true;
-                cur_cap = CapStyle::Flat;
-                if let Some(t) = exit_t(&a, &b, cx, cy, r) {
-                    cur.push(interp(&a, &b, t));
-                }
-                cur.push(b);
-            }
-            (true, true) => {
-                out.touched = true;
-            }
-        }
-    }
-
-    if !cur.is_empty() {
-        out.fragments.push(Fragment {
-            points: cur,
-            cap_start: cur_cap,
-            cap_end: stroke_cap_end,
-        });
-    }
-    out
-}
-
-/// Iteratively clip `points` against every circle in `circles`,
-/// returning the final surviving fragments. Semantically equivalent to
-/// applying `split_polyline` per-circle in order, but skips the doc
-/// mutation cascade: each intermediate polyline stays local to this
-/// call. Fragments shorter than two points are pruned (nothing to
-/// render, easy to leave behind accidentally).
-#[sismo::function("canvas::cumulative_split")]
-fn cumulative_split(
-    points: &[InkPoint],
-    stroke_cap_start: CapStyle,
-    stroke_cap_end: CapStyle,
-    circles: &[(f32, f32, f32)],
-) -> Vec<Fragment> {
-    let mut fragments: Vec<Fragment> = vec![Fragment {
-        points: points.to_vec(),
-        cap_start: stroke_cap_start,
-        cap_end: stroke_cap_end,
-    }];
-    for &(cx, cy, r) in circles {
-        let mut next: Vec<Fragment> = Vec::with_capacity(fragments.len());
-        for frag in fragments {
-            let out = split_polyline(&frag.points, frag.cap_start, frag.cap_end, cx, cy, r);
-            if out.touched {
-                for f in out.fragments {
-                    if f.points.len() >= 2 {
-                        next.push(f);
-                    }
-                }
-            } else {
-                next.push(frag);
-            }
-        }
-        fragments = next;
-    }
-    fragments
-}
-
-/// Ordered `(t0, t1)` roots where the parameterised segment
-/// `a + t(b - a)` crosses the circle. Both must lie in `0.0..=1.0` for
-/// a chord-style clip to apply.
-fn seg_circle_intersections(
-    a: &InkPoint,
-    b: &InkPoint,
-    cx: f32,
-    cy: f32,
-    r: f32,
-) -> Option<(f32, f32)> {
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let fx = a.x - cx;
-    let fy = a.y - cy;
-    let aa = dx.mul_add(dx, dy * dy);
-    if aa == 0.0 {
-        return None;
-    }
-    let bb = 2.0 * dx.mul_add(fx, dy * fy);
-    let cc = r.mul_add(-r, fx.mul_add(fx, fy * fy));
-    let disc = bb.mul_add(bb, -4.0 * aa * cc);
-    if disc < 0.0 {
-        return None;
-    }
-    let sqrt_d = disc.sqrt();
-    let inv = 0.5 / aa;
-    let t0 = (-bb - sqrt_d) * inv;
-    let t1 = (-bb + sqrt_d) * inv;
-    if t1 < 0.0 || t0 > 1.0 {
-        return None;
-    }
-    Some((t0, t1))
-}
-
-fn enter_t(a: &InkPoint, b: &InkPoint, cx: f32, cy: f32, r: f32) -> Option<f32> {
-    seg_circle_intersections(a, b, cx, cy, r).and_then(|(t0, t1)| {
-        if (0.0..=1.0).contains(&t0) {
-            Some(t0)
-        } else if (0.0..=1.0).contains(&t1) {
-            Some(t1)
-        } else {
-            None
-        }
-    })
-}
-
-fn exit_t(a: &InkPoint, b: &InkPoint, cx: f32, cy: f32, r: f32) -> Option<f32> {
-    seg_circle_intersections(a, b, cx, cy, r).and_then(|(t0, t1)| {
-        if (0.0..=1.0).contains(&t1) {
-            Some(t1)
-        } else if (0.0..=1.0).contains(&t0) {
-            Some(t0)
-        } else {
-            None
-        }
-    })
-}
-
 fn interp(from: &InkPoint, to: &InkPoint, t: f32) -> InkPoint {
     let x = (to.x - from.x).mul_add(t, from.x);
     let y = (to.y - from.y).mul_add(t, from.y);
@@ -3678,28 +3090,6 @@ mod tests {
 
     fn pt(x: f32, y: f32) -> InkPoint {
         InkPoint::new(x, y, 128, 0, 0)
-    }
-
-    #[test]
-    fn split_hits_middle_of_line() {
-        let pts = vec![pt(0.0, 0.0), pt(100.0, 0.0)];
-        let out = split_polyline(&pts, CapStyle::Round, CapStyle::Round, 50.0, 0.0, 10.0);
-        assert!(out.touched);
-        assert_eq!(out.fragments.len(), 2);
-        assert!(out.fragments[0].points.last().unwrap().x <= 40.0 + 1e-3);
-        assert!(out.fragments[1].points.first().unwrap().x >= 60.0 - 1e-3);
-        // Original endpoints keep their round cap; cut endpoints are flat.
-        assert_eq!(out.fragments[0].cap_start, CapStyle::Round);
-        assert_eq!(out.fragments[0].cap_end, CapStyle::Flat);
-        assert_eq!(out.fragments[1].cap_start, CapStyle::Flat);
-        assert_eq!(out.fragments[1].cap_end, CapStyle::Round);
-    }
-
-    #[test]
-    fn split_leaves_untouched_alone() {
-        let pts = vec![pt(0.0, 0.0), pt(100.0, 0.0)];
-        let out = split_polyline(&pts, CapStyle::Round, CapStyle::Round, 50.0, 500.0, 10.0);
-        assert!(!out.touched);
     }
 
     fn ghost(b: &mut Board, from: notin_sync::DeviceId) {
@@ -3808,9 +3198,10 @@ mod tests {
         b.extend(pt(100.0, 0.0));
         b.end();
         b.set_current_preset(BrushPreset::eraser());
-        b.begin(pt(25.0, 0.0));
-        b.extend(pt(75.0, 0.0));
-        b.end();
+        for x in [25.0, 75.0] {
+            b.begin(pt(x, 0.0));
+            b.end();
+        }
         assert_eq!(points_of(&b), [2, 2, 2], "cut, it is still straight");
     }
 
