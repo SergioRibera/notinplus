@@ -9,7 +9,9 @@ use notin_ui_kit::TapExt;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{Avatar, Button, IconButton, Kbd, Text, TextRole, tokens, width_class};
 
-use super::{Focus, MesaUi};
+use super::header::TabLook;
+use super::menu::TabMenu;
+use super::{Focus, MesaUi, Ops};
 use crate::library::{ItemId, LibraryData, PaneTab, WorkspaceId};
 
 /// Most avatars shown before "+N".
@@ -57,12 +59,12 @@ impl MesaBar {
     fn open_palette(&self) -> impl FnMut(Event<PressEventData>) + 'static {
         let (data, focus) = (Arc::clone(&self.data), self.focus.clone());
         let (mesa, ui) = (self.mesa, self.ui);
-        move |_| super::palette::open(Arc::clone(&data), super::Ops { mesa }, ui, focus.as_ref())
+        move |_| super::palette::open(Arc::clone(&data), Ops { mesa }, ui, focus.as_ref())
     }
 
     /// The mesa's colour and name; pressing it goes to another.
     #[sismo::function("mesa::bar_name")]
-    fn name(&self, compact: bool) -> Rect {
+    fn name(&self) -> Rect {
         let p = palette();
         let mesa = self.mesa;
         let data = Arc::clone(&self.data);
@@ -91,13 +93,11 @@ impl MesaBar {
                     .background(dot),
             )
             .child(
-                rect()
-                    .max_width(Size::px(if compact { 150.0 } else { 320.0 }))
-                    .child(
-                        Text::new(self.data.workspace_title(mesa))
-                            .role(TextRole::Strong)
-                            .lines(1),
-                    ),
+                rect().max_width(Size::px(320.0)).child(
+                    Text::new(self.data.workspace_title(mesa))
+                        .role(TextRole::Strong)
+                        .lines(1),
+                ),
             )
             .child(
                 notin_ui_kit::Icon::new(freya::icons::lucide::chevron_down())
@@ -204,7 +204,7 @@ impl MesaBar {
 
 impl MesaBar {
     /// What is open can be kept as a mesa; a mesa can be shared.
-    fn keep_or_share(&self, compact: bool) -> Element {
+    fn keep_or_share(&self) -> Button {
         use freya::icons::lucide;
         let mesa = self.mesa;
         let named = self.data.workspace(mesa).is_some_and(|w| w.named);
@@ -224,21 +224,117 @@ impl MesaBar {
                 crate::flows::save_as_mesa(mesa);
             }
         };
-        if compact {
-            IconButton::new(icon, label)
-                .enabled(named || !blank)
-                .on_press(press)
-                .into_element()
-        } else {
-            Button::new(label)
-                .tonal()
-                .small()
-                .icon(icon)
-                .enabled(named || !blank)
-                .on_press(press)
-                .into_element()
-        }
+        Button::new(label)
+            .tonal()
+            .small()
+            .icon(icon)
+            .enabled(named || !blank)
+            .on_press(press)
     }
+
+    /// The one row of a phone: what is shown and where, the search, what
+    /// else is open, and everything else in a menu.
+    #[sismo::function("mesa::bar_phone")]
+    fn phone(&self) -> Rect {
+        use freya::icons::lucide;
+        let p = palette();
+        let (mesa, ui) = (self.mesa, self.ui);
+        let ops = Ops { mesa };
+        let tab = self.focus.as_ref().and_then(|f| f.tab.as_ref());
+        let look = tab.map(|tab| TabLook::of(tab, &self.data));
+        let item = tab.and_then(PaneTab::item);
+        let title = self.data.workspace_title(mesa);
+        let count = self.data.workspace(mesa).map_or(0, |w| w.tabs().count());
+        let menu = self.focus.as_ref().map(|focus| TabMenu {
+            ops,
+            pane: focus.pane,
+            index: focus.tab.is_some().then_some(focus.index),
+        });
+        let data = Arc::clone(&self.data);
+        let mut names = rect()
+            .width(Size::flex(1.0))
+            .height(Size::fill())
+            .main_align(Alignment::Center)
+            .a11y_role(AccessibilityRole::Button)
+            .on_tap(move |_| super::opened::open(ops));
+        names = match look {
+            Some(look) => names
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .horizontal()
+                        .cross_align(Alignment::Center)
+                        .content(Content::Flex)
+                        .spacing(6.0)
+                        .child(
+                            notin_ui_kit::Icon::new(look.icon)
+                                .size(16.0)
+                                .color(look.tint),
+                        )
+                        .child(Text::new(look.title).role(TextRole::Strong).lines(1).fill()),
+                )
+                .child(Text::new(title).role(TextRole::Meta).lines(1)),
+            None => names.child(Text::new(title).role(TextRole::Strong).lines(1)),
+        };
+        rect()
+            .width(Size::fill())
+            .height(Size::px(tokens::size::BAR))
+            .padding((0.0, tokens::space::SM))
+            .horizontal()
+            .cross_align(Alignment::Center)
+            .content(Content::Flex)
+            .spacing(4.0)
+            .child(back())
+            .child(names)
+            .maybe_child(item.map(|item| rect().key(item).child(super::here::HereNow { item })))
+            .child(
+                IconButton::new(lucide::search(), tr!("mesa-bar-search"))
+                    .on_press(self.open_palette()),
+            )
+            .child(
+                rect()
+                    .width(Size::px(40.0))
+                    .height(Size::px(40.0))
+                    .center()
+                    .a11y_role(AccessibilityRole::Button)
+                    .a11y_alt(tr!("mesa-bar-opened", "count" => count))
+                    .on_tap(move |_| super::opened::open(ops))
+                    .child(
+                        rect()
+                            .min_width(Size::px(22.0))
+                            .height(Size::px(22.0))
+                            .padding((0.0, 4.0))
+                            .center()
+                            .corner_radius(tokens::radius::SM)
+                            .border(
+                                Border::new()
+                                    .fill(p.t2)
+                                    .width(1.5)
+                                    .alignment(BorderAlignment::Inner),
+                            )
+                            .child(
+                                Text::new(count.to_string())
+                                    .role(TextRole::Meta)
+                                    .color(p.t1),
+                            ),
+                    ),
+            )
+            .maybe_child(menu.map(|menu| {
+                IconButton::new(lucide::ellipsis(), tr!("mesa-more-actions")).on_press(
+                    move |e: Event<PressEventData>| menu.show_on_phone(&data, ui, anchor(&e)),
+                )
+            }))
+    }
+}
+
+fn back() -> IconButton {
+    IconButton::new(
+        freya::icons::lucide::arrow_left(),
+        tr!("mesa-bar-back-home"),
+    )
+    .on_press(|_| {
+        crate::screens::home::open_folder(crate::screens::home::Browse::get().folder());
+    })
 }
 
 /// What the open desk is, said once under the bar.
@@ -278,7 +374,9 @@ impl Component for MesaBar {
         use freya::icons::lucide;
         // Re-render when shares change, for the avatars.
         let _sync = crate::sync::use_sync().read().shares.len();
-        let compact = width_class().is_compact();
+        if width_class().is_compact() {
+            return self.phone();
+        }
         let ui = self.ui;
         let panel_open = *self.ui.panel.read();
         rect()
@@ -289,13 +387,9 @@ impl Component for MesaBar {
             .cross_align(Alignment::Center)
             .content(Content::Flex)
             .spacing(4.0)
+            .child(back())
             .child(
-                IconButton::new(lucide::arrow_left(), tr!("mesa-bar-back-home")).on_press(|_| {
-                    crate::screens::home::open_folder(crate::screens::home::Browse::get().folder());
-                }),
-            )
-            .child(
-                IconButton::new(lucide::panel_left(), tr!("mesa-document-panel"))
+                IconButton::new(lucide::list_tree(), tr!("mesa-document-panel"))
                     .active(panel_open)
                     .on_press(move |_| ui.toggle_panel()),
             )
@@ -304,16 +398,10 @@ impl Component for MesaBar {
                     .width(Size::flex(1.0))
                     .horizontal()
                     .cross_align(Alignment::Center)
-                    .child(self.name(compact)),
+                    .child(self.name()),
             )
-            .child(if compact {
-                IconButton::new(lucide::search(), tr!("mesa-bar-search"))
-                    .on_press(self.open_palette())
-                    .into_element()
-            } else {
-                self.search().into_element()
-            })
+            .child(self.search())
             .maybe_child(self.avatars())
-            .child(self.keep_or_share(compact))
+            .child(self.keep_or_share())
     }
 }

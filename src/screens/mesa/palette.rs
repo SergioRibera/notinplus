@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use freya::prelude::*;
 use notin_i18n::tr;
+use notin_plugin::doc::DocId;
+use notin_plugin::face::PaneKey;
 use notin_plugin::services::Placement;
 use notin_ui_kit::theme::palette as theme;
 use notin_ui_kit::{
@@ -14,12 +16,36 @@ use notin_ui_kit::{
 };
 
 use super::{Focus, MesaUi, Ops, PanelTab};
-use crate::library::{ItemId, LibraryData};
+use crate::library::{ItemId, LibraryData, TabTarget, ViewSlot};
 use crate::references::kind_color;
 use crate::search::{PlaceMatch, Results};
 use crate::space::Spot;
 
 const DEBOUNCE: Duration = Duration::from_millis(120);
+
+/// The document in use, which can be searched.
+#[derive(Clone, Debug, PartialEq)]
+struct Within {
+    doc: DocId,
+    pane: Option<PaneKey>,
+    name: String,
+}
+
+impl Within {
+    fn of(data: &LibraryData, ops: Ops, focus: &Focus) -> Option<Self> {
+        let tab = focus.tab.as_ref()?;
+        let slot = ViewSlot {
+            workspace: ops.mesa,
+            pane: focus.pane,
+        };
+        let (doc, pane) = crate::find::in_tab(tab, slot)?;
+        Some(Self {
+            doc,
+            pane,
+            name: super::header::TabLook::of(tab, data).title,
+        })
+    }
+}
 
 /// Something the palette can do.
 #[derive(Clone)]
@@ -49,6 +75,8 @@ enum Line {
     Doc(ItemId),
     Place(PlaceMatch),
     Command(Command),
+    /// Look for what is typed in the document in use.
+    Within(Within, String),
 }
 
 impl Line {
@@ -67,6 +95,9 @@ impl Line {
                 },
             ),
             Self::Command(command) => (command.run)(),
+            Self::Within(within, text) => {
+                crate::find::open_with(within.doc, within.pane, text.clone());
+            }
         }
     }
 }
@@ -92,7 +123,10 @@ impl Command {
 fn commands(data: &LibraryData, ops: Ops, ui: MesaUi, focus: Option<&Focus>) -> Vec<Command> {
     let mut out = Vec::new();
     if let Some(focus) = focus {
-        out.extend(pane_commands(focus, ops));
+        let several = data
+            .workspace(ops.mesa)
+            .is_some_and(|w| w.layout.leaves().len() > 1);
+        out.extend(pane_commands(focus, ops, several));
         if let Some(item) = focus.item().filter(|i| data.item(*i).is_some()) {
             out.extend(document_commands(data, item));
         }
@@ -103,7 +137,7 @@ fn commands(data: &LibraryData, ops: Ops, ui: MesaUi, focus: Option<&Focus>) -> 
 
 /// What can be done with the focused pane.
 #[sismo::function("mesa::palette_pane_commands")]
-fn pane_commands(focus: &Focus, ops: Ops) -> Vec<Command> {
+fn pane_commands(focus: &Focus, ops: Ops, several: bool) -> Vec<Command> {
     use freya::icons::lucide;
     let pane = focus.pane;
     let mut out = vec![
@@ -140,6 +174,24 @@ fn pane_commands(focus: &Focus, ops: Ops) -> Vec<Command> {
             },
         ),
     ];
+    if let Some(item) = focus.item() {
+        out.push(Command::new(
+            tr!("mesa-menu-duplicate-view"),
+            None,
+            lucide::copy_plus(),
+            move || crate::space::open_again(TabTarget::Item(item), pane),
+        ));
+    }
+    if several {
+        out.push(Command::new(
+            tr!("mesa-pane-close"),
+            Some("Ctrl Shift W"),
+            lucide::panel_right_close(),
+            move || {
+                ops.close_pane(pane);
+            },
+        ));
+    }
     if let Some(tab) = focus.tab.clone() {
         let index = focus.index;
         out.push(Command::new(
@@ -161,14 +213,6 @@ fn document_commands(data: &LibraryData, item: ItemId) -> Vec<Command> {
     use crate::flows;
     use freya::icons::lucide;
     let mut out = vec![
-        Command::new(
-            tr!("mesa-cmd-open-beside"),
-            None,
-            lucide::columns_2(),
-            move || {
-                flows::open_beside(item);
-            },
-        ),
         Command::new(
             tr!("mesa-cmd-notebook"),
             None,
@@ -240,7 +284,7 @@ fn mesa_commands(ui: MesaUi) -> Vec<Command> {
         Command::new(
             tr!("mesa-document-panel"),
             Some("Ctrl B"),
-            lucide::panel_left(),
+            lucide::list_tree(),
             move || {
                 ui.toggle_panel();
             },
@@ -316,10 +360,12 @@ pub(super) fn open_with(
 ) {
     sismo::marker("screen: palette");
     let commands = commands(&data, ops, ui, focus);
+    let within = focus.and_then(|focus| Within::of(&data, ops, focus));
     ModalController::get().open(
         Modal::new(Palette {
             data,
             commands,
+            within,
             query,
         })
         .manual()
@@ -333,6 +379,7 @@ pub(super) fn open_with(
 struct Palette {
     data: Arc<LibraryData>,
     commands: Vec<Command>,
+    within: Option<Within>,
     /// What is typed when it opens.
     query: String,
 }
@@ -345,21 +392,24 @@ impl Component for Palette {
         let (results, mut highlighted) = use_palette_search(query, &self.data);
         let raw = query.read().clone();
         let (kind_filter, text) = parse(&raw);
-        let found = self.found(
-            kind_filter.as_deref(),
-            &text.trim().to_lowercase(),
-            &results.read(),
-        );
+        let found = self.found(kind_filter.as_deref(), text.trim(), &results.read());
         let all = found.all();
         let count = all.len();
-        let selected = (*highlighted.read()).min(count.saturating_sub(1));
+        // Enter opens the first document; looking inside this one is a
+        // step up, or Ctrl F.
+        let first = usize::from(!found.within.is_empty() && count > 1);
+        let selected = highlighted
+            .read()
+            .unwrap_or(first)
+            .min(count.saturating_sub(1));
+        let within = found.within.first().cloned();
         let mut rows = PaletteRows {
             selected,
             data: &self.data,
             next: 0,
         };
         let mut sections = found.sections(&mut rows, text.trim().is_empty());
-        if sections.is_empty() {
+        if found.is_nothing() {
             sections.push(
                 Text::new(tr!("mesa-palette-no-results", "query" => text.trim()))
                     .role(TextRole::Hint)
@@ -372,16 +422,26 @@ impl Component for Palette {
             .on_global_key_down(move |e: Event<KeyboardEventData>| match &e.key {
                 Key::Named(NamedKey::ArrowDown) => {
                     e.stop_propagation();
-                    highlighted.set((selected + 1).min(count.saturating_sub(1)));
+                    highlighted.set(Some((selected + 1).min(count.saturating_sub(1))));
                 }
                 Key::Named(NamedKey::ArrowUp) => {
                     e.stop_propagation();
-                    highlighted.set(selected.saturating_sub(1));
+                    highlighted.set(Some(selected.saturating_sub(1)));
                 }
                 Key::Named(NamedKey::Enter) => {
                     if let Some(line) = all.get(selected) {
                         e.stop_propagation();
                         line.run(e.modifiers.ctrl() || e.modifiers.meta());
+                    }
+                }
+                Key::Character(c)
+                    if c.eq_ignore_ascii_case("f")
+                        && (e.modifiers.ctrl() || e.modifiers.meta()) =>
+                {
+                    if let Some(line) = &within {
+                        e.stop_propagation();
+                        e.prevent_default();
+                        line.run(false);
                     }
                 }
                 _ => {}
@@ -424,14 +484,14 @@ impl Component for Palette {
 fn use_palette_search(
     query: State<String>,
     data: &Arc<LibraryData>,
-) -> (State<Results>, State<usize>) {
+) -> (State<Results>, State<Option<usize>>) {
     let mut results = use_state(Results::default);
-    let mut highlighted = use_state(|| 0usize);
+    let mut highlighted = use_state(|| None::<usize>);
     let data = Arc::clone(data);
     use_side_effect(move || {
         sismo::scope!("mesa::palette_query");
         let (_, text) = parse(&query.read());
-        highlighted.set(0);
+        highlighted.set(None);
         if text.trim().is_empty() {
             results.set(Results::default());
             return;
@@ -453,15 +513,18 @@ fn use_palette_search(
 
 /// What the palette lists for one query.
 struct Found {
+    within: Vec<Line>,
     commands: Vec<Line>,
     docs: Vec<Line>,
     places: Vec<(String, Vec<Line>)>,
 }
 
 impl Palette {
-    /// Lines for `needle` (lower-cased), only of `kind` when given.
+    /// Lines for `typed`, only of `kind` when given.
     #[sismo::function("mesa::palette_found")]
-    fn found(&self, kind: Option<&str>, needle: &str, current: &Results) -> Found {
+    fn found(&self, kind: Option<&str>, typed: &str, current: &Results) -> Found {
+        let needle = typed.to_lowercase();
+        let needle = needle.as_str();
         let keep_kind = |k: &str| kind.is_none_or(|wanted| wanted == k);
         let docs = if needle.is_empty() {
             let mut recent: Vec<_> = self
@@ -505,7 +568,15 @@ impl Palette {
                 .map(Line::Command)
                 .collect()
         };
+        let within = self
+            .within
+            .clone()
+            .filter(|_| kind.is_none() && !typed.is_empty())
+            .map(|within| Line::Within(within, typed.to_owned()))
+            .into_iter()
+            .collect();
         Found {
+            within,
             commands,
             docs,
             places,
@@ -517,19 +588,28 @@ impl Found {
     /// Every line in the order the arrow keys walk them.
     #[sismo::function("mesa::palette_all")]
     fn all(&self) -> Vec<Line> {
-        self.commands
+        self.within
             .iter()
             .chain(self.docs.iter())
+            .chain(self.commands.iter())
             .chain(self.places.iter().flat_map(|(_, l)| l.iter()))
             .cloned()
             .collect()
     }
 
+    /// Whether nothing was found; looking inside the document in use is
+    /// still offered.
+    fn is_nothing(&self) -> bool {
+        self.docs.is_empty()
+            && self.commands.is_empty()
+            && self.places.iter().all(|(_, lines)| lines.is_empty())
+    }
+
     #[sismo::function("mesa::palette_sections")]
     fn sections(&self, rows: &mut PaletteRows<'_>, idle: bool) -> Vec<Element> {
         let mut sections = Vec::new();
-        if !self.commands.is_empty() {
-            sections.push(rows.section(tr!("mesa-palette-actions"), &self.commands));
+        if !self.within.is_empty() {
+            sections.push(rows.section(tr!("mesa-palette-within"), &self.within));
         }
         if !self.docs.is_empty() {
             let title = if idle {
@@ -538,6 +618,9 @@ impl Found {
                 tr!("mesa-palette-documents")
             };
             sections.push(rows.section(title, &self.docs));
+        }
+        if !self.commands.is_empty() {
+            sections.push(rows.section(tr!("mesa-palette-actions"), &self.commands));
         }
         for (label, lines) in &self.places {
             sections.push(rows.section(label.clone(), lines));
@@ -577,6 +660,19 @@ impl PaletteRows<'_> {
                     None => row,
                 }
             }
+            Line::Within(within, text) => {
+                let row = ListRow::new(tr!(
+                    "mesa-palette-within-row",
+                    "text" => text.clone(),
+                    "name" => within.name.clone(),
+                ))
+                .icon(freya::icons::lucide::text_search());
+                if notin_ui_kit::width_class().is_compact() {
+                    row
+                } else {
+                    row.trailing(Trailing::Element(Kbd::new("Ctrl F").into_element()))
+                }
+            }
             Line::Doc(item) => self.data.item(*item).map_or_else(
                 || ListRow::new(tr!("mesa-palette-document")),
                 |found| {
@@ -594,7 +690,7 @@ impl PaletteRows<'_> {
                 ListRow::new(place.title.clone()).subtitle(if place.snippet.is_empty() {
                     place.doc_name.clone()
                 } else {
-                    format!("{} · {}", place.doc_name, place.snippet)
+                    format!("{}: {}", place.doc_name, place.snippet)
                 })
             }
         };

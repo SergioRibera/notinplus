@@ -55,6 +55,7 @@ impl Component for Panes {
             ops: self.ops,
             focused,
             can_close: all > 1,
+            single,
             // Some do not show; the header steps through them.
             next: hidden
                 .then(|| focused.and_then(|id| layout.next_leaf(id, false)))
@@ -131,6 +132,8 @@ struct Ctx {
     ops: Ops,
     focused: Option<PaneId>,
     can_close: bool,
+    /// One pane at a time: a phone.
+    single: bool,
     /// The pane the header's switcher goes to when some do not show.
     next: Option<PaneId>,
 }
@@ -195,7 +198,7 @@ impl Split {
         self.clamped(ratio)
     }
 
-    fn clamped(&self, ratio: f32) -> f32 {
+    const fn clamped(&self, ratio: f32) -> f32 {
         ratio.max(self.range.0).min(self.range.1)
     }
 }
@@ -351,7 +354,7 @@ impl Component for Leaf {
         let ops = self.ctx.ops;
         let focused = self.ctx.focused == Some(pane);
         // One pane alone needs no telling.
-        let in_use = focused && self.ctx.can_close;
+        let in_use = focused && self.ctx.can_close && !self.ctx.single;
         let index = self.pane.active_tab as usize;
         let active = self.pane.tabs.get(index).cloned();
         let slot = ViewSlot {
@@ -432,14 +435,15 @@ impl Component for Leaf {
                     // itself, so the pane listens to what it comes from.
                     .on_mouse_down(move |_| take())
                     .on_touch_start(move |_| take())
-                    .child(PaneHeader {
+                    // The bar of a phone does what the header does.
+                    .maybe_child((!self.ctx.single).then(|| PaneHeader {
                         data: Arc::clone(&self.ctx.data),
                         pane: self.pane.clone(),
                         ops,
                         focused,
                         can_close: self.ctx.can_close,
                         next: self.ctx.next.filter(|_| focused),
-                    })
+                    }))
                     .maybe_child(active.map(|tab| TabNotice {
                         data: Arc::clone(&self.ctx.data),
                         tab,
@@ -450,7 +454,7 @@ impl Component for Leaf {
                             .height(Size::flex(1.0))
                             .content(Content::Flex)
                             .child(content)
-                            .maybe_child(lands.then(|| DropArea {
+                            .maybe_child(lands.then_some(DropArea {
                                 pane,
                                 ops,
                                 room: self.room,

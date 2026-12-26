@@ -1,7 +1,6 @@
 ## The Bible reader: header actions, chapter bar, book picker, selection bar and cross-references (src/ui/face*, src/ui/bottom_nav.rs).
 
 reader-action-translation = Translation
-reader-action-search = Search the Bible
 reader-loading-chapter = Loading chapter…
 reader-nav-previous-chapter = Previous chapter
 reader-nav-next-chapter = Next chapter

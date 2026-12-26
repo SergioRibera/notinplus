@@ -44,14 +44,11 @@ const FLASH: Duration = Duration::from_secs(3);
 /// The reader's buttons in the pane header.
 pub(crate) fn header_actions() -> Vec<HeaderAction> {
     use freya::icons::lucide;
-    vec![
-        HeaderAction::new(
-            "translation",
-            tr!("reader-action-translation"),
-            lucide::languages(),
-        ),
-        HeaderAction::new("search", tr!("reader-action-search"), lucide::search()),
-    ]
+    vec![HeaderAction::new(
+        "translation",
+        tr!("reader-action-translation"),
+        lucide::languages(),
+    )]
 }
 
 /// The reader of one document; the first-use card until a translation
@@ -544,11 +541,11 @@ impl Component for BibleViewer {
         use_drops(&self.ctx, &reader, gesture);
         let found = search::use_find(&self.ctx, &reader);
         self.ctx.use_header_presses({
-            let (reader, find) = (reader.clone(), self.ctx.clone());
-            move |press| match press.action.as_str() {
-                "translation" => translation::open(&reader, press.at),
-                "search" => find.open_find(),
-                _ => {}
+            let reader = reader.clone();
+            move |press| {
+                if press.action == "translation" {
+                    translation::open(&reader, press.at);
+                }
             }
         });
 

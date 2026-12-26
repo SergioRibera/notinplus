@@ -1,7 +1,6 @@
 ## El lector de la Biblia: acciones del encabezado, barra de capítulos, selector de libros, barra de selección y referencias cruzadas (src/ui/face*, src/ui/bottom_nav.rs).
 
 reader-action-translation = Traducción
-reader-action-search = Buscar en la Biblia
 reader-loading-chapter = Cargando capítulo…
 reader-nav-previous-chapter = Capítulo anterior
 reader-nav-next-chapter = Capítulo siguiente

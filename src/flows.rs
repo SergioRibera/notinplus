@@ -479,6 +479,6 @@ pub fn save_as_mesa(workspace: WorkspaceId) {
 #[sismo::function("flows::open_in_mesa")]
 pub fn open_in_mesa(item: ItemId) {
     pickers::mesa_picker(tr!("flows-pickers-open-in-desk"), None, move |mesa| {
-        crate::space::open(TabTarget::Item(item), OpenHint::Desk(mesa))
+        crate::space::open(TabTarget::Item(item), OpenHint::Desk(mesa));
     });
 }

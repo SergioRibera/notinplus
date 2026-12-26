@@ -15,14 +15,12 @@ mesa-gone-title = This desk no longer exists
 mesa-gone-body = It was deleted on this or another device.
 mesa-go-home = Go home
 
-mesa-bar-search = Search the desk
 mesa-bar-back-home = Back to home
 # $count: people working on this desk's documents right now.
 mesa-bar-people = { $count ->
     [one] { $count } person on the desk
    *[other] { $count } people on the desk
 }
-mesa-document-panel = Document panel
 mesa-more-actions = More actions
 
 mesa-tab-close = Close tab
@@ -54,7 +52,6 @@ mesa-notice-restore = Restore
 mesa-notice-gone = { $name } was deleted forever on another device.
 
 mesa-cmd-draft-here = Draft in this pane
-mesa-cmd-open-beside = Open beside
 mesa-cmd-notebook = { -notebook }
 mesa-cmd-link-with = Link with…
 mesa-cmd-share = Share…
@@ -73,7 +70,6 @@ mesa-palette-recent = Recent
 mesa-palette-documents = Documents
 mesa-palette-document = Document
 
-mesa-panel-sheet-title = Document
 mesa-panel-contents = Contents
 mesa-panel-bookmarks = Bookmarks
 mesa-panel-links = Links
@@ -147,3 +143,19 @@ mesa-drop-top = Open above { $title }
 # $title: document the pane shows.
 mesa-drop-bottom = Open below { $title }
 mesa-missing-remove = Remove from the desk
+mesa-bar-search = Search or do something
+mesa-document-panel = Index
+mesa-panel-sheet-title = Index
+# $count: documents open in the desk.
+mesa-bar-opened = Open: { $count }
+mesa-opened-title = Open
+mesa-opened-another = Open another
+mesa-opened-hint = Swipe a row to close it. It can be undone.
+mesa-opened-none = Nothing is open.
+# $title: document in the tab.
+mesa-tab-closed = Closed “{ $title }”
+mesa-menu-share-desk = Share desk…
+mesa-menu-save-desk = Save as a desk…
+mesa-palette-within = In this document
+# $text: what was typed. $name: the document.
+mesa-palette-within-row = Find “{ $text }” in { $name }

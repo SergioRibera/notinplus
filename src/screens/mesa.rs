@@ -8,6 +8,7 @@ mod here;
 mod menu;
 mod notices;
 mod open;
+mod opened;
 mod palette;
 pub(crate) mod panel;
 pub(crate) mod panes;
@@ -68,6 +69,22 @@ impl Ops {
         }
         state::edit(crate::state::LibraryEdit::CloseTab, async move |lib| {
             lib.close_pane_tab(mesa, pane, index).await
+        });
+    }
+
+    /// Close tab `index` of `pane`, offering it back.
+    #[sismo::function("mesa::close_tab_with_undo")]
+    pub fn close_tab_with_undo(self, pane: PaneId, index: usize) {
+        let mesa = self.mesa;
+        state::edit(crate::state::LibraryEdit::CloseTab, async move |lib| {
+            let closed = lib.take_pane_tab(mesa, pane, index).await?;
+            let title = closed
+                .tabs()
+                .first()
+                .map(|tab| header::TabLook::of(tab, &lib.snapshot()).title)
+                .unwrap_or_default();
+            offer_back(tr!("mesa-tab-closed", "title" => title), closed);
+            Ok(())
         });
     }
 
@@ -191,9 +208,10 @@ impl WrittenDraft {
         let doc = crate::drafts::written(scratch)?;
         // While the canvas is still open, what was just picked is on its
         // board.
-        let brushes = crate::active_boards::get(mount)
-            .map(|board| crate::brushes::BrushSet::of(&crate::canvas::lock(&board)))
-            .unwrap_or_else(|| crate::brushes::on(mount, None));
+        let brushes = crate::active_boards::get(mount).map_or_else(
+            || crate::brushes::on(mount, None),
+            |board| crate::brushes::BrushSet::of(&crate::canvas::lock(&board)),
+        );
         Some(Self { doc, brushes })
     }
 
@@ -253,7 +271,7 @@ pub(crate) fn closed_toast(text: String, tabs: &[PaneTab]) -> Toast {
         return toast;
     }
     toast.action(tr!("mesa-draft-save", "count" => drafts.len()), move |()| {
-        drafts.iter().for_each(WrittenDraft::save)
+        drafts.iter().for_each(WrittenDraft::save);
     })
 }
 

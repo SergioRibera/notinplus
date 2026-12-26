@@ -189,7 +189,7 @@ fn more(data: &LibraryData, item: ItemId, origin: Origin, at: CursorPoint) -> Ac
         ));
     }
     entries.push(entry(tr!("actions-duplicate"), lucide::copy(), move || {
-        flows::duplicate(item)
+        flows::duplicate(item);
     }));
     entries.push(entry(
         tr!("actions-move-to"),

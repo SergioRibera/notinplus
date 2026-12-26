@@ -7,6 +7,7 @@ pub(crate) mod sheet;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use freya::prelude::*;
@@ -21,7 +22,7 @@ use notin_ui_kit::{
     width_class,
 };
 
-use crate::library::{ScratchId, ViewSlot};
+use crate::library::{PaneTab, ScratchId, TabTarget, ViewSlot};
 use crate::plugins::host;
 use crate::ui_mask::use_mask_slot;
 
@@ -50,6 +51,32 @@ pub(crate) fn offered(doc: DocId, pane: Option<PaneKey>) -> bool {
 /// Open the bar over the document.
 pub(crate) fn open(doc: DocId, pane: Option<PaneKey>) {
     host::shell().open_find(doc, pane);
+}
+
+/// Open the bar over the document with `text` in it.
+pub(crate) fn open_with(doc: DocId, pane: Option<PaneKey>, text: String) {
+    *asked_for() = Some(text);
+    open(doc, pane);
+}
+
+/// What the bar being opened starts with.
+fn asked_for() -> MutexGuard<'static, Option<String>> {
+    static ASKED_FOR: Mutex<Option<String>> = Mutex::new(None);
+    ASKED_FOR.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The document a tab of a mesa shows, when it can be searched.
+#[must_use]
+pub(crate) fn in_tab(tab: &PaneTab, slot: ViewSlot) -> Option<(DocId, Option<PaneKey>)> {
+    let (doc, pane) = match tab.target {
+        TabTarget::Item(item) => (
+            crate::plugins::content::doc_id(item),
+            Some(crate::plugins::faces::pane_key(slot)),
+        ),
+        TabTarget::Scratch(id) => (scratch_doc(id), None),
+        TabTarget::Annotation(_) => return None,
+    };
+    offered(doc, pane).then_some((doc, pane))
 }
 
 /// Opens the search over everything with what was typed; whoever has its
@@ -335,9 +362,18 @@ impl Component for FindBar {
             move || line.ask(FindStep::Closed, String::new(), 0)
         });
         let asked = self.asked;
-        use_side_effect(move || {
-            if *asked.read() > 1 {
-                field.request_focus();
+        use_side_effect({
+            let search = search.clone();
+            move || {
+                if *asked.read() > 1 {
+                    field.request_focus();
+                }
+                let text = asked_for().take();
+                if let Some(text) = text {
+                    let mut query = query;
+                    query.set(text.clone());
+                    search.look_soon(text);
+                }
             }
         });
         let everywhere = use_hook(try_consume_context::<Everywhere>);

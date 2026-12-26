@@ -93,40 +93,64 @@ impl PaneHeader {
     /// Buttons the face of `item` adds to this header.
     #[sismo::function("mesa::header_face_actions")]
     fn face_actions(&self, item: ItemId) -> Vec<Element> {
-        let Some(kind) = self.data.item(item).map(|i| i.kind.plugin_id.clone()) else {
+        let slot = ViewSlot {
+            workspace: self.ops.mesa,
+            pane: self.pane.id,
+        };
+        FaceButton::all(&self.data, item, slot)
+            .into_iter()
+            .map(|button| {
+                IconButton::new(button.icon.clone(), button.label.clone())
+                    .size(tokens::size::BUTTON_SM)
+                    .on_press(move |e: Event<PressEventData>| button.press(anchor(&e)))
+                    .into_element()
+            })
+            .collect()
+    }
+}
+
+/// Something the face of a document offers in its pane header.
+#[derive(Clone, Debug)]
+pub(super) struct FaceButton {
+    pub(super) label: String,
+    pub(super) icon: Bytes,
+    kind: String,
+    action: String,
+    item: ItemId,
+    slot: ViewSlot,
+}
+
+impl FaceButton {
+    pub(super) fn all(data: &LibraryData, item: ItemId, slot: ViewSlot) -> Vec<Self> {
+        let Some(kind) = data.item(item).map(|i| i.kind.plugin_id.clone()) else {
             return Vec::new();
         };
         let Some(face) = crate::plugins::catalog().face(&kind) else {
             return Vec::new();
         };
-        let slot = ViewSlot {
-            workspace: self.ops.mesa,
-            pane: self.pane.id,
-        };
         face.header_actions()
             .into_iter()
-            .map(|action| {
-                let kind = kind.clone();
-                let id = action.id.into_owned();
-                IconButton::new(action.icon, action.label)
-                    .size(tokens::size::BUTTON_SM)
-                    .on_press(move |e: Event<PressEventData>| {
-                        let at = anchor(&e);
-                        #[allow(clippy::cast_possible_truncation)] // window coordinates
-                        let at = (at.x as f32, at.y as f32);
-                        crate::plugins::host::shell().press_header(
-                            &kind,
-                            &HeaderPress {
-                                doc: crate::plugins::content::doc_id(item),
-                                pane: Some(crate::plugins::faces::pane_key(slot)),
-                                action: id.clone(),
-                                at,
-                            },
-                        );
-                    })
-                    .into_element()
+            .map(|action| Self {
+                label: action.label.to_string(),
+                icon: action.icon,
+                kind: kind.clone(),
+                action: action.id.into_owned(),
+                item,
+                slot,
             })
             .collect()
+    }
+
+    pub(super) fn press(&self, at: CursorPoint) {
+        crate::plugins::host::shell().press_header(
+            &self.kind,
+            &HeaderPress {
+                doc: crate::plugins::content::doc_id(self.item),
+                pane: Some(crate::plugins::faces::pane_key(self.slot)),
+                action: self.action.clone(),
+                at: at.to_f32().to_tuple(),
+            },
+        );
     }
 }
 

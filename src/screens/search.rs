@@ -312,7 +312,7 @@ impl Rows<'_> {
                 ListRow::new(place.title.clone()).subtitle(if place.snippet.is_empty() {
                     place.doc_name.clone()
                 } else {
-                    format!("{} · {}", place.doc_name, place.snippet)
+                    format!("{}: {}", place.doc_name, place.snippet)
                 })
             }
             Line::Recent(text) => ListRow::new(text.clone()).icon(lucide::history()),

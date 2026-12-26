@@ -119,6 +119,10 @@ impl std::fmt::Debug for ModalDrag {
 /// handful of `Copy` fields), safe to stash inside a `State` for the
 /// controller to read/write.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is an independent switch of the builder"
+)]
 pub struct Modal {
     /// Tells this modal's overlay apart from the others while it leaves.
     id: u64,

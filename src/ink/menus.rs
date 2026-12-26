@@ -12,6 +12,9 @@ use crate::canvas::{Board, glide, lock};
 use crate::library::ItemId;
 use crate::ui_mask::use_mask_slot;
 
+/// "1:1", in the strokes of the other icons.
+const ONE_TO_ONE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l3-2v12M17 8l3-2v12M12 10v.01M12 15v.01"/></svg>"#;
+
 /// What can be done at the world point, shown at the window one.
 #[sismo::function("ink::sheet_menu")]
 pub fn sheet_menu(
@@ -151,7 +154,7 @@ impl Zoom {
             ),
             ActionEntry::Item(
                 Action::closing(tr!("ink-zoom-real"), fit(Fit::Real))
-                    .icon(lucide::search())
+                    .icon(Bytes::from_static(ONE_TO_ONE))
                     .shortcut(ctrl("0")),
             ),
         ];

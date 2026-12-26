@@ -15,14 +15,12 @@ mesa-gone-title = Esta mesa ya no existe
 mesa-gone-body = Se borró en este u otro dispositivo.
 mesa-go-home = Ir al inicio
 
-mesa-bar-search = Buscar en la mesa
 mesa-bar-back-home = Volver al inicio
 # $count: personas trabajando ahora en los documentos de esta mesa.
 mesa-bar-people = { $count ->
     [one] { $count } persona en la mesa
    *[other] { $count } personas en la mesa
 }
-mesa-document-panel = Panel del documento
 mesa-more-actions = Más acciones
 
 mesa-tab-close = Cerrar pestaña
@@ -54,7 +52,6 @@ mesa-notice-restore = Restaurar
 mesa-notice-gone = { $name } se borró para siempre en otro dispositivo.
 
 mesa-cmd-draft-here = Borrador en este panel
-mesa-cmd-open-beside = Abrir al lado
 mesa-cmd-notebook = { -notebook }
 mesa-cmd-link-with = Vincular con…
 mesa-cmd-share = Compartir…
@@ -73,7 +70,6 @@ mesa-palette-recent = Recientes
 mesa-palette-documents = Documentos
 mesa-palette-document = Documento
 
-mesa-panel-sheet-title = Documento
 mesa-panel-contents = Contenido
 mesa-panel-bookmarks = Marcadores
 mesa-panel-links = Vínculos
@@ -147,3 +143,19 @@ mesa-drop-top = Abrir arriba de { $title }
 # $title: documento que muestra el panel.
 mesa-drop-bottom = Abrir abajo de { $title }
 mesa-missing-remove = Quitar de la mesa
+mesa-bar-search = Buscar o hacer algo
+mesa-document-panel = Índice
+mesa-panel-sheet-title = Índice
+# $count: documentos abiertos en la mesa.
+mesa-bar-opened = Abiertos: { $count }
+mesa-opened-title = Abiertos
+mesa-opened-another = Abrir otro
+mesa-opened-hint = Desliza una fila para cerrarla. Se puede deshacer.
+mesa-opened-none = No hay nada abierto.
+# $title: documento de la pestaña.
+mesa-tab-closed = Se cerró «{ $title }»
+mesa-menu-share-desk = Compartir mesa…
+mesa-menu-save-desk = Guardar como mesa…
+mesa-palette-within = En este documento
+# $text: lo que se escribió. $name: el documento.
+mesa-palette-within-row = Buscar «{ $text }» en { $name }

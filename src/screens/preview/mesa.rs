@@ -55,6 +55,17 @@ fn dragging_a_tab_shows_its_card_and_where_it_lands() {
 }
 
 #[test]
+fn a_finger_drags_a_tab_out_of_its_strip() {
+    let mut runner = runner(DESKTOP);
+    runner.press_touch((290.0, 76.0));
+    for step in 1..370 {
+        runner.move_touch((290.0, f64::from(step).mul_add(2.0, 76.0)));
+    }
+    settle(&mut runner);
+    runner.render_to_file(out("mesa-drag-finger"));
+}
+
+#[test]
 fn the_menu_of_a_tab_renders() {
     let mut runner = runner(DESKTOP);
     runner.click_cursor((767.0, 76.0));
@@ -70,4 +81,38 @@ fn panes_give_way_in_a_smaller_window() {
     ] {
         runner(size).render_to_file(out(name));
     }
+}
+
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+#[test]
+fn a_phone_has_one_row_and_the_rest_in_sheets() {
+    let mut runner = runner(PHONE);
+    runner.render_to_file(out("mesa-phone"));
+    for (name, at) in [("opened", (330.0, 26.0)), ("menu", (366.0, 26.0))] {
+        let mut runner = self::runner(PHONE);
+        runner.click_cursor(at);
+        settle(&mut runner);
+        runner.render_to_file(out(&format!("mesa-phone-{name}")));
+        if name == "opened" {
+            runner.press_touch((280.0, 658.0));
+            for step in 1..70 {
+                runner.move_touch((f64::from(step).mul_add(-2.0, 280.0), 658.0));
+            }
+            runner.render_to_file(out("mesa-phone-swipe"));
+        }
+    }
+}
+
+#[test]
+fn what_is_typed_can_be_found_in_the_document_in_use() {
+    let mut runner = runner(DESKTOP);
+    runner.click_cursor((1150.0, 26.0));
+    settle(&mut runner);
+    runner.render_to_file(out("mesa-palette"));
+    runner.write_text("efesios");
+    settle(&mut runner);
+    std::thread::sleep(Duration::from_millis(400));
+    settle(&mut runner);
+    runner.render_to_file(out("mesa-palette-typed"));
 }

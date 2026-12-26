@@ -8,11 +8,11 @@ use notin_i18n::tr;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{Action, ActionEntry, ModalController, Sheet, TapExt, Text, TextRole, tokens};
 
-use super::Ops;
-use super::header::TabLook;
+use super::header::{FaceButton, TabLook};
+use super::{MesaUi, Ops};
 use crate::actions;
 use crate::library::{
-    LibraryData, PaneId, PaneLayout, PaneTab, SplitOrientation, TabTarget, ViewSlot,
+    ItemId, LibraryData, PaneId, PaneLayout, PaneTab, SplitOrientation, ViewSlot,
 };
 use crate::space::Spot;
 
@@ -84,22 +84,93 @@ impl TabMenu {
             workspace: self.ops.mesa,
             pane: self.pane,
         };
-        let (doc, pane) = match tab.target {
-            TabTarget::Item(item) => (
-                crate::plugins::content::doc_id(item),
-                Some(crate::plugins::faces::pane_key(slot)),
-            ),
-            TabTarget::Scratch(id) => (crate::find::scratch_doc(id), None),
-            TabTarget::Annotation(_) => return None,
-        };
-        crate::find::offered(doc, pane).then(|| {
+        crate::find::in_tab(tab, slot).map(|(doc, pane)| {
             entry(
                 tr!("find-bar-open"),
                 freya::icons::lucide::text_search(),
-                Some("Ctrl F"),
+                (!crate::space::room::single()).then_some("Ctrl F"),
                 move || crate::find::open(doc, pane),
             )
         })
+    }
+
+    /// Everything a phone does with what it shows: its one bar has the
+    /// room for this menu alone.
+    #[sismo::function("mesa::phone_menu")]
+    pub(super) fn show_on_phone(self, data: &Arc<LibraryData>, ui: MesaUi, at: CursorPoint) {
+        use freya::icons::lucide;
+        let ops = self.ops;
+        let mut entries = Vec::new();
+        let tab = self.tab(data);
+        let item = tab
+            .as_ref()
+            .and_then(|(_, tab)| tab.item())
+            .filter(|item| data.item(*item).is_some_and(|i| i.trashed.is_none()));
+        if let Some((_, tab)) = &tab {
+            entries.extend(self.find(tab));
+        }
+        if let Some(item) = item {
+            entries.push(entry(
+                tr!("mesa-document-panel"),
+                lucide::list_tree(),
+                None,
+                move || ui.toggle_panel(),
+            ));
+            entries.extend(self.face_entries(data, item, at));
+            entries.extend(actions::for_open_item(data, item, at));
+        }
+        if !entries.is_empty() {
+            entries.push(ActionEntry::Divider);
+        }
+        let mesa = ops.mesa;
+        entries.push(if data.workspace(mesa).is_some_and(|w| w.named) {
+            entry(
+                tr!("mesa-menu-share-desk"),
+                lucide::share_2(),
+                None,
+                move || crate::flows::share_mesa(mesa),
+            )
+        } else {
+            entry(
+                tr!("mesa-menu-save-desk"),
+                lucide::bookmark_plus(),
+                None,
+                move || crate::flows::save_as_mesa(mesa),
+            )
+        });
+        if let Some((index, _)) = tab {
+            let pane = self.pane;
+            entries.push(entry(
+                tr!("mesa-menu-move-desk"),
+                lucide::layout_grid(),
+                None,
+                move || ops.ask_move_to_mesa(pane, index),
+            ));
+            entries.push(entry(tr!("common-close"), lucide::x(), None, move || {
+                ops.close_tab_with_undo(pane, index);
+            }));
+        }
+        if let Some(item) = item {
+            entries.push(ActionEntry::Divider);
+            entries.push(actions::trash(item));
+        }
+        actions::show(entries, at);
+    }
+
+    /// The buttons the face puts in a pane header, which a phone has not.
+    fn face_entries(self, data: &LibraryData, item: ItemId, at: CursorPoint) -> Vec<ActionEntry> {
+        let slot = ViewSlot {
+            workspace: self.ops.mesa,
+            pane: self.pane,
+        };
+        FaceButton::all(data, item, slot)
+            .into_iter()
+            .map(|button| {
+                entry(button.label.clone(), button.icon.clone(), None, move || {
+                    button.press(at);
+                })
+            })
+            .collect()
     }
 
     fn tab_entries(self, data: &Arc<LibraryData>, index: usize, tab: &PaneTab) -> Vec<ActionEntry> {
@@ -229,10 +300,10 @@ impl PaneMap {
         match layout {
             PaneLayout::Leaf(pane) => {
                 let here = pane.id == self.pane;
-                let shown = pane
-                    .shown()
-                    .map(|tab| TabLook::of(tab, &self.data).title)
-                    .unwrap_or_else(|| tr!("mesa-pane-empty-title"));
+                let shown = pane.shown().map_or_else(
+                    || tr!("mesa-pane-empty-title"),
+                    |tab| TabLook::of(tab, &self.data).title,
+                );
                 let (ops, from, index, to) = (self.ops, self.pane, self.index, pane.id);
                 rect()
                     .width(Size::fill())

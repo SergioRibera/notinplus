@@ -310,6 +310,10 @@ impl Library {
     #[sismo::function]
     pub async fn bring_tabs(&mut self, from: WorkspaceId) -> Result<WorkspaceId> {
         let missing = || LibraryError::NotFound(NotFoundKind::Workspace(from));
+        #[expect(
+            clippy::needless_collect,
+            reason = "the library is borrowed again before they are walked"
+        )]
         let incoming: Vec<PaneTab> = self
             .data
             .workspace(from)
@@ -1377,6 +1381,32 @@ impl Library {
         };
         self.persist_workspaces()?;
         Ok(closed)
+    }
+
+    /// Close tab `index` of `pane` and tell what went, to put it back.
+    ///
+    /// # Errors
+    /// [`LibraryError::NotFound`] when the mesa, the pane or the tab is
+    /// unknown.
+    pub async fn take_pane_tab(
+        &mut self,
+        workspace: WorkspaceId,
+        pane: PaneId,
+        index: usize,
+    ) -> Result<ClosedPane> {
+        let layout = |data: &LibraryData| {
+            data.workspace(workspace)
+                .map(|w| w.layout.clone())
+                .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))
+        };
+        let before = layout(&self.data)?;
+        self.close_pane_tab(workspace, pane, index).await?;
+        Ok(ClosedPane {
+            workspace,
+            pane,
+            before,
+            after: layout(&self.data)?,
+        })
     }
 
     /// Close every tab of `pane` but the one at `keep`.
