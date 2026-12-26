@@ -796,6 +796,8 @@ impl Component for TextBlock {
             if read_only {
                 if let Some(url) = link {
                     event.stop_propagation();
+                    // The tap is the link's alone.
+                    event.prevent_default();
                     shared_for_press.on_link.call(&url);
                 }
                 return;
