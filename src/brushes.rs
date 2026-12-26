@@ -213,6 +213,15 @@ impl BrushSet {
         }
     }
 
+    /// The tip of the highlighter.
+    fn tip(&self) -> HighlighterTip {
+        self.bevel
+            .filter(|angle| angle.is_finite())
+            .map_or(HighlighterTip::Round, |angle_deg| HighlighterTip::Bevel {
+                angle_deg,
+            })
+    }
+
     /// Set the tools of `board` this way, the writing brush in hand.
     pub(crate) fn take_up(&self, board: &mut Board) {
         board.set_size_scales(
@@ -235,12 +244,7 @@ impl BrushSet {
         board.set_brush_config(
             BrushKind::Highlighter,
             BrushConfig::Highlighter {
-                tip: self
-                    .bevel
-                    .filter(|angle| angle.is_finite())
-                    .map_or(HighlighterTip::Round, |angle_deg| HighlighterTip::Bevel {
-                        angle_deg,
-                    }),
+                tip: self.tip(),
                 straight: self.straight,
             },
         );
@@ -473,6 +477,19 @@ pub(crate) fn on(mount: CanvasMount, created_at: Option<u64>) -> BrushSet {
             defaults()
         }
     })
+}
+
+/// The tip the highlights of `item` are drawn with away from its board. A
+/// document that never had its brushes changed has a round one.
+#[must_use]
+#[sismo::function("brushes::tip_on")]
+pub(crate) fn tip_on(item: ItemId) -> HighlighterTip {
+    crate::deferred::run_now(&waiting(item));
+    own(CanvasMount::Item {
+        id: item,
+        slot: None,
+    })
+    .map_or(HighlighterTip::Round, |set| set.tip())
 }
 
 /// Whether a document made at `created_at` was drawn on with the brushes

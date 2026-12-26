@@ -80,10 +80,10 @@ pub fn paint_paper(canvas: &Canvas, paper: Paper, area: (f32, f32, f32, f32)) {
 /// Draw `doc` in world units under the canvas's current transform. Images
 /// come from `item`'s `assets/` folder; one that cannot be read is skipped.
 /// Text boxes that follow the theme are dark on light `paper` (RGBA) and
-/// light on dark.
+/// light on dark. Highlights have the tip `item` is highlighted with.
 #[sismo::function("flatten::paint")]
 pub fn paint(canvas: &Canvas, doc: &Doc, item: ItemId, paper: [u8; 4]) {
-    let registry = BrushRegistry::default();
+    let registry = BrushRegistry::highlighting_with(crate::brushes::tip_on(item));
     for layer in doc.layers.iter().filter(|l| l.visible) {
         let opacity = layer.opacity.clamp(0.0, 1.0);
         // Images under the ink of their layer, as the board paints them.

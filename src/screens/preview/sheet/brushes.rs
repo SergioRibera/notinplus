@@ -173,3 +173,95 @@ fn new_documents_start_with_the_brushes_of_settings() {
         crate::brushes::set_defaults(BrushSet::default());
     }
 }
+
+/// Whether there is ink at each of `spots` when `doc`, the canvas `item`,
+/// is drawn away from its board.
+fn painted_at(doc: &crate::doc::Doc, item: ItemId, spots: &[(i32, i32)]) -> Vec<bool> {
+    use freya_engine::prelude::{SkColor, raster_n32_premul};
+    let mut surface = raster_n32_premul((300, 300)).expect("a surface");
+    surface.canvas().clear(SkColor::WHITE);
+    crate::flatten::paint(surface.canvas(), doc, item, [255; 4]);
+    let image = surface.image_snapshot();
+    let pixels = image.peek_pixels().expect("pixels in memory");
+    spots
+        .iter()
+        .map(|at| pixels.get_color(*at) != SkColor::WHITE)
+        .collect()
+}
+
+#[test]
+fn straight_highlights_are_as_wide_at_every_angle_also_when_exported() {
+    use crate::brush::{BrushConfig, HighlighterTip};
+    let item = ItemId::new_v4();
+    let (mut runner, board) = opened(item);
+    let mount = MOUNT.get().expect("mounted");
+    let point = |x: f32, y: f32| InkPoint::new(x, y, 128, 0, 8_000);
+    {
+        let mut board = lock(&board);
+        board.set_brush_config(
+            BrushKind::Highlighter,
+            BrushConfig::Highlighter {
+                tip: HighlighterTip::Bevel { angle_deg: 30.0 },
+                straight: true,
+            },
+        );
+        board.choose_preset(BrushPreset::highlighter());
+        for (center, from, to) in [((330.0, 400.0), 60.0, 250.0), ((760.0, 250.0), 60.0, 72.0)] {
+            for step in 0..24u16 {
+                let (sin, cos) = (f32::from(step) * 15.0).to_radians().sin_cos();
+                let at = |r: f32| point(cos.mul_add(r, center.0), sin.mul_add(r, center.1));
+                // Every other one from the outside in.
+                let (a, b) = if step % 2 == 0 {
+                    (from, to)
+                } else {
+                    (to, from)
+                };
+                board.begin(at(a));
+                board.extend(at(b));
+                board.end();
+            }
+        }
+        board.set_highlights_straight(false);
+        board.begin(point(660.0, 500.0));
+        for step in 1..=60u16 {
+            let along = f32::from(step) / 60.0;
+            let y = (along * 12.0).sin().mul_add(60.0, 500.0);
+            board.extend(point(along.mul_add(300.0, 660.0), y));
+        }
+        board.end();
+        board.set_highlights_straight(true);
+        // The one still under the pen.
+        board.begin(point(660.0, 640.0));
+        board.extend(point(960.0, 700.0));
+    }
+    settle(&mut runner);
+    runner.render_to_file(out("canvas-highlighter-angles"));
+    lock(&board).end();
+    let set = tools(&board);
+    crate::brushes::keep(mount, set);
+    let doc = lock(&board).doc().clone();
+    let cover = crate::thumbnail::canvas(&doc, item, [255; 4]).expect("a cover");
+    std::fs::write(out("canvas-highlighter-angles-cover"), cover).expect("written");
+
+    let mut alone = Board::default();
+    alone.set_highlights_straight(true);
+    alone.set_current_preset(BrushPreset::highlighter());
+    alone.begin(point(100.0, 100.0));
+    alone.extend(point(200.0, 100.0));
+    alone.end();
+    // The middle of the line up to its edges, then what the slant leaves
+    // out of one corner and adds to the other.
+    let spots = [
+        (150, 93),
+        (150, 106),
+        (150, 90),
+        (150, 109),
+        (103, 93),
+        (197, 93),
+    ];
+    let there = painted_at(alone.doc(), item, &spots);
+    assert_eq!(there[..4], [true, true, false, false]);
+    assert_ne!(there[4], there[5], "slanted ends");
+    let round = painted_at(alone.doc(), ItemId::new_v4(), &[(150, 93), (150, 106)]);
+    assert_eq!(round, [true, true], "as wide with a round tip");
+}

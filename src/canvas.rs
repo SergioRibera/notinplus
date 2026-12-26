@@ -1258,6 +1258,13 @@ impl Board {
                 active.shape = mode.figure(a, b);
             }
         } else {
+            // Two points are a straight line: a hand never leaves just two.
+            if let (BrushKind::Highlighter, [first]) =
+                (self.current_preset.kind, active.points.as_slice())
+            {
+                let between = interp(first, &point, 0.5);
+                active.points.push(between);
+            }
             active.points.push(point);
         }
         self.emit_live_ink(false);
@@ -2113,13 +2120,29 @@ impl Board {
         let originals = std::mem::take(&mut session.originals);
         for (layer_id, original) in originals {
             sismo::scope!("canvas::erase_split_stroke");
+            let highlights = self
+                .doc
+                .preset(original.brush)
+                .is_some_and(|preset| preset.kind == BrushKind::Highlighter);
             // A beautified stroke or figure is cut where it is shown; the
             // pieces keep that shape as plain ink.
             let fragments: Vec<_> = original
                 .display()
                 .iter()
                 .flat_map(|line| {
-                    cumulative_split(line, original.cap_start, original.cap_end, &circles)
+                    let mut left =
+                        cumulative_split(line, original.cap_start, original.cap_end, &circles);
+                    // What is left of a line drawn by hand is not a
+                    // straight one.
+                    if line.len() > 2 && highlights {
+                        for piece in &mut left {
+                            if let [a, b] = piece.points.as_slice() {
+                                let between = interp(a, b, 0.5);
+                                piece.points.insert(1, between);
+                            }
+                        }
+                    }
+                    left
                 })
                 .collect();
             self.apply_op(DocOp::RemoveStroke { id: original.id });
@@ -3735,6 +3758,41 @@ mod tests {
         assert_eq!(stroke_count(b.doc()), 1);
         let restored = b.doc().layers[0].strokes[0].points.clone();
         assert_eq!(restored, doc_before.layers[0].strokes[0].points);
+    }
+
+    fn points_of(b: &Board) -> Vec<usize> {
+        b.doc().strokes().map(|s| s.points.len()).collect()
+    }
+
+    #[test]
+    fn only_a_straight_highlight_has_two_points() {
+        let mut b = Board::default();
+        b.set_current_preset(BrushPreset::highlighter());
+        b.begin(pt(0.0, 0.0));
+        b.extend(pt(100.0, 0.0));
+        assert_eq!(b.active.as_ref().map(|s| s.points.len()), Some(3));
+        b.end();
+        assert_eq!(points_of(&b), [3], "a flick of the hand");
+
+        b.set_current_preset(BrushPreset::eraser());
+        b.begin(pt(25.0, 0.0));
+        b.end();
+        let pieces = points_of(&b);
+        assert_eq!(pieces.len(), 2);
+        assert!(pieces.iter().all(|n| *n > 2), "{pieces:?}");
+
+        let mut b = Board::default();
+        b.set_highlights_straight(true);
+        b.set_current_preset(BrushPreset::highlighter());
+        b.begin(pt(0.0, 0.0));
+        b.extend(pt(40.0, 3.0));
+        b.extend(pt(100.0, 0.0));
+        b.end();
+        b.set_current_preset(BrushPreset::eraser());
+        b.begin(pt(25.0, 0.0));
+        b.extend(pt(75.0, 0.0));
+        b.end();
+        assert_eq!(points_of(&b), [2, 2, 2], "cut, it is still straight");
     }
 
     #[test]

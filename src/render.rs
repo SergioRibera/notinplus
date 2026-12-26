@@ -268,6 +268,9 @@ impl Default for HighlighterState {
 /// path (for [`HighlighterTip::Round`]) and a fixed-angle offset
 /// polygon (for [`HighlighterTip::Bevel`]).
 ///
+/// A straight line, one of two points, turns the tip along instead: it is
+/// as wide as the brush in every direction, with slanted ends.
+///
 /// Angle is expressed in degrees, measured counter-clockwise from the
 /// positive x-axis, and interpreted as the direction of the "height"
 /// vector of the flat tip (perpendicular to the tip's flat edge).
@@ -306,9 +309,29 @@ impl BrushRenderer for HighlighterBrush {
     }
 }
 
-/// Constant-width stripe swept along the polyline, offset perpendicular
-/// to the fixed bevel-tip axis (not the local tangent). Zero caps —
-/// bevel tips terminate flat by construction.
+/// How far the ends of a straight bevel line lean, as the tangent of the
+/// angle (30 degrees).
+const BEVEL_LEAN: f32 = 0.577;
+
+/// Half of the slanted end of a straight bevel line from `a` to `b`: half
+/// the width across the line, and some of it along the line. It turns with
+/// the line, and drawing from `b` to `a` gives the same outline. `None`
+/// when the line goes nowhere.
+fn straight_tip(a: &InkPoint, b: &InkPoint, half: f32) -> Option<(f32, f32)> {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length = dx.hypot(dy);
+    if !length.is_finite() || length <= f32::EPSILON {
+        return None;
+    }
+    let (dx, dy) = (dx / length, dy / length);
+    // Leaning more than this, a short line would be thinner than the brush.
+    let lean = (half * BEVEL_LEAN).min(0.5 * length);
+    Some((dx.mul_add(lean, -dy * half), dy.mul_add(lean, dx * half)))
+}
+
+/// Stripe swept along the polyline by a tip that keeps its angle, so its
+/// width depends on where the hand goes; a straight line is as wide as the
+/// brush whatever its direction. No caps: a bevel tip ends flat.
 #[sismo::function("render::bevel_path")]
 fn build_bevel_path(preset: &BrushPreset, stroke: &Stroke, angle_deg: f32) -> Path {
     let mut builder = PathBuilder::new();
@@ -320,10 +343,15 @@ fn build_bevel_path(preset: &BrushPreset, stroke: &Stroke, angle_deg: f32) -> Pa
     if half <= 0.0 {
         return builder.detach();
     }
-    let angle_rad = angle_deg.to_radians();
-    let (sin_a, cos_a) = angle_rad.sin_cos();
-    let nx = cos_a * half;
-    let ny = sin_a * half;
+    let (nx, ny) = if let [a, b] = points.as_slice() {
+        let Some(tip) = straight_tip(a, b, half) else {
+            return builder.detach();
+        };
+        tip
+    } else {
+        let (sin_a, cos_a) = angle_deg.to_radians().sin_cos();
+        (cos_a * half, sin_a * half)
+    };
     // Top edge forward.
     builder.move_to((points[0].x + nx, points[0].y + ny));
     for p in &points[1..] {
@@ -408,6 +436,18 @@ impl BrushRegistry {
             fallback: ribbon,
             caps: CapRegistry::new(),
         }
+    }
+
+    /// The registry that draws highlights with `tip`.
+    #[must_use]
+    pub fn highlighting_with(tip: HighlighterTip) -> Self {
+        let mut registry = Self::default();
+        let state = Arc::new(HighlighterState::new(tip));
+        registry.set_brush(
+            BrushKind::Highlighter,
+            Arc::new(HighlighterBrush::new(state)),
+        );
+        registry
     }
 
     pub fn set_brush(&mut self, kind: BrushKind, renderer: Arc<dyn BrushRenderer>) {
@@ -747,4 +787,104 @@ fn subdivision_count(a: (f32, f32), b: (f32, f32)) -> usize {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let raw = (d / 6.0).ceil() as usize;
     raw.clamp(6, 12)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brush::BrushId;
+    use crate::ids::StrokeId;
+
+    fn highlight(points: &[(f32, f32)]) -> Path {
+        let mut stroke = Stroke::new(
+            StrokeId::default(),
+            BrushId::default(),
+            [255, 220, 60, 90],
+            InkPoint::new(points[0].0, points[0].1, 128, 0, 0),
+        );
+        for &(x, y) in &points[1..] {
+            stroke.points.push(InkPoint::new(x, y, 128, 0, 0));
+        }
+        BrushRegistry::highlighting_with(HighlighterTip::Bevel { angle_deg: 30.0 })
+            .stroke_path(&BrushPreset::highlighter(), &stroke)
+    }
+
+    /// How thick `path` is at `(x, y)`, across the direction `(dx, dy)`.
+    fn thickness(path: &Path, (x, y): (f32, f32), (dx, dy): (f32, f32)) -> f32 {
+        const STEP: f32 = 0.02;
+        let inside = (-2_000i16..=2_000)
+            .filter(|i| {
+                let off = f32::from(*i) * STEP;
+                path.contains((dy.mul_add(-off, x), dx.mul_add(off, y)))
+            })
+            .count();
+        #[expect(clippy::cast_precision_loss, reason = "a few thousand")]
+        let inside = inside as f32;
+        inside * STEP
+    }
+
+    fn width() -> f32 {
+        BrushPreset::highlighter().width(0.5, 0.0)
+    }
+
+    #[test]
+    fn a_straight_bevel_line_is_as_wide_as_the_brush_in_every_direction() {
+        for length in [1.0, 4.0, 9.0, 200.0] {
+            for degrees in (0..360u16).step_by(5) {
+                let (dy, dx) = f32::from(degrees).to_radians().sin_cos();
+                let end = (dx.mul_add(length, 50.0), dy.mul_add(length, 50.0));
+                let path = highlight(&[(50.0, 50.0), end]);
+                let middle = (
+                    dx.mul_add(length / 2.0, 50.0),
+                    dy.mul_add(length / 2.0, 50.0),
+                );
+                let thick = thickness(&path, middle, (dx, dy));
+                assert!(
+                    (thick - width()).abs() < 0.1,
+                    "{length} long at {degrees}: {thick}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_straight_bevel_line_looks_the_same_drawn_either_way() {
+        for degrees in (0..180u16).step_by(15) {
+            let (dy, dx) = f32::from(degrees).to_radians().sin_cos();
+            let end = (dx * 120.0, dy * 120.0);
+            let (there, back) = (highlight(&[(0.0, 0.0), end]), highlight(&[end, (0.0, 0.0)]));
+            for x in (-160..=160i16).step_by(3) {
+                for y in (-160..=160i16).step_by(3) {
+                    let at = (f32::from(x) + 0.37, f32::from(y) + 0.21);
+                    assert_eq!(there.contains(at), back.contains(at), "{degrees} {at:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_straight_bevel_line_has_slanted_ends() {
+        let path = highlight(&[(0.0, 0.0), (100.0, 0.0)]);
+        let half = width() / 2.0;
+        let bounds = path.bounds();
+        assert!(half.mul_add(BEVEL_LEAN, bounds.left()).abs() < 0.01);
+        assert!(!path.contains((-2.0, half - 0.5)));
+        assert!(path.contains((-2.0, 0.5 - half)));
+    }
+
+    #[test]
+    fn a_line_that_goes_nowhere_paints_nothing() {
+        assert!(highlight(&[(5.0, 5.0), (5.0, 5.0)]).is_empty());
+        assert!(highlight(&[(5.0, 5.0)]).is_empty());
+    }
+
+    #[test]
+    fn a_freehand_bevel_stroke_keeps_the_angle_of_the_tip() {
+        let (dy, dx) = 30.0f32.to_radians().sin_cos();
+        let along = highlight(&[(0.0, 0.0), (dx * 50.0, dy * 50.0), (dx * 100.0, dy * 100.0)]);
+        assert!(thickness(&along, (dx * 50.0, dy * 50.0), (dx, dy)) < 0.1);
+        let across = highlight(&[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)]);
+        let thick = thickness(&across, (50.0, 0.0), (1.0, 0.0));
+        assert!((thick - width() / 2.0).abs() < 0.1, "{thick}");
+    }
 }
