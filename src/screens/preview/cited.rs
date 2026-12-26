@@ -28,6 +28,38 @@ mod visit;
 const DESKTOP: (f32, f32) = (900.0, 760.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 
+/// The only translation these tests have: a verse is cited from the first
+/// one there is, so two of them would step on each other.
+const BIBLE: &str = "spa_prueba";
+
+const SCRIPTURE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<osis><osisText osisIDWork="Test">
+<div type="book" osisID="Mark"><chapter osisID="Mark.1">
+<verse osisID="Mark.1.1">Principio del zurrapastro.</verse>
+</chapter></div>
+<div type="book" osisID="Luke"><chapter osisID="Luke.1">
+<verse osisID="Luke.1.1">Puesto que ya muchos.</verse>
+<verse osisID="Luke.1.2">El zurrapastro zurrapastro zurrapastro.</verse>
+</chapter><chapter osisID="Luke.2">
+<verse osisID="Luke.2.1">Aconteció sin zurrapastro.</verse>
+</chapter></div>
+<div type="book" osisID="EPH"><chapter osisID="EPH.6">
+<verse osisID="EPH.6.1">Hijos, obedeced en el Señor a vuestros padres, porque esto es justo.</verse>
+<verse osisID="EPH.6.2">Honra a tu padre y a tu madre.</verse>
+</chapter></div>
+</osisText></osis>"#;
+
+/// The scratch database with [`BIBLE`] in it.
+fn scripture() -> notin_bible::Db {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let db = notin_bible::Db::open_default().expect("the scratch database");
+    ONCE.call_once(|| {
+        notin_bible::import::osis::import_osis_xml(&db, BIBLE, SCRIPTURE.as_bytes())
+            .expect("imported");
+    });
+    db
+}
+
 /// The canvas every test cites, and its places.
 #[derive(Clone, Copy)]
 struct Cited {
@@ -174,6 +206,22 @@ impl Component for Page {
 fn library() -> LibraryData {
     let handle = scratch::enter();
     pollster::block_on(handle.lock()).snapshot()
+}
+
+/// The library, for a test with a window open on this thread. A task of
+/// that window may be next in line for it: only waiting would leave it with
+/// what nobody runs any more, and everybody else behind it for good.
+fn library_beside(
+    runner: &mut TestingRunner,
+) -> async_lock::MutexGuardArc<crate::library::Library> {
+    let mut held = std::pin::pin!(scratch::enter().lock_arc());
+    let mut look = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(library) = held.as_mut().poll(&mut look) {
+            return library;
+        }
+        runner.poll_n(Duration::from_millis(2), 1);
+    }
 }
 
 struct Note {
@@ -454,8 +502,7 @@ fn a_new_name_reaches_the_note_that_is_open() {
     assert!(note.at("Entra la turbina").is_some());
 
     // As when another device renames it.
-    let handle = scratch::enter();
-    let mut lib = pollster::block_on(handle.lock());
+    let mut lib = library_beside(&mut note.runner);
     let doc = pollster::block_on(lib.load_doc(c.canvas)).expect("the canvas");
     let mut board = Board::default();
     board.replace_doc(doc);

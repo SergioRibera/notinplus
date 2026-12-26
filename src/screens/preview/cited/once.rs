@@ -4,7 +4,6 @@
 use std::sync::{Arc, OnceLock};
 
 use freya::prelude::*;
-use notin_bible::Db;
 use notin_i18n::tr;
 use notin_plugin::DocMeta;
 use notin_plugin::bookmark::SourceRef;
@@ -17,12 +16,6 @@ use crate::library::{BackgroundStyle, DocKind, ItemId, ROOT_FOLDER, scratch};
 use crate::references;
 
 const TABLET: (f32, f32) = (820.0, 1180.0);
-
-const EPHESIANS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<osis><osisText osisIDWork="Test"><div type="book" osisID="EPH"><chapter osisID="EPH.6">
-<verse osisID="EPH.6.1">Hijos, obedeced en el Señor a vuestros padres, porque esto es justo.</verse>
-<verse osisID="EPH.6.2">Honra a tu padre y a tu madre.</verse>
-</chapter></div></osisText></osis>"#;
 
 const NOTE: &str = "Intro.\n\n## Xerotermia\n\nCeden el calor al agua.\n";
 
@@ -105,10 +98,7 @@ fn sources() -> [ItemId; 2] {
         crate::plugins::catalog::catalog_mut()
             .add(Arc::new(RecipesPlugin), Origin::Builtin)
             .expect("registered");
-        let db = Db::open_default().expect("the scratch database");
-        notin_bible::import::osis::import_osis_xml(&db, "spa_prueba", EPHESIANS.as_bytes())
-            .expect("imported");
-
+        super::scripture();
         let handle = scratch::enter();
         let mut lib = pollster::block_on(handle.lock());
         let mut made = |kind: &str, name: &str| {
@@ -122,12 +112,12 @@ fn sources() -> [ItemId; 2] {
             ))
             .expect("created")
         };
-        let note = made(notin_notes::kind::KIND, "Termodinámica");
+        let note = made(notin_notes::kind::KIND, "Termoxilia");
         let pdf = made(crate::plugins::builtin::pdf::KIND, "Manual Xilotec");
         drop(lib);
         let meta = DocMeta {
             id: notin_plugin::DocId(note.0),
-            name: "Termodinámica",
+            name: "Termoxilia",
             updated_at: 0,
             tint: None,
             paper: notin_plugin::create::Paper::default(),
@@ -197,7 +187,7 @@ fn every_kind_is_listed_once_and_asks_how() {
     let page = [copy, reference, picture];
     // What is typed, what is listed, the ways it has, and what it holds.
     let cases = [
-        ("xerot", "Termodinámica › Xerotermia", &text[..], "calor"),
+        ("xerot", "Termoxilia › Xerotermia", &text[..], "calor"),
         ("eph 6:1", "EPH 6:1", &text[..], "obedeced"),
         ("chipa", "Chipá asada", &text[..], "leche"),
         ("xilotecnio", "p. 1", &page[..], "Purgar"),
@@ -247,7 +237,7 @@ fn a_document_comes_once_and_its_link_stays_the_same() {
     let [item, pdf] = sources();
     let [live, reference, copy, _] = all_ways();
     let mut note = Note::new(DESKTOP, "");
-    note.cite("termodin", "Termodinámica");
+    note.cite("termoxil", "Termoxilia");
     note.named(NamedKey::Enter);
     note.asked(&[live, reference, copy]);
     note.named(NamedKey::ArrowDown);
@@ -265,7 +255,7 @@ fn a_document_comes_once_and_its_link_stays_the_same() {
     };
     assert_eq!(
         note.text().trim(),
-        whole(notin_notes::kind::KIND, item, "Termodinámica")
+        whole(notin_notes::kind::KIND, item, "Termoxilia")
     );
 
     // A whole PDF has only its link: nothing to ask.

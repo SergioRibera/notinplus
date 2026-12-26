@@ -23,7 +23,7 @@ const LEFT_AT: Viewport = Viewport {
 /// A note and an empty pane beside it, on the real screens.
 pub(super) struct Desk {
     pub(super) runner: TestingRunner,
-    mesa: WorkspaceId,
+    pub(super) mesa: WorkspaceId,
     pub(super) note: PaneId,
     pub(super) beside: PaneId,
     _alone: MutexGuard<'static, ()>,
@@ -229,8 +229,7 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
-        let handle = scratch::enter();
-        let mut lib = pollster::block_on(handle.lock());
+        let mut lib = library_beside(&mut self.runner);
         pollster::block_on(lib.set_active_workspace(None)).ok();
     }
 }
@@ -336,14 +335,14 @@ fn a_canvas_behind_another_tab_comes_forward_at_the_place() {
     let mut desk = Desk::new(SIZES[0], &written());
     let note = desk.note;
     desk.left(note);
-    let handle = scratch::enter();
+    let mut lib = library_beside(&mut desk.runner);
     pollster::block_on(async {
-        let mut lib = handle.lock().await;
         lib.add_tab(desk.mesa, note, TabTarget::Item(c.canvas))
             .await
             .expect("a tab");
         lib.focus_pane_tab(desk.mesa, note, 0).await.expect("shown");
     });
+    drop(lib);
     crate::space::notify_changed();
     desk.settle();
     desk.press("Lado de alta presión");

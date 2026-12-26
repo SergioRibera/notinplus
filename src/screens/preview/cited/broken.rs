@@ -238,10 +238,9 @@ fn a_piece_that_lost_its_source_gets_another_or_goes() {
 
     let c = *cited();
     let (dead, _) = lost();
-    let note = Note::new(DESKTOP, "x");
+    let mut note = Note::new(DESKTOP, "x");
     let item = {
-        let handle = scratch::enter();
-        let mut lib = pollster::block_on(handle.lock());
+        let mut lib = library_beside(&mut note.runner);
         pollster::block_on(lib.create_item(
             ROOT_FOLDER,
             DocKind::plugin(collections::KIND),

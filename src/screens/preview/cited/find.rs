@@ -244,7 +244,13 @@ fn each_pane_has_its_own_bar_and_the_menu_opens_it() {
     named(&mut desk, NamedKey::Escape);
     let at = paragraph_at(&desk, "Derecha").expect("shown").center();
     desk.runner.click_cursor((f64::from(at.x), f64::from(at.y)));
-    linger(&mut desk);
+    desk.until("the other pane in use", |desk| {
+        desk.runner.run_in(|| {
+            crate::state::LibraryView::get()
+                .peek_data()
+                .and_then(|data| data.workspace(desk.mesa)?.focused_pane)
+        }) == Some(desk.beside)
+    });
     look_for(&mut desk, "derecha", "1 of 2");
 
     // A finger has no Ctrl.
@@ -316,31 +322,16 @@ fn a_scan_says_it_has_no_text() {
     desk.runner.render_to_file(out("find-pdf-scan"));
 }
 
-const LUKE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<osis><osisText osisIDWork="Test">
-<div type="book" osisID="Mark"><chapter osisID="Mark.1">
-<verse osisID="Mark.1.1">Principio del zurrapastro.</verse>
-</chapter></div>
-<div type="book" osisID="Luke"><chapter osisID="Luke.1">
-<verse osisID="Luke.1.1">Puesto que ya muchos.</verse>
-<verse osisID="Luke.1.2">El zurrapastro zurrapastro zurrapastro.</verse>
-</chapter><chapter osisID="Luke.2">
-<verse osisID="Luke.2.1">Aconteció sin zurrapastro.</verse>
-</chapter></div>
-</osisText></osis>"#;
-
 #[test]
 fn verses_are_listed_and_walked_in_reading_order() {
     crate::paths::sandbox();
     drop(crate::plugins::catalog());
-    let db = notin_bible::Db::open_default().expect("the scratch database");
-    notin_bible::import::osis::import_osis_xml(&db, "spa_buscar", LUKE.as_bytes())
-        .expect("imported");
-    let books = db.list_books("spa_buscar").expect("books");
+    let db = super::scripture();
+    let books = db.list_books(super::BIBLE).expect("books");
     let luke = books[1].book_id.clone();
     for (size, name) in SIZES.into_iter().zip(["desktop", "tablet", "phone"]) {
         let item = made(notin_bible::kind::KIND, "Biblia");
-        let state = notin_bible::state::BibleViewerState::new("spa_buscar", &luke, 1);
+        let state = notin_bible::state::BibleViewerState::new(super::BIBLE, &luke, 1);
         let bytes = notin_bible::state::BibleSnapshot::from_state(&state).encode();
         crate::library::bodies::write_plugin_snapshot(item, notin_bible::kind::KIND, &bytes)
             .expect("saved");
