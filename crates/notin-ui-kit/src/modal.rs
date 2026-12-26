@@ -130,6 +130,8 @@ pub struct Modal {
     dismiss_on_backdrop: bool,
     dismiss_on_escape: bool,
     backdrop_alpha: u8,
+    /// Dims what is beneath without blurring it.
+    sheer: bool,
     on_close: Option<NoArgCallback<()>>,
     opened_at: std::time::Instant,
 }
@@ -142,6 +144,7 @@ impl std::fmt::Debug for Modal {
             .field("dismiss_on_backdrop", &self.dismiss_on_backdrop)
             .field("dismiss_on_escape", &self.dismiss_on_escape)
             .field("backdrop_alpha", &self.backdrop_alpha)
+            .field("sheer", &self.sheer)
             .finish_non_exhaustive()
     }
 }
@@ -170,6 +173,7 @@ impl Modal {
             dismiss_on_backdrop: true,
             dismiss_on_escape: true,
             backdrop_alpha: 160,
+            sheer: false,
             on_close: None,
             opened_at: std::time::Instant::now(),
         }
@@ -235,6 +239,14 @@ impl Modal {
     #[must_use]
     pub const fn backdrop_alpha(mut self, alpha: u8) -> Self {
         self.backdrop_alpha = alpha;
+        self
+    }
+
+    /// Dim what is beneath without blurring it, for a modal that shows
+    /// there what it is about to do.
+    #[must_use]
+    pub const fn sheer(mut self) -> Self {
+        self.sheer = true;
         self
     }
 
@@ -428,7 +440,7 @@ impl Component for ModalPortal {
             stack
                 .iter()
                 .take(depth)
-                .any(|m| Veil::for_layer(m.backdrop_alpha, false) == Veil::Blur)
+                .any(|m| Veil::for_model(m, false) == Veil::Blur)
         };
         // A modal opened where another is still leaving (one sheet
         // swapped for the next) takes over that one's veil and keeps its
@@ -448,7 +460,7 @@ impl Component for ModalPortal {
                 let veil = if leaving && swapped {
                     Veil::Clear
                 } else {
-                    Veil::for_layer(model.backdrop_alpha, veiled_below(depth))
+                    Veil::for_model(model, veiled_below(depth))
                 };
                 // Keyed by modal, so a closing one keeps its overlay and
                 // plays the exit instead of being built again.
@@ -479,6 +491,8 @@ impl Component for ModalPortal {
 enum Veil {
     Blur,
     Dim,
+    /// All of its alpha and no blur.
+    Sheer,
     /// Popovers: nothing visible, but still solid so the pointer does
     /// not hover what lies under it.
     Clear,
@@ -495,6 +509,14 @@ impl Veil {
         }
     }
 
+    /// The veil of `model` over layers that are blurred already or not.
+    const fn for_model(model: &Modal, below_is_veiled: bool) -> Self {
+        match Self::for_layer(model.backdrop_alpha, below_is_veiled) {
+            Self::Blur if model.sheer => Self::Sheer,
+            veil => veil,
+        }
+    }
+
     /// Scrim colour and blur radius at animation progress `t`.
     fn paint(self, alpha: u8, t: f32) -> (Color, f32) {
         let scaled = |a: f32| {
@@ -506,6 +528,7 @@ impl Veil {
         match self {
             Self::Blur => (scaled(f32::from(alpha)), Self::BLUR * t),
             Self::Dim => (scaled(f32::from(alpha) / 3.0), 0.0),
+            Self::Sheer => (scaled(f32::from(alpha)), 0.0),
             Self::Clear => (Color::from_argb(1, 0, 0, 0), 0.0),
         }
     }

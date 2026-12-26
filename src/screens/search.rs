@@ -85,11 +85,7 @@ impl Line {
             Self::Recent(text) => query.set(text.clone()),
             Self::Create(entry, name) => {
                 ModalController::get().close();
-                crate::flows::pickers::create_quick(
-                    (**entry).clone(),
-                    name.clone(),
-                    crate::flows::pickers::Purpose::Open { at: None },
-                );
+                crate::flows::pickers::create_quick((**entry).clone(), name.clone(), None);
             }
         }
     }

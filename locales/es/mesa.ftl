@@ -25,7 +25,6 @@ mesa-bar-people = { $count ->
 mesa-document-panel = Panel del documento
 mesa-more-actions = Más acciones
 
-mesa-tab-new = Nueva pestaña
 mesa-tab-close = Cerrar pestaña
 mesa-tab-gone = Ya no está
 mesa-tab-draft = Borrador
@@ -47,14 +46,13 @@ mesa-notice-offline = Sin conexión. Sigues trabajando; se sincroniza al volver.
 mesa-notice-read-only = Solo puedes mirar. { $owner } organiza esta sesión.
 mesa-notice-trashed = «{ $name }» está en la papelera
 # $days: días que faltan para que se borre solo.
-mesa-notice-trashed-days = «{ $name }» está en la papelera · { $days ->
+mesa-notice-trashed-days = «{ $name }» está en la papelera. { $days ->
     [one] { $days } día más
    *[other] { $days } días más
 }
 mesa-notice-restore = Restaurar
 mesa-notice-gone = { $name } se borró para siempre en otro dispositivo.
 
-mesa-cmd-split-pane = Dividir el panel
 mesa-cmd-draft-here = Borrador en este panel
 mesa-cmd-open-beside = Abrir al lado
 mesa-cmd-notebook = { -notebook }
@@ -110,3 +108,42 @@ mesa-open-desk-hint = Aquí queda lo que vas abriendo. Guárdalo como mesa si qu
 mesa-landed-tab = No cabe otro panel: se abrió como pestaña
 mesa-landed-beside = No cabe abajo: se abrió al lado
 mesa-landed-below = No cabe al lado: se abrió abajo
+mesa-tab-new = Abrir otro documento
+mesa-ghost-tab = Se abre como pestaña
+mesa-ghost-beside = Se abre al lado
+mesa-ghost-below = Se abre abajo
+mesa-open-as-tab = Como pestaña
+mesa-open-beside = Al lado
+mesa-open-below = Abajo
+mesa-lands-tab = No cabe otro panel: se abrirá como pestaña.
+mesa-lands-beside = No cabe abajo: se abrirá al lado.
+mesa-lands-below = No cabe al lado: se abrirá abajo.
+mesa-open-create = Crear
+# $name: lo que escribió el usuario.
+mesa-open-create-named = Crear «{ $name }»
+mesa-open-already = Abierto en esta mesa
+mesa-open-key-open = abre
+mesa-open-key-place = cambia el destino
+mesa-menu-tab = Pestaña
+mesa-menu-pane = Panel
+mesa-menu-open-beside = Abrir al lado…
+mesa-menu-open-below = Abrir abajo…
+mesa-menu-duplicate-view = Duplicar vista
+mesa-menu-move-pane = Mover a otro panel…
+mesa-menu-move-desk = Mover a otra mesa…
+mesa-menu-close-others = Cerrar las demás
+mesa-menu-next-pane = Ir al siguiente panel
+mesa-pane-map-here = Está aquí
+# $title: nombre de la mesa.
+mesa-tab-moved = Movido a «{ $title }»
+mesa-tab-moved-go = Ir
+mesa-drop-tab = Agregar a este panel
+# $title: documento que muestra el panel.
+mesa-drop-left = Abrir a la izquierda de { $title }
+# $title: documento que muestra el panel.
+mesa-drop-right = Abrir a la derecha de { $title }
+# $title: documento que muestra el panel.
+mesa-drop-top = Abrir arriba de { $title }
+# $title: documento que muestra el panel.
+mesa-drop-bottom = Abrir abajo de { $title }
+mesa-missing-remove = Quitar de la mesa

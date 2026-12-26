@@ -2,9 +2,12 @@
 //! the document panel beside them and the palette over everything.
 
 mod bar;
+mod ghost;
 mod header;
 mod here;
+mod menu;
 mod notices;
+mod open;
 mod palette;
 pub(crate) mod panel;
 pub(crate) mod panes;
@@ -22,9 +25,9 @@ use notin_ui_kit::{
 };
 
 use crate::library::{
-    ItemId, LibraryData, PaneId, PaneTab, SplitOrientation, SplitSide, TabTarget, ViewSlot,
-    Workspace, WorkspaceId,
+    ItemId, LibraryData, PaneId, PaneTab, SplitSide, TabTarget, ViewSlot, Workspace, WorkspaceId,
 };
+use crate::space::{Spot, room};
 use crate::state::{self, LibraryState, LibraryView};
 use notin_i18n::tr;
 use panes::SplitEdge;
@@ -68,11 +71,41 @@ impl Ops {
         });
     }
 
-    /// Ask what to open in a new tab of `pane`.
-    #[sismo::function("mesa::new_tab")]
-    pub fn new_tab(self, pane: PaneId) {
-        crate::flows::pickers::document_picker(crate::flows::pickers::Purpose::Open {
-            at: Some((pane, crate::space::Spot::Tab)),
+    /// Ask what to open at `spot` of `pane`. Nothing changes until
+    /// something is chosen.
+    #[sismo::function("mesa::ask_open")]
+    pub fn open(self, pane: PaneId, spot: Spot) {
+        open::open(self.mesa, pane, spot);
+    }
+
+    /// Close every tab of `pane` but `keep`, offering them back.
+    #[sismo::function("mesa::close_others")]
+    pub fn close_others(self, pane: PaneId, keep: usize) {
+        let mesa = self.mesa;
+        state::edit(crate::state::LibraryEdit::CloseTab, async move |lib| {
+            let closed = lib.close_other_tabs(mesa, pane, keep).await?;
+            let count = closed.tabs().len();
+            offer_back(tr!("flows-desk-emptied", "count" => count), closed);
+            Ok(())
+        });
+    }
+
+    /// Ask which mesa a tab goes to.
+    #[sismo::function("mesa::ask_move_to_mesa")]
+    pub fn ask_move_to_mesa(self, pane: PaneId, index: usize) {
+        let mesa = self.mesa;
+        crate::flows::pickers::mesa_picker(tr!("mesa-menu-move-desk"), Some(mesa), move |to| {
+            state::edit(crate::state::LibraryEdit::MoveTab, async move |lib| {
+                lib.move_tab_to_workspace(mesa, pane, index, to).await?;
+                let title = lib.workspace_title(to);
+                Toasts::get().show(Toast::new(tr!("mesa-tab-moved", "title" => title)).action(
+                    tr!("mesa-tab-moved-go"),
+                    move |()| {
+                        crate::space::open_space(to);
+                    },
+                ));
+                Ok(())
+            });
         });
     }
 
@@ -85,24 +118,14 @@ impl Ops {
         });
     }
 
-    /// Split `pane`, the new pane on the right or below.
-    #[sismo::function("mesa::split")]
-    pub fn split(self, pane: PaneId, orientation: SplitOrientation) {
-        let mesa = self.mesa;
-        state::edit(crate::state::LibraryEdit::SplitPane, async move |lib| {
-            lib.split_workspace_pane(mesa, pane, orientation, SplitSide::Second)
-                .await
-                .map(drop)
-        });
-    }
-
     /// Close `pane` and what it shows, offering to bring it back.
     #[sismo::function("mesa::close_pane")]
     pub fn close_pane(self, pane: PaneId) {
         let mesa = self.mesa;
         state::edit(crate::state::LibraryEdit::ClosePane, async move |lib| {
             let closed = lib.close_workspace_pane(mesa, pane).await?;
-            pane_closed(closed);
+            let count = closed.tabs().len();
+            offer_back(tr!("mesa-pane-closed", "count" => count), closed);
             Ok(())
         });
     }
@@ -197,13 +220,27 @@ fn scratch_closed(scratch: crate::library::ScratchId) {
     );
 }
 
-/// Say what went with a closed pane, and offer it back.
-#[sismo::function("mesa::pane_closed")]
-fn pane_closed(closed: crate::library::ClosedPane) {
+/// Say with `text` that `closed` went, and offer it back.
+#[sismo::function("mesa::offer_back")]
+fn offer_back(text: String, closed: crate::library::ClosedPane) {
     let tabs = closed.tabs();
     if tabs.is_empty() {
         return;
     }
+    Toasts::get().show(
+        closed_toast(text, &tabs).action(tr!("flows-undo"), move |()| {
+            let closed = closed.clone();
+            state::edit(crate::state::LibraryEdit::ClosePane, async move |lib| {
+                lib.reopen_workspace_pane(closed).await
+            });
+        }),
+    );
+}
+
+/// The toast of `tabs` that closed together: the drafts among them can
+/// still be kept.
+#[sismo::function("mesa::closed_toast")]
+pub(crate) fn closed_toast(text: String, tabs: &[PaneTab]) -> Toast {
     let drafts: Vec<WrittenDraft> = tabs
         .iter()
         .filter_map(|tab| match tab.target {
@@ -211,19 +248,13 @@ fn pane_closed(closed: crate::library::ClosedPane) {
             TabTarget::Item(_) | TabTarget::Annotation(_) => None,
         })
         .collect();
-    let mut toast =
-        Toast::new(tr!("mesa-pane-closed", "count" => tabs.len())).duration(SCRATCH_GRACE);
-    if !drafts.is_empty() {
-        toast = toast.action(tr!("mesa-draft-save", "count" => drafts.len()), move |()| {
-            drafts.iter().for_each(WrittenDraft::save)
-        });
+    let toast = Toast::new(text).duration(SCRATCH_GRACE);
+    if drafts.is_empty() {
+        return toast;
     }
-    Toasts::get().show(toast.action(tr!("flows-undo"), move |()| {
-        let closed = closed.clone();
-        state::edit(crate::state::LibraryEdit::ClosePane, async move |lib| {
-            lib.reopen_workspace_pane(closed).await
-        });
-    }));
+    toast.action(tr!("mesa-draft-save", "count" => drafts.len()), move |()| {
+        drafts.iter().for_each(WrittenDraft::save)
+    })
 }
 
 #[sismo::function("mesa::save_scratch")]
@@ -400,6 +431,19 @@ impl Component for Open {
             data: Arc::clone(&self.data),
         };
         let show_panel = *panel.read() && !compact;
+        // The window, not what the keyboard leaves of it: typing must not
+        // fold the panes.
+        let window = *Platform::get().current_window().root_size.read();
+        let edges = tokens::space::XS * 2.0;
+        let side = if show_panel {
+            tokens::size::PANEL_WIDTH
+        } else {
+            0.0
+        };
+        let room = room::Room {
+            width: window.width - edges - side,
+            height: window.height - tokens::size::BAR - edges,
+        };
         if *panel.read() && compact {
             let mut panel = panel;
             panel.set(false);
@@ -446,6 +490,7 @@ impl Component for Open {
                                 data: Arc::clone(&self.data),
                                 mesa,
                                 ops,
+                                room,
                             }),
                     )
                     .child(crate::annotation::AnnotationSidebar),
@@ -500,11 +545,18 @@ impl Shortcuts {
 
     #[sismo::function("mesa::handle")]
     fn handle(&self, e: &Event<KeyboardEventData>) {
-        let command = e.modifiers.ctrl() || e.modifiers.meta();
-        if !command || ModalController::get().is_open() {
+        if ModalController::get().is_open() {
             return;
         }
+        let command = e.modifiers.ctrl() || e.modifiers.meta();
         let shift = e.modifiers.shift();
+        if !command {
+            if e.key == Key::Named(NamedKey::F6) && self.next_pane(shift) {
+                e.stop_propagation();
+                e.prevent_default();
+            }
+            return;
+        }
         let pane = self.focus.as_ref().map(|f| f.pane);
         let handled = match &e.key {
             Key::Character(c) => match (c.to_lowercase().as_str(), shift) {
@@ -517,8 +569,11 @@ impl Shortcuts {
                     );
                     true
                 }
-                ("t", false) => pane.is_some_and(|p| {
-                    self.ops.new_tab(p);
+                ("t" | "o", false) => self.ask_open(Spot::Tab),
+                ("w", true) => pane.is_some_and(|p| {
+                    if self.panes() > 1 {
+                        self.ops.close_pane(p);
+                    }
                     true
                 }),
                 ("w", false) => match &self.focus {
@@ -532,10 +587,9 @@ impl Shortcuts {
                     }
                     _ => false,
                 },
-                ("\\", _) => pane.is_some_and(|p| {
-                    self.ops.split(p, SplitOrientation::Horizontal);
-                    true
-                }),
+                ("\\", false) => self.ask_open(Spot::Beside),
+                // What Shift makes of the key on most keyboards.
+                ("\\", true) | ("|", _) => self.ask_open(Spot::Below),
                 ("b", false) => {
                     self.ui.toggle_panel();
                     true
@@ -549,12 +603,6 @@ impl Shortcuts {
                 }
                 ("n", true) => {
                     crate::flows::create::new_mesa();
-                    true
-                }
-                ("o", false) => {
-                    crate::flows::pickers::document_picker(crate::flows::pickers::Purpose::Open {
-                        at: pane.map(|pane| (pane, crate::space::Spot::Tab)),
-                    });
                     true
                 }
                 (",", _) => {
@@ -572,6 +620,37 @@ impl Shortcuts {
             e.stop_propagation();
             e.prevent_default();
         }
+    }
+
+    /// Ask what to open at `spot` of the pane in use.
+    fn ask_open(&self, spot: Spot) -> bool {
+        let Some(focus) = &self.focus else {
+            return false;
+        };
+        self.ops.open(focus.pane, spot);
+        true
+    }
+
+    fn panes(&self) -> usize {
+        self.data
+            .workspace(self.ops.mesa)
+            .map_or(0, |w| w.layout.leaves().len())
+    }
+
+    /// Go to the next pane in reading order, or `back` to the one before.
+    #[sismo::function("mesa::next_pane")]
+    fn next_pane(&self, back: bool) -> bool {
+        let next = self.focus.as_ref().and_then(|focus| {
+            self.data
+                .workspace(self.ops.mesa)?
+                .layout
+                .next_leaf(focus.pane, back)
+        });
+        let Some(next) = next else {
+            return false;
+        };
+        self.ops.focus(next);
+        true
     }
 
     #[sismo::function("mesa::next_tab")]

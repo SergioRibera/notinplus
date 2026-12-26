@@ -3,7 +3,6 @@
 flows-pickers-link-title = Vincular con…
 flows-pickers-use-canvas-title = Usar un lienzo existente
 flows-pickers-notebook-for-title = ¿Cuaderno de qué documento?
-flows-pickers-new-tab-title = Abrir en pestaña nueva
 flows-pickers-linked = Vinculado
 flows-pickers-open-beside = Abrir al lado
 flows-pickers-link-failed = No se pudo vincular
@@ -17,9 +16,7 @@ flows-pickers-recent = Recientes
 flows-pickers-results = Resultados
 flows-pickers-no-documents = No hay documentos
 flows-pickers-no-match = Nada se llama «{ $name }»
-flows-pickers-create-named = Crear con este nombre
 # $kind: lo que se crea; $name: el nombre escrito.
-flows-pickers-create-named-row = { $kind } «{ $name }»
 flows-pickers-edited = Editado { $date }
 # $documents: nombres de documentos separados por comas.
 flows-pickers-also-notebook-of = También cuaderno de { $documents }

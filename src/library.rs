@@ -1379,6 +1379,70 @@ impl Library {
         Ok(closed)
     }
 
+    /// Close every tab of `pane` but the one at `keep`.
+    ///
+    /// # Errors
+    /// [`LibraryError::NotFound`] when the mesa, the pane or the tab is
+    /// unknown.
+    #[sismo::function]
+    pub async fn close_other_tabs(
+        &mut self,
+        workspace: WorkspaceId,
+        pane: PaneId,
+        keep: usize,
+    ) -> Result<ClosedPane> {
+        let missing = || LibraryError::NotFound(NotFoundKind::Workspace(workspace));
+        let w = self
+            .data
+            .workspaces
+            .workspace_mut(workspace)
+            .ok_or_else(missing)?;
+        let before = w.layout.clone();
+        let leaf = w.layout.find_leaf_mut(pane).ok_or_else(missing)?;
+        let kept = leaf.take_tab(keep).ok_or_else(missing)?;
+        leaf.tabs = vec![kept];
+        leaf.active_tab = 0;
+        w.updated_at = now_millis();
+        let closed = ClosedPane {
+            workspace,
+            pane,
+            after: w.layout.clone(),
+            before,
+        };
+        self.persist_workspaces()?;
+        Ok(closed)
+    }
+
+    /// Move the tab at `index` of `pane` to the pane in use of mesa
+    /// `to`. When it is open there already, it is only closed here.
+    ///
+    /// # Errors
+    /// [`LibraryError::NotFound`] when either mesa, the pane or the tab
+    /// is unknown.
+    #[sismo::function]
+    pub async fn move_tab_to_workspace(
+        &mut self,
+        workspace: WorkspaceId,
+        pane: PaneId,
+        index: usize,
+        to: WorkspaceId,
+    ) -> Result<()> {
+        let missing = |id| LibraryError::NotFound(NotFoundKind::Workspace(id));
+        let tab = self
+            .data
+            .workspace(workspace)
+            .and_then(|w| w.layout.find_leaf(pane))
+            .and_then(|pane| pane.tabs.get(index))
+            .cloned()
+            .ok_or_else(|| missing(workspace))?;
+        let there = self.data.workspace(to).ok_or_else(|| missing(to))?;
+        if there.find_tab(tab.target).is_none() {
+            let into = there.pane_in_use().ok_or_else(|| missing(to))?;
+            self.push_tab(to, into, tab).await?;
+        }
+        self.close_pane_tab(workspace, pane, index).await
+    }
+
     /// Put back a pane that was just closed, where it was. When the mesa
     /// changed since, its tabs go to the pane in use instead.
     ///
@@ -1395,11 +1459,7 @@ impl Library {
             w.layout = closed.before;
             w.focused_pane = Some(closed.pane);
         } else {
-            let tabs = closed
-                .before
-                .find_leaf(closed.pane)
-                .map(|pane| pane.tabs.clone())
-                .unwrap_or_default();
+            let tabs = closed.tabs();
             let Some(pane) = w.pane_in_use().and_then(|id| w.layout.find_leaf_mut(id)) else {
                 return Err(missing);
             };

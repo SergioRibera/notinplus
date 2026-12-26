@@ -724,6 +724,17 @@ impl PaneLayout {
             .or_else(|| first.leaves().last().map(|p| p.id))
     }
 
+    /// The pane after `target` in reading order, or before it with
+    /// `back`, around the ends. `None` when it is alone.
+    #[must_use]
+    pub fn next_leaf(&self, target: PaneId, back: bool) -> Option<PaneId> {
+        let leaves = self.leaves();
+        let at = leaves.iter().position(|pane| pane.id == target)?;
+        let step = if back { leaves.len() - 1 } else { 1 };
+        let next = leaves.get((at + step) % leaves.len())?.id;
+        (next != target).then_some(next)
+    }
+
     /// Overwrite the `ratio` of the split node addressed by `path`.
     /// Each entry in `path` says which child to descend into; the final
     /// node reached must be a [`PaneLayout::Split`]. Ratio is clamped
@@ -1004,7 +1015,7 @@ impl Workspace {
     }
 }
 
-/// What closing a pane took away, to put it back.
+/// What closing a pane, or some of its tabs, took away, to put it back.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ClosedPane {
     pub(super) workspace: WorkspaceId,
@@ -1014,12 +1025,22 @@ pub struct ClosedPane {
 }
 
 impl ClosedPane {
-    /// The tabs the pane held.
+    /// The tabs that went.
     #[must_use]
-    pub fn tabs(&self) -> &[PaneTab] {
-        self.before
-            .find_leaf(self.pane)
-            .map_or(&[], |pane| &pane.tabs)
+    pub fn tabs(&self) -> Vec<PaneTab> {
+        let held = |layout: &PaneLayout| {
+            layout
+                .find_leaf(self.pane)
+                .map(|pane| pane.tabs.clone())
+                .unwrap_or_default()
+        };
+        let mut gone = held(&self.before);
+        for kept in held(&self.after) {
+            if let Some(at) = gone.iter().position(|tab| *tab == kept) {
+                gone.remove(at);
+            }
+        }
+        gone
     }
 }
 

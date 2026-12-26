@@ -3,7 +3,6 @@
 flows-pickers-link-title = Link with…
 flows-pickers-use-canvas-title = Use an existing canvas
 flows-pickers-notebook-for-title = Notebook for which document?
-flows-pickers-new-tab-title = Open in a new tab
 flows-pickers-linked = Linked
 flows-pickers-open-beside = Open beside
 flows-pickers-link-failed = Couldn't link
@@ -17,9 +16,7 @@ flows-pickers-recent = Recent
 flows-pickers-results = Results
 flows-pickers-no-documents = No documents
 flows-pickers-no-match = Nothing is called “{ $name }”
-flows-pickers-create-named = Create with this name
 # $kind: what gets created; $name: the typed name.
-flows-pickers-create-named-row = { $kind } “{ $name }”
 flows-pickers-edited = Edited { $date }
 # $documents: comma-separated document names.
 flows-pickers-also-notebook-of = Also notebook of { $documents }

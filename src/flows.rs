@@ -450,15 +450,18 @@ pub fn delete_mesa(workspace: WorkspaceId) {
         } else {
             tr!("flows-desk-deleted", "title" => title)
         };
-        Toasts::get().show(Toast::new(text).tone(ToastTone::Trash).action(
-            tr!("flows-undo"),
-            move |()| {
-                let was = was.clone();
-                state::edit(crate::state::LibraryEdit::DeleteDesk, async move |lib| {
-                    lib.restore_workspace(was).await
-                });
-            },
-        ));
+        let tabs: Vec<_> = was.tabs().cloned().collect();
+        let toast = crate::screens::mesa::closed_toast(text, &tabs);
+        Toasts::get().show(
+            toast
+                .tone(ToastTone::Trash)
+                .action(tr!("flows-undo"), move |()| {
+                    let was = was.clone();
+                    state::edit(crate::state::LibraryEdit::DeleteDesk, async move |lib| {
+                        lib.restore_workspace(was).await
+                    });
+                }),
+        );
         if !open && crate::space::on_screen() == Some(workspace) {
             crate::screens::home::open_folder(crate::screens::home::Browse::get().folder());
         }

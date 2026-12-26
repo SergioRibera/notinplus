@@ -11,9 +11,12 @@ use notin_ui_kit::theme::palette;
 use notin_ui_kit::{Icon, IconButton, Text, TextRole, tokens};
 
 use super::Ops;
-use crate::components::drag_drop::{DragZone, DropZone};
+use super::ghost::{GhostTab, ghost};
+use super::menu::TabMenu;
+use crate::components::drag_drop::{DragZone, DropZone, use_drag};
 use crate::library::{ItemId, LibraryData, Pane, PaneId, PaneTab, TabTarget, ViewSlot};
 use crate::references::kind_color;
+use crate::space::Spot;
 
 /// A tab being dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,31 +73,6 @@ impl TabLook {
     }
 }
 
-#[sismo::function("mesa::header_menu_for")]
-fn menu_for(tab: &PaneTab, data: &Arc<LibraryData>, slot: Option<ViewSlot>, at: CursorPoint) {
-    if let Some(item) = tab.item() {
-        let mut entries = crate::actions::for_open_item(data, item, at);
-        let (doc, pane) = (
-            crate::plugins::content::doc_id(item),
-            slot.map(crate::plugins::faces::pane_key),
-        );
-        if crate::find::offered(doc, pane) {
-            entries.insert(
-                0,
-                notin_ui_kit::ActionEntry::Item(
-                    notin_ui_kit::Action::new(
-                        tr!("find-bar-open"),
-                        crate::actions::run(move || crate::find::open(doc, pane)),
-                    )
-                    .icon(freya::icons::lucide::text_search())
-                    .shortcut("Ctrl F"),
-                ),
-            );
-        }
-        crate::actions::show(entries, at);
-    }
-}
-
 fn anchor(e: &Event<PressEventData>) -> CursorPoint {
     notin_ui_kit::press_point(e.data())
 }
@@ -107,7 +85,7 @@ pub(super) struct PaneHeader {
     pub(super) ops: Ops,
     pub(super) focused: bool,
     pub(super) can_close: bool,
-    /// Phones: the pane the switcher steps to.
+    /// When some panes do not show: the one the switcher steps to.
     pub(super) next: Option<PaneId>,
 }
 
@@ -158,18 +136,18 @@ impl Component for PaneHeader {
         let p = palette();
         let pane = self.pane.id;
         let ops = self.ops;
-        let strip = if self.pane.tabs.len() == 1 {
-            self.single_tab()
-        } else {
-            self.tab_strip()
-        };
+        let strip = self.tab_strip();
         let row = rect()
             .width(Size::fill())
             .height(Size::px(tokens::size::TAB_BAR))
             .horizontal()
             .cross_align(Alignment::Center)
             .content(Content::Flex)
-            .background(if self.focused { p.s1 } else { p.bg })
+            .background(if self.focused || !self.can_close {
+                p.s1
+            } else {
+                p.bg
+            })
             .border(
                 Border::new()
                     .fill(p.line)
@@ -190,7 +168,7 @@ impl Component for PaneHeader {
 }
 
 impl PaneHeader {
-    /// The face's buttons, then other pane, new tab, more and close.
+    /// The face's buttons, then other pane, new tab and more.
     #[sismo::function("mesa::header_trailing")]
     fn trailing(&self) -> Rect {
         use freya::icons::lucide;
@@ -219,67 +197,29 @@ impl PaneHeader {
             .child(
                 IconButton::new(lucide::plus(), tr!("mesa-tab-new"))
                     .size(tokens::size::BUTTON_SM)
-                    .on_press(move |_| ops.new_tab(pane)),
+                    .on_press(move |_| ops.open(pane, Spot::Tab)),
             )
-            .maybe_child(active.filter(|t| t.item().is_some()).map(|tab| {
-                let tab = tab.clone();
+            .child({
                 let data = Arc::clone(&self.data);
-                let slot = Some(ViewSlot {
-                    workspace: self.ops.mesa,
+                let menu = TabMenu {
+                    ops,
                     pane,
-                });
+                    index: active.map(|_| self.pane.active_tab as usize),
+                };
                 IconButton::new(lucide::ellipsis(), tr!("mesa-more-actions"))
                     .size(tokens::size::BUTTON_SM)
-                    .on_press(move |e: Event<PressEventData>| {
-                        menu_for(&tab, &data, slot, anchor(&e));
-                    })
-            }))
-            .maybe_child(self.can_close.then(|| {
-                IconButton::new(lucide::panel_right_close(), tr!("mesa-pane-close"))
-                    .size(tokens::size::BUTTON_SM)
-                    .on_press(move |_| ops.close_pane(pane))
-            }))
+                    .on_press(move |e: Event<PressEventData>| menu.show(&data, anchor(&e)))
+            })
     }
 
-    /// One document: its colour, its title and close.
-    #[sismo::function("mesa::header_single_tab")]
-    fn single_tab(&self) -> Element {
-        let (pane, ops) = (self.pane.id, self.ops);
-        let tab = &self.pane.tabs[0];
-        let look = TabLook::of(tab, &self.data);
-        let close_tab = tab.clone();
-        rect()
-            .width(Size::flex(1.0))
-            .horizontal()
-            .cross_align(Alignment::Center)
-            .content(Content::Flex)
-            .spacing(8.0)
-            .padding((0.0, 8.0))
-            .child(
-                rect()
-                    .width(Size::px(8.0))
-                    .height(Size::px(8.0))
-                    .corner_radius(tokens::radius::FULL)
-                    .background(look.tint),
-            )
-            .child(
-                rect()
-                    .width(Size::flex(1.0))
-                    .child(Text::new(look.title).role(TextRole::Strong).lines(1)),
-            )
-            .child(
-                IconButton::new(freya::icons::lucide::x(), tr!("common-close"))
-                    .size(tokens::size::BUTTON_SM)
-                    .on_press(move |_| ops.close_tab(pane, 0, &close_tab)),
-            )
-            .into_element()
-    }
-
-    /// Several documents: draggable tabs that scroll sideways.
+    /// The open documents: draggable tabs that scroll sideways.
     #[sismo::function("mesa::header_tab_strip")]
     fn tab_strip(&self) -> Element {
         let (pane, ops) = (self.pane.id, self.ops);
         let active = self.pane.active_tab as usize;
+        let landing = ghost()
+            .read()
+            .is_some_and(|g| g.pane == pane && g.spot == Spot::Tab);
         let cells: Vec<Element> = self
             .pane
             .tabs
@@ -314,7 +254,8 @@ impl PaneHeader {
                         .cross_align(Alignment::Center)
                         .spacing(2.0)
                         .padding((0.0, 4.0))
-                        .children(cells),
+                        .children(cells)
+                        .maybe_child(landing.then_some(GhostTab)),
                 )
                 .width(Size::auto()),
             )
@@ -339,10 +280,12 @@ impl Component for TabCell {
         use freya::icons::lucide;
         let p = palette();
         let mut over = use_state(|| false);
+        let carried = use_drag::<TabDrag>()
+            .read()
+            .is_some_and(|drag| drag.pane == self.pane && drag.index == self.index);
         let look = TabLook::of(&self.tab, &self.data);
         let (pane, index, ops) = (self.pane, self.index, self.ops);
         let close = self.tab.clone();
-        let menu_tab = self.tab.clone();
         let data = Arc::clone(&self.data);
         let fill = match (self.active, look.scratch, *over.read()) {
             (_, _, true) => p.s3,
@@ -357,6 +300,7 @@ impl Component for TabCell {
             .padding((0.0, 6.0, 0.0, 10.0))
             .corner_radius(tokens::radius::SM)
             .background(fill)
+            .opacity(if carried { 0.35 } else { 1.0 })
             .horizontal()
             .cross_align(Alignment::Center)
             .spacing(6.0)
@@ -364,11 +308,12 @@ impl Component for TabCell {
             .a11y_alt(self.look_title.clone())
             .on_tap(move |_| ops.select_tab(pane, index))
             .on_secondary_down(move |e: Event<PressEventData>| {
-                let slot = Some(ViewSlot {
-                    workspace: ops.mesa,
+                TabMenu {
+                    ops,
                     pane,
-                });
-                menu_for(&menu_tab, &data, slot, anchor(&e));
+                    index: Some(index),
+                }
+                .show(&data, anchor(&e));
             })
             .child(Icon::new(look.icon).size(14.0).color(look.tint))
             .child(
@@ -401,7 +346,7 @@ impl Component for TabCell {
                     .width(Size::px(24.0))
                     .height(Size::px(2.0))
                     .corner_radius(1.0)
-                    .background(p.accent)
+                    .background(look.tint)
             }));
         DropZone::new(
             cell,

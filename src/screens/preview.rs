@@ -20,6 +20,7 @@ mod cited;
 mod collections;
 mod dialogs;
 mod map;
+mod mesa;
 mod quotes;
 mod readme;
 mod sheet;
@@ -392,15 +393,15 @@ fn mesa_view(id: Option<crate::library::WorkspaceId>) -> Element {
     )
 }
 
-fn mesa() -> Element {
+pub(crate) fn desk() -> Element {
     let data = crate::state::LibraryView::get().data();
     mesa_view(data.and_then(|d| d.active_workspace()))
 }
 
 #[test]
 fn mesa_renders() {
-    render("mesa-desktop", (1440.0, 900.0), mesa);
-    render("mesa-phone", (390.0, 844.0), mesa);
+    render("mesa-desktop", (1440.0, 900.0), desk);
+    render("mesa-phone", (390.0, 844.0), desk);
 }
 
 fn class_mesa() -> Element {

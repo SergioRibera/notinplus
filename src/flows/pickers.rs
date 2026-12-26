@@ -27,9 +27,6 @@ pub enum Purpose {
     UseAsNotebook { of: ItemId },
     /// Pick which document gets a new notebook.
     NotebookFor,
-    /// Open the picked document at `spot` of `pane`, or where the user
-    /// is.
-    Open { at: Option<(PaneId, Spot)> },
 }
 
 impl Purpose {
@@ -38,7 +35,6 @@ impl Purpose {
             Self::Link { .. } => tr!("flows-pickers-link-title"),
             Self::UseAsNotebook { .. } => tr!("flows-pickers-use-canvas-title"),
             Self::NotebookFor => tr!("flows-pickers-notebook-for-title"),
-            Self::Open { .. } => tr!("flows-pickers-new-tab-title"),
         }
     }
 
@@ -46,7 +42,7 @@ impl Purpose {
         match self {
             Self::Link { from } => Some(from),
             Self::UseAsNotebook { of } => Some(of),
-            Self::NotebookFor | Self::Open { .. } => None,
+            Self::NotebookFor => None,
         }
     }
 
@@ -56,7 +52,7 @@ impl Purpose {
             Self::UseAsNotebook { .. } => crate::plugins::catalog()
                 .notebook_kind()
                 .map(|kind| kind.info().id.into_owned()),
-            Self::Link { .. } | Self::NotebookFor | Self::Open { .. } => None,
+            Self::Link { .. } | Self::NotebookFor => None,
         }
     }
 
@@ -66,13 +62,6 @@ impl Purpose {
             Self::Link { from } => link(from, item, LinkKind::Related),
             Self::UseAsNotebook { of } => link(of, item, LinkKind::Companion),
             Self::NotebookFor => crate::notebooks::new_notebook(item),
-            Self::Open { at } => crate::space::open(
-                TabTarget::Item(item),
-                at.map_or(OpenHint::Focused, |(pane, spot)| OpenHint::At {
-                    pane,
-                    spot,
-                }),
-            ),
         }
     }
 }
@@ -213,50 +202,27 @@ impl Component for DocumentPicker {
                 .child(Group::default().children(rows))
             }))
             .maybe_child(empty.then(|| {
-                let can_create = matches!(purpose, Purpose::Open { .. }) && !typed.is_empty();
-                rect()
-                    .width(Size::fill())
-                    .spacing(10.0)
-                    .child(EmptyState::new(
-                        freya::icons::lucide::search(),
-                        if typed.is_empty() {
-                            tr!("flows-pickers-no-documents")
-                        } else {
-                            tr!("flows-pickers-no-match", "name" => typed.clone())
-                        },
-                    ))
-                    .maybe_child(can_create.then(|| create_named(&typed, purpose)))
+                EmptyState::new(
+                    freya::icons::lucide::search(),
+                    if typed.is_empty() {
+                        tr!("flows-pickers-no-documents")
+                    } else {
+                        tr!("flows-pickers-no-match", "name" => typed.clone())
+                    },
+                )
             }))
             .into_element()
     }
 }
 
-/// "Create with this name": every entry a name is enough for.
-#[sismo::function("flows::create_named")]
-fn create_named(name: &str, purpose: Purpose) -> Element {
-    let p = palette();
-    let entries = named_entries();
-    Section::new(tr!("flows-pickers-create-named"))
-        .child(Group::default().children(entries.into_iter().map(|entry| {
-            let name = name.to_owned();
-            let color = kind_color(&p, entry.entry.color);
-            ListRow::new(tr!(
-                "flows-pickers-create-named-row",
-                "kind" => entry.entry.label.to_string(),
-                "name" => name.clone()
-            ))
-            .kind(entry.entry.icon.clone(), color)
-            .on_press(move |_| {
-                ModalController::get().close();
-                create_quick(entry.clone(), name.clone(), purpose);
-            })
-            .into_element()
-        })))
-        .into_element()
-}
-
+/// Make a document of `entry` called `name` and open it, at a place of
+/// a pane or where the user is.
 #[sismo::function("flows::create_quick")]
-pub fn create_quick(entry: notin_plugin::catalog::CatalogEntry, name: String, purpose: Purpose) {
+pub fn create_quick(
+    entry: notin_plugin::catalog::CatalogEntry,
+    name: String,
+    at: Option<(PaneId, Spot)>,
+) {
     spawn_in_window(traced!("task::flows::create_quick", async move {
         let Some(kind) = crate::plugins::kind(&entry.kind) else {
             return;
@@ -288,7 +254,13 @@ pub fn create_quick(entry: notin_plugin::catalog::CatalogEntry, name: String, pu
         match made {
             Ok(item) => {
                 crate::plugins::content::write(item, &entry.kind, &created.content);
-                purpose.pick(item);
+                crate::space::open(
+                    TabTarget::Item(item),
+                    at.map_or(OpenHint::Focused, |(pane, spot)| OpenHint::At {
+                        pane,
+                        spot,
+                    }),
+                );
             }
             Err(err) => tracing::error!("create named: {err}"),
         }

@@ -25,7 +25,6 @@ mesa-bar-people = { $count ->
 mesa-document-panel = Document panel
 mesa-more-actions = More actions
 
-mesa-tab-new = New tab
 mesa-tab-close = Close tab
 mesa-tab-gone = Gone
 mesa-tab-draft = Draft
@@ -47,14 +46,13 @@ mesa-notice-offline = Offline. Keep working; it syncs when you're back.
 mesa-notice-read-only = You can only view. { $owner } runs this session.
 mesa-notice-trashed = “{ $name }” is in the trash
 # $days: days left before it is deleted automatically.
-mesa-notice-trashed-days = “{ $name }” is in the trash · { $days ->
+mesa-notice-trashed-days = “{ $name }” is in the trash. { $days ->
     [one] { $days } more day
    *[other] { $days } more days
 }
 mesa-notice-restore = Restore
 mesa-notice-gone = { $name } was deleted forever on another device.
 
-mesa-cmd-split-pane = Split pane
 mesa-cmd-draft-here = Draft in this pane
 mesa-cmd-open-beside = Open beside
 mesa-cmd-notebook = { -notebook }
@@ -110,3 +108,42 @@ mesa-open-desk-hint = What you open stays here. Save it as a desk if you want to
 mesa-landed-tab = No room for another pane: opened as a tab
 mesa-landed-beside = No room below: opened at the side
 mesa-landed-below = No room at the side: opened below
+mesa-tab-new = Open another document
+mesa-ghost-tab = Opens as a tab
+mesa-ghost-beside = Opens at the side
+mesa-ghost-below = Opens below
+mesa-open-as-tab = As a tab
+mesa-open-beside = At the side
+mesa-open-below = Below
+mesa-lands-tab = No room for another pane: it will open as a tab.
+mesa-lands-beside = No room below: it will open at the side.
+mesa-lands-below = No room at the side: it will open below.
+mesa-open-create = Create
+# $name: what the user typed.
+mesa-open-create-named = Create “{ $name }”
+mesa-open-already = Open in this desk
+mesa-open-key-open = opens
+mesa-open-key-place = changes where
+mesa-menu-tab = Tab
+mesa-menu-pane = Pane
+mesa-menu-open-beside = Open at the side…
+mesa-menu-open-below = Open below…
+mesa-menu-duplicate-view = Duplicate view
+mesa-menu-move-pane = Move to another pane…
+mesa-menu-move-desk = Move to another desk…
+mesa-menu-close-others = Close the others
+mesa-menu-next-pane = Go to the next pane
+mesa-pane-map-here = It is here
+# $title: desk name.
+mesa-tab-moved = Moved to “{ $title }”
+mesa-tab-moved-go = Go
+mesa-drop-tab = Add to this pane
+# $title: document the pane shows.
+mesa-drop-left = Open left of { $title }
+# $title: document the pane shows.
+mesa-drop-right = Open right of { $title }
+# $title: document the pane shows.
+mesa-drop-top = Open above { $title }
+# $title: document the pane shows.
+mesa-drop-bottom = Open below { $title }
+mesa-missing-remove = Remove from the desk

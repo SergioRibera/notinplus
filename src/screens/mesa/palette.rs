@@ -14,9 +14,10 @@ use notin_ui_kit::{
 };
 
 use super::{Focus, MesaUi, Ops, PanelTab};
-use crate::library::{ItemId, LibraryData, SplitOrientation};
+use crate::library::{ItemId, LibraryData};
 use crate::references::kind_color;
 use crate::search::{PlaceMatch, Results};
+use crate::space::Spot;
 
 const DEBOUNCE: Duration = Duration::from_millis(120);
 
@@ -111,15 +112,23 @@ fn pane_commands(focus: &Focus, ops: Ops) -> Vec<Command> {
             Some("Ctrl T"),
             lucide::plus(),
             move || {
-                ops.new_tab(pane);
+                ops.open(pane, Spot::Tab);
             },
         ),
         Command::new(
-            tr!("mesa-cmd-split-pane"),
+            tr!("mesa-menu-open-beside"),
             Some("Ctrl \\"),
             lucide::columns_2(),
             move || {
-                ops.split(pane, SplitOrientation::Horizontal);
+                ops.open(pane, Spot::Beside);
+            },
+        ),
+        Command::new(
+            tr!("mesa-menu-open-below"),
+            Some("Ctrl Shift \\"),
+            lucide::rows_2(),
+            move || {
+                ops.open(pane, Spot::Below);
             },
         ),
         Command::new(
