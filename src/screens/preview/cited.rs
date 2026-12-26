@@ -23,6 +23,7 @@ mod broken;
 mod find;
 mod marks;
 mod once;
+mod opened;
 mod visit;
 
 const DESKTOP: (f32, f32) = (900.0, 760.0);

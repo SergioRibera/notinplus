@@ -58,39 +58,56 @@ fn on_sheet(words: Words, query: &str) -> Vec<(f32, Spot)> {
         .collect()
 }
 
-impl Pages {
-    fn len(&self) -> u64 {
-        u64::try_from(self.rects.len()).unwrap_or(u64::MAX)
-    }
+fn page_count(index: &PdfSearchIndex) -> u64 {
+    u64::try_from(index.document().page_count()).unwrap_or(u64::MAX)
+}
 
-    /// What the pages say of `query`; `None` once `wanted` says that nobody
-    /// waits for it any more.
-    fn matches(&self, query: &str, wanted: impl Fn() -> bool) -> Option<Vec<(f32, Spot)>> {
-        let mut found = Vec::new();
-        for page in 0..self.len() {
-            if !wanted() {
-                return None;
-            }
-            let text = match self.index.page_text(PageId(page)) {
-                Ok(text) => text,
-                Err(err) => {
-                    tracing::warn!("text of page {page}: {err}");
-                    continue;
-                }
-            };
-            let top = self.top(page);
-            found.extend(find_all(&text, query).into_iter().map(|range| {
-                (
-                    top,
-                    Spot::Page(SearchHit {
-                        page: PageId(page),
-                        char_offset: range.start,
-                        match_len: range.len(),
-                    }),
-                )
-            }));
+/// What the pages of a PDF say of `query`, in order; `None` once `wanted`
+/// says that nobody waits for it any more.
+pub(crate) fn hits(
+    index: &PdfSearchIndex,
+    query: &str,
+    wanted: impl Fn() -> bool,
+) -> Option<Vec<SearchHit>> {
+    let mut found = Vec::new();
+    for page in (0..page_count(index)).map(PageId) {
+        if !wanted() {
+            return None;
         }
-        Some(found)
+        let text = match index.page_text(page) {
+            Ok(text) => text,
+            Err(err) => {
+                tracing::warn!("text of page {}: {err}", page.0);
+                continue;
+            }
+        };
+        found.extend(find_all(&text, query).into_iter().map(|range| SearchHit {
+            page,
+            char_offset: range.start,
+            match_len: range.len(),
+        }));
+    }
+    Some(found)
+}
+
+/// Whether some page of a PDF has words; a scan has none.
+pub(crate) fn has_text(index: &PdfSearchIndex) -> bool {
+    (0..page_count(index)).any(|page| {
+        index
+            .page_text(PageId(page))
+            .is_ok_and(|text| !text.trim().is_empty())
+    })
+}
+
+impl Pages {
+    /// What the pages say of `query`, see [`hits`].
+    fn matches(&self, query: &str, wanted: impl Fn() -> bool) -> Option<Vec<(f32, Spot)>> {
+        let hits = hits(&self.index, query, wanted)?;
+        Some(
+            hits.into_iter()
+                .map(|hit| (self.top(hit.page.0), Spot::Page(hit)))
+                .collect(),
+        )
     }
 
     fn top(&self, page: u64) -> f32 {
@@ -103,15 +120,6 @@ impl Pages {
     /// How many pages start at or above `y`.
     fn pages_down_to(&self, y: f32) -> usize {
         self.rects.partition_point(|rect| rect.1 <= y.max(0.0))
-    }
-
-    /// Whether some page has words; a scan has none.
-    fn has_text(&self) -> bool {
-        (0..self.len()).any(|page| {
-            self.index
-                .page_text(PageId(page))
-                .is_ok_and(|text| !text.trim().is_empty())
-        })
     }
 
     /// World boxes of `hit`, one per line it is on.
@@ -208,7 +216,9 @@ impl Finder {
             let blank = all.is_empty()
                 && is_pdf
                 && nothing_written
-                && looked_in.as_ref().is_none_or(|pages| !pages.has_text());
+                && looked_in
+                    .as_ref()
+                    .is_none_or(|pages| !has_text(&pages.index));
             Some((all, blank))
         })
         .await
@@ -234,7 +244,9 @@ impl Finder {
         let blank = self.pages.is_some()
             && unwritten
             && match pages {
-                Some(pages) => !off_thread(move || pages.has_text()).await.unwrap_or(true),
+                Some(pages) => !off_thread(move || has_text(&pages.index))
+                    .await
+                    .unwrap_or(true),
                 None => true,
             };
         if !self.current(id) {

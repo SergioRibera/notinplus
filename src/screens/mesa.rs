@@ -329,7 +329,7 @@ impl Component for Open {
         let open_mesa = use_hook(|| Rc::new(Cell::new(self.id)));
         open_mesa.set(self.id);
         use_provide_context(move || {
-            crate::find::Everywhere(EventHandler::new(move |query: String| {
+            crate::find::Everywhere::Here(EventHandler::new(move |query: String| {
                 let mesa = open_mesa.get();
                 let Some(data) = LibraryView::get().data() else {
                     return;

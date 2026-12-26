@@ -204,6 +204,15 @@ fn sibling_markdown(path: &std::path::Path) -> std::path::PathBuf {
 fn menu(session: &Session, anchor: Area) {
     let file = session.file.clone();
     let mut entries = Vec::new();
+    let doc = session.doc;
+    if crate::find::offered(doc, None) {
+        entries.push(ActionEntry::Item(
+            Action::closing(tr!("find-bar-open"), move || crate::find::open(doc, None))
+                .icon(lucide::text_search())
+                .shortcut("Ctrl F"),
+        ));
+        entries.push(ActionEntry::Divider);
+    }
     if OWN_WINDOWS {
         if let Some(folder) = file.path.parent().map(std::path::Path::to_path_buf) {
             entries.push(ActionEntry::Item(
@@ -482,6 +491,16 @@ impl Component for ExternalView {
         let utf8 = use_hook(|| std::str::from_utf8(file.bytes()).is_ok());
         let editable = file.kind.editable() && file.writable && utf8;
         let notices = self.notices(&state, utf8);
+        let session = self.session.clone();
+        use_provide_context(move || {
+            crate::find::Everywhere::InApp(EventHandler::new(move |typed: String| {
+                // On one window the view is over what the search opens.
+                if !OWN_WINDOWS {
+                    super::close(&session);
+                }
+                super::in_main_window(move || crate::screens::search::open(typed));
+            }))
+        });
         let gutter = if compact {
             tokens::space::GUTTER_COMPACT
         } else {
@@ -517,7 +536,7 @@ impl Component for ExternalView {
                 rect()
                     .width(Size::fill())
                     .height(Size::flex(1.0))
-                    .child(body),
+                    .child(crate::find::around(self.session.doc, None, None, body)),
             )
             .maybe_child(compact.then(|| self.bottom_bar(&state, editable, &p)))
     }

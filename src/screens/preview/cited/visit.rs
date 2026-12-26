@@ -29,7 +29,7 @@ pub(super) struct Desk {
     _alone: MutexGuard<'static, ()>,
 }
 
-fn body() -> Element {
+pub(super) fn body() -> Element {
     let data = crate::state::LibraryView::get().data();
     rect()
         .expanded()
@@ -72,6 +72,16 @@ impl Desk {
 
     /// `page` and, beside it, `other` or an empty pane.
     pub(super) fn showing(size: (f32, f32), page: ItemId, other: Option<ItemId>) -> Self {
+        Self::under(size, page, other, body)
+    }
+
+    /// As [`Self::showing`], with the screens `body` puts around.
+    pub(super) fn under(
+        size: (f32, f32),
+        page: ItemId,
+        other: Option<ItemId>,
+        body: fn() -> Element,
+    ) -> Self {
         let alone = DESK.lock().unwrap_or_else(PoisonError::into_inner);
         let handle = scratch::enter();
         let (mesa, note, beside) = pollster::block_on(async {

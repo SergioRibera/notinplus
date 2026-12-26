@@ -19,10 +19,12 @@ mod view;
 
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use freya::prelude::*;
 use notin_i18n::tr;
+use notin_plugin::doc::DocId;
 
 pub use recents::{Recent, clear_recents, reopen, use_recents};
 pub use view::ExternalView;
@@ -180,10 +182,15 @@ impl ExternalFile {
     }
 }
 
+/// Tells the ids of opened files from those of documents.
+const OPENED_MARK: &[u8; 8] = b"opened\0\0";
+
 /// One open view of a file: the file and the edits waiting to be written.
 #[derive(Clone, Debug)]
 pub struct Session {
     pub file: ExternalFile,
+    /// What the find bar knows the view by: the file is no document.
+    doc: DocId,
     autosave: Arc<Autosave>,
 }
 
@@ -195,8 +202,13 @@ impl PartialEq for Session {
 
 impl From<ExternalFile> for Session {
     fn from(file: ExternalFile) -> Self {
+        static OPENED: AtomicU64 = AtomicU64::new(0);
+        let mut doc = [0; 16];
+        doc[8..].copy_from_slice(OPENED_MARK);
+        doc[..8].copy_from_slice(&OPENED.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         Self {
             autosave: Arc::new(Autosave::from(file.path.clone())),
+            doc: DocId(doc),
             file,
         }
     }
@@ -308,6 +320,24 @@ fn launch_window(session: Session) {
 #[derive(Clone, Copy, PartialEq)]
 struct Shown(State<Option<Session>>);
 
+/// Put the view of `session` over the window, as phones and tablets do.
+#[cfg(test)]
+pub(crate) fn cover(session: Session) {
+    let mut shown = try_consume_root_context::<Shown>().expect("the slot of the view");
+    shown.0.set(Some(session));
+}
+
+/// Whether an opened file other than `doc` is over the whole window.
+pub(crate) fn covers(doc: DocId) -> bool {
+    try_consume_root_context::<Shown>()
+        .is_some_and(|shown| shown.0.peek().as_ref().is_some_and(|over| over.doc != doc))
+}
+
+/// Whether `doc` is an opened file with a window of its own.
+pub(crate) fn in_own_window(doc: DocId) -> bool {
+    OWN_WINDOWS && doc.0.ends_with(OPENED_MARK)
+}
+
 /// Install the slot of the view at the root of the app window.
 pub fn use_external_root() {
     let shown = use_state(|| None::<Session>);
@@ -365,6 +395,12 @@ pub fn listen() {
             Platform::get().focus_window(window);
         }
     }));
+}
+
+/// Whether the window with the library is still open to take
+/// [`in_main_window`].
+pub(crate) fn app_at_hand() -> bool {
+    !OWN_WINDOWS || MAIN.with(|main| main.get().is_some_and(|tx| !tx.is_disconnected()))
 }
 
 /// Run `run` in the app window, or here when there is no other.

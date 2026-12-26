@@ -20,7 +20,7 @@ use crate::library::PaneId;
 const CONTROL: Modifiers = Modifiers::CONTROL;
 
 /// A PDF with a line of text on each page; none for an empty one.
-fn pdf_saying(pages: &[&str]) -> Vec<u8> {
+pub(super) fn pdf_saying(pages: &[&str]) -> Vec<u8> {
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         format!(
@@ -93,19 +93,19 @@ fn pdf(pages: &[&str]) -> ItemId {
     item
 }
 
-fn named(desk: &mut Desk, key: NamedKey) {
+pub(super) fn named(desk: &mut Desk, key: NamedKey) {
     desk.key(&Key::Named(key), Modifiers::empty());
 }
 
 /// Ctrl+F, `words`, and wait for the bar to say `count`.
-fn look_for(desk: &mut Desk, words: &str, count: &str) {
+pub(super) fn look_for(desk: &mut Desk, words: &str, count: &str) {
     desk.key(&Key::Character("f".into()), CONTROL);
     desk.write(words);
     desk.until(count, |desk| desk.find(count).is_some());
 }
 
 /// Let what is on its way arrive.
-fn linger(desk: &mut Desk) {
+pub(super) fn linger(desk: &mut Desk) {
     for _ in 0..30 {
         std::thread::sleep(Duration::from_millis(10));
         desk.settle();
@@ -113,7 +113,7 @@ fn linger(desk: &mut Desk) {
 }
 
 /// Where the button called `name` is.
-fn button(desk: &Desk, name: &str) -> Option<(f64, f64)> {
+pub(super) fn button(desk: &Desk, name: &str) -> Option<(f64, f64)> {
     desk.runner.find(|node, element| {
         let accessibility = element.accessibility();
         (accessibility.builder.label()? == name).then(|| {
@@ -124,12 +124,12 @@ fn button(desk: &Desk, name: &str) -> Option<(f64, f64)> {
 }
 
 /// Whether the bar is open.
-fn open(desk: &Desk) -> bool {
+pub(super) fn open(desk: &Desk) -> bool {
     button(desk, &tr!("find-bar-close")).is_some()
 }
 
 /// Where a paragraph that says `text` is drawn.
-fn paragraph_at(desk: &Desk, text: &str) -> Option<Area> {
+pub(super) fn paragraph_at(desk: &Desk, text: &str) -> Option<Area> {
     desk.runner.find(|node, element| {
         Paragraph::try_downcast(element)
             .filter(|paragraph| {
@@ -144,8 +144,14 @@ fn paragraph_at(desk: &Desk, text: &str) -> Option<Area> {
     })
 }
 
-/// Whether something behind the text of `area` is painted in the accent.
-fn washed(shot: &std::path::Path, area: Area) -> bool {
+/// Whether something behind the text of `area` is painted in the accent,
+/// over the dark of a note.
+pub(super) fn washed(shot: &std::path::Path, area: Area) -> bool {
+    tinted(shot, area, 50)
+}
+
+/// Whether some of `area` has more blue than red by over `by`.
+pub(super) fn tinted(shot: &std::path::Path, area: Area, by: u8) -> bool {
     let picture = image::open(shot).expect("a picture").to_rgba8();
     picture
         .enumerate_pixels()
@@ -153,12 +159,12 @@ fn washed(shot: &std::path::Path, area: Area) -> bool {
             #[expect(clippy::cast_precision_loss, reason = "pixels of a screen")]
             area.contains((*x as f32, *y as f32).into())
         })
-        .filter(|(_, _, pixel)| pixel[2] > pixel[0].saturating_add(50))
+        .filter(|(_, _, pixel)| pixel[2] > pixel[0].saturating_add(by))
         .count()
         > 100
 }
 
-fn long_note() -> String {
+pub(super) fn long_note() -> String {
     let mut text = String::from("Un xilófono al empezar.\n\n");
     for line in 0..160 {
         write!(text, "Párrafo {line} de relleno, sin nada que buscar.\n\n").expect("written");

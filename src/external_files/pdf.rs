@@ -1,13 +1,16 @@
 //! A PDF read page after page, rendered from the file's bytes without a
 //! library document behind it.
 
+mod find;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use freya::prelude::*;
-use freya_pdf::{PdfDocument, TocEntry};
+use freya_pdf::{PdfDocument, PdfSearchIndex, TocEntry};
 use notin_i18n::tr;
+use notin_plugin::doc::DocId;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
     Lazy, Notice, NoticeTone, Spinner, TapExt, Text, TextRole, tokens, width_class,
@@ -82,6 +85,8 @@ impl Component for PdfBody {
                 renderer: Renderer::from(doc.clone()),
                 contents: Rc::new(doc.table_of_contents()),
                 sizes: Rc::new(doc.page_sizes().to_vec()),
+                index: PdfSearchIndex::new(doc),
+                doc: self.session.doc,
             }
             .into_element(),
         }
@@ -204,6 +209,9 @@ struct Pages {
     renderer: Renderer,
     contents: Rc<Vec<TocEntry>>,
     sizes: Rc<Vec<(f32, f32)>>,
+    index: PdfSearchIndex,
+    /// What the find bar knows the file by.
+    doc: DocId,
 }
 
 impl PartialEq for Pages {
@@ -228,6 +236,10 @@ impl Component for Pages {
             .mul_add(-gutter, *viewport.read())
             .clamp(120.0, MAX_PAGE_WIDTH);
         let placed = Rc::new(layout(&self.sizes, column));
+        let column_seen = use_hook(find::Column::default);
+        column_seen.lay(&placed, column);
+        let marked = find::use_find(self.doc, &self.index, scroll, &column_seen);
+        let marked = marked.read().clone();
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -246,6 +258,8 @@ impl Component for Pages {
                     width: column,
                     height,
                     bitmap,
+                    marked: marked.on(index),
+                    points: self.sizes[index].0,
                     ratio: {
                         let (w, h) = self.sizes[index];
                         h / w.max(1.0)
@@ -264,6 +278,7 @@ impl Component for Pages {
                     .width(Size::fill())
                     .height(Size::fill())
                     .on_sized(move |e: Event<SizedEventData>| {
+                        column_seen.set_height(e.area.height());
                         viewport.set_if_modified(e.area.width());
                     })
                     .child(notin_ui_kit::ScrollContent::new(
@@ -304,8 +319,12 @@ struct Page {
     height: f32,
     /// Width of the bitmap to render.
     bitmap: u32,
+    /// Width of the page in its own points.
+    points: f32,
     /// Height over width of the page.
     ratio: f32,
+    /// The words the find bar shows on it.
+    marked: Rc<Vec<freya_canvas_bg::Rect>>,
 }
 
 impl Component for Page {
@@ -332,6 +351,7 @@ impl Component for Page {
                 }
             });
         });
+        let scale = self.width / self.points.max(1.0);
         rect()
             .width(Size::fill())
             .cross_align(Alignment::Center)
@@ -347,7 +367,12 @@ impl Component for Page {
                         ImageViewer::new((key, bytes))
                             .width(Size::fill())
                             .height(Size::fill())
-                    })),
+                    }))
+                    .children(
+                        self.marked
+                            .iter()
+                            .map(|line| find::wash(line, scale).into_element()),
+                    ),
             )
     }
 }

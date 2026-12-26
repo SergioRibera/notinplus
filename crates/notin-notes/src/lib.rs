@@ -10,7 +10,7 @@ use notin_sdk::tr;
 
 pub mod anchor;
 mod face;
-mod find;
+pub mod find;
 mod highlight;
 pub mod index;
 pub mod kind;

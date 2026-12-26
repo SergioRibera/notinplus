@@ -53,9 +53,41 @@ pub(crate) fn open(doc: DocId, pane: Option<PaneKey>) {
 }
 
 /// Opens the search over everything with what was typed; whoever has its
-/// own (a mesa and its palette) provides it.
+/// own (a mesa and its palette) or none of the library around provides it.
 #[derive(Clone, PartialEq)]
-pub(crate) struct Everywhere(pub(crate) EventHandler<String>);
+pub(crate) enum Everywhere {
+    Here(EventHandler<String>),
+    /// From an opened file, in the window of the app: not there once that
+    /// window is closed.
+    InApp(EventHandler<String>),
+}
+
+impl Everywhere {
+    fn reachable(&self) -> bool {
+        match self {
+            Self::Here(_) => true,
+            Self::InApp(_) => crate::external_files::app_at_hand(),
+        }
+    }
+
+    fn open(&self, typed: String) {
+        let (Self::Here(open) | Self::InApp(open)) = self;
+        open.call(typed);
+    }
+}
+
+/// Let what is on screen as `doc` be searched, outside of a face: `on_find`
+/// runs with what the reader does in the bar. A hook.
+pub(crate) fn use_finder(doc: DocId, mut on_find: impl FnMut(FindRequest) + 'static) {
+    use_hook(move || {
+        let requests = host::shell().finds(doc, None);
+        spawn(traced!("task::find::requests", async move {
+            while let Ok(request) = requests.recv_async().await {
+                on_find(request);
+            }
+        }));
+    });
+}
 
 /// `face` with the find bar over it when asked for.
 pub(crate) fn around(
@@ -96,10 +128,21 @@ struct Layered {
     slot: Option<ViewSlot>,
 }
 
+impl Layered {
+    /// Whether the keys are for this document: its pane is in use, and
+    /// neither a sheet nor an opened file is over it.
+    fn has_keys(self) -> bool {
+        focused(self.slot)
+            && ModalController::get().depth() == 0
+            && !crate::external_files::covers(self.doc)
+    }
+}
+
 impl Component for Layered {
     #[sismo::function("find::layer")]
     fn render(&self) -> impl IntoElement {
-        let (doc, pane, slot) = (self.doc, self.pane, self.slot);
+        let target = *self;
+        let (doc, pane) = (self.doc, self.pane);
         let mut shown = use_state(|| false);
         // Counts the times it was asked for, to take the keyboard again.
         let mut asked = use_state(|| 0_u32);
@@ -145,11 +188,7 @@ impl Component for Layered {
                     && !e.modifiers.alt();
                 let asks =
                     command && matches!(&e.key, Key::Character(c) if c.eq_ignore_ascii_case("f"));
-                if asks
-                    && focused(slot)
-                    && ModalController::get().depth() == 0
-                    && offered(doc, pane)
-                {
+                if asks && target.has_keys() && offered(doc, pane) {
                     e.stop_propagation();
                     e.prevent_default();
                     open(doc, pane);
@@ -306,7 +345,7 @@ impl Component for FindBar {
         let reply = said.read().clone();
         let typed = !query.read().trim().is_empty();
         let steps = matches!(reply.outcome, FindOutcome::Found { .. });
-        let slot = self.target.slot;
+        let target = self.target;
         let close = self.close.clone();
         let (typing, entering) = (search.clone(), search.clone());
         let bar = rect()
@@ -351,13 +390,15 @@ impl Component for FindBar {
             })
             .max_width(Size::percent(100.0))
             .corner_radius(tokens::radius::LG)
-            .on_sized(move |e: Event<SizedEventData>| mask.publish(e.area))
+            .on_sized(move |e: Event<SizedEventData>| {
+                // The pen writes in the window of the app alone.
+                if !crate::external_files::in_own_window(target.doc) {
+                    mask.publish(e.area);
+                }
+            })
             .on_pointer_down(|e: Event<PointerEventData>| e.stop_propagation())
             .on_global_key_down(move |e: Event<KeyboardEventData>| {
-                if e.key == Key::Named(NamedKey::Escape)
-                    && focused(slot)
-                    && ModalController::get().depth() == 0
-                {
+                if e.key == Key::Named(NamedKey::Escape) && target.has_keys() {
                     e.stop_propagation();
                     close.call(());
                 }
@@ -452,7 +493,8 @@ fn below(
     } else if let Some(note) = reply.note.as_ref().filter(|_| listing) {
         parts.push(Text::new(note.clone()).role(TextRole::Hint).into_element());
     }
-    if typed && (textless || reply.outcome == FindOutcome::Nothing) {
+    let reachable = everywhere.as_ref().is_none_or(Everywhere::reachable);
+    if typed && reachable && (textless || reply.outcome == FindOutcome::Nothing) {
         let (query, close) = (search.query, close.clone());
         parts.push(
             Button::new(tr!("find-bar-everywhere"))
@@ -462,7 +504,7 @@ fn below(
                     let typed = query.peek().trim().to_owned();
                     close.call(());
                     match &everywhere {
-                        Some(Everywhere(open)) => open.call(typed),
+                        Some(everywhere) => everywhere.open(typed),
                         None => crate::screens::search::open(typed),
                     }
                 })

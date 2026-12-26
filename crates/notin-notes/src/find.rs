@@ -1,4 +1,5 @@
-//! Looking for words in the note, for the find bar of the shell.
+//! Looking for words in the note, for the find bar of the shell. Any page
+//! that shows markdown with the editor can use it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -25,11 +26,21 @@ type Place = (TextTarget, std::ops::Range<usize>);
 
 /// What the search needs of the page.
 #[derive(Clone)]
-pub(crate) struct Page {
-    pub(crate) controller: EditorController,
-    pub(crate) scroll: ScrollController,
-    pub(crate) viewport: State<Option<Area>>,
-    pub(crate) content_top: Rc<Cell<f32>>,
+pub struct Page {
+    pub controller: EditorController,
+    pub scroll: ScrollController,
+    /// Where the scrolled view is laid out.
+    pub viewport: State<Option<Area>>,
+    /// Top of the content of the view, which moves as it scrolls.
+    pub content_top: Rc<Cell<f32>>,
+}
+
+impl std::fmt::Debug for Page {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Page")
+            .field("content_top", &self.content_top)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Page {
@@ -131,6 +142,20 @@ pub(crate) fn use_find(
     page: &Page,
     markdown: State<String>,
 ) -> State<Rc<Vec<FoundText>>> {
+    let (found, answer) = use_finder(page, markdown);
+    ctx.use_find(answer);
+    found
+}
+
+/// The search over a page: the words to wash in the editor, and what
+/// answers the find bar. A hook: call it from the page's render.
+pub fn use_finder(
+    page: &Page,
+    markdown: State<String>,
+) -> (
+    State<Rc<Vec<FoundText>>>,
+    impl FnMut(FindRequest) + 'static + use<>,
+) {
     let mut found = use_state(Rc::<Vec<FoundText>>::default);
     // An edit moves the words from under the wash; the next step finds
     // them again.
@@ -142,9 +167,9 @@ pub(crate) fn use_find(
     });
     let kept = use_hook(|| Rc::new(RefCell::new(Kept::default())));
     let latest = use_hook(|| Rc::new(Cell::new(0_u64)));
-    ctx.use_find({
+    let answer = {
         let page = page.clone();
-        move |request| {
+        move |request: FindRequest| {
             latest.set(latest.get().wrapping_add(1));
             match request.step {
                 FindStep::Opened => kept.borrow_mut().from = page.first_seen(),
@@ -160,8 +185,8 @@ pub(crate) fn use_find(
             let (page, kept, latest) = (page.clone(), Rc::clone(&kept), Rc::clone(&latest));
             spawn(run(page, kept, latest, found, request));
         }
-    });
-    found
+    };
+    (found, answer)
 }
 
 #[allow(clippy::future_not_send, reason = "runs on the UI executor")]

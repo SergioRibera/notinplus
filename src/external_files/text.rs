@@ -1,7 +1,7 @@
 //! Markdown and plain text files in the app's editor, their edits
 //! written back to the file a second after the typing stops.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,6 +98,19 @@ impl Component for TextBody {
         let controller = use_editor_controller();
         let state = self.state;
         let editable = self.editable;
+        let scroll = use_scroll_controller(ScrollConfig::default);
+        let mut viewport = use_state(|| None::<Area>);
+        let content_top = use_hook(|| Rc::new(Cell::new(0.0_f32)));
+        let (found, on_find) = notin_notes::find::use_finder(
+            &notin_notes::find::Page {
+                controller,
+                scroll,
+                viewport,
+                content_top: Rc::clone(&content_top),
+            },
+            state.text,
+        );
+        crate::find::use_finder(self.session.doc, on_find);
         use_hook(|| self.spawn_writer());
         use_drop({
             let autosave = Arc::clone(&self.session.autosave);
@@ -132,6 +145,7 @@ impl Component for TextBody {
                         );
                     });
                 })
+                .found(found.read().clone())
                 .width(Size::fill())
                 .max_width(Size::px(COLUMN_WIDTH))
                 .padding((24., 20., 120., 20.));
@@ -151,13 +165,19 @@ impl Component for TextBody {
                     )
             }))
             .child(
-                ScrollView::new()
+                ScrollView::new_controlled(scroll)
                     .width(Size::fill())
                     .height(Size::flex(1.))
+                    .on_sized(move |e: Event<SizedEventData>| {
+                        viewport.set_if_modified(Some(e.area));
+                    })
                     .child(notin_ui_kit::ScrollContent::new(
                         rect()
                             .width(Size::fill())
                             .cross_align(Alignment::Center)
+                            .on_sized(move |e: Event<SizedEventData>| {
+                                content_top.set(e.area.min_y());
+                            })
                             .child(editor),
                     )),
             )
