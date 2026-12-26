@@ -788,7 +788,6 @@ impl Component for TextBlock {
             if !read_only && let Some(atom) = atom_at(&holder.read(), location, &content_for_press)
             {
                 event.stop_propagation();
-                event.prevent_default();
                 shared_for_press
                     .controller
                     .open_atom_menu(Some(AtomSlot { target, atom }));
@@ -797,7 +796,6 @@ impl Component for TextBlock {
             if read_only {
                 if let Some(url) = link {
                     event.stop_propagation();
-                    event.prevent_default();
                     shared_for_press.on_link.call(&url);
                 }
                 return;
@@ -821,8 +819,9 @@ impl Component for TextBlock {
                 menu.set_if_modified(None);
                 return;
             }
+            // Only this event: preventing it would also take the mouse press
+            // from whatever holds the text, or not, by the order they come in.
             event.stop_propagation();
-            event.prevent_default();
             if let Some(url) = link.filter(|_| command_for_press.get()) {
                 shared_for_press.on_link.call(&url);
                 return;
