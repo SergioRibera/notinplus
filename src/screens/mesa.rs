@@ -71,8 +71,8 @@ impl Ops {
     /// Ask what to open in a new tab of `pane`.
     #[sismo::function("mesa::new_tab")]
     pub fn new_tab(self, pane: PaneId) {
-        crate::flows::pickers::document_picker(crate::flows::pickers::Purpose::NewTab {
-            pane: Some(pane),
+        crate::flows::pickers::document_picker(crate::flows::pickers::Purpose::Open {
+            at: Some((pane, crate::space::Spot::Tab)),
         });
     }
 
@@ -415,6 +415,10 @@ impl Component for Open {
                 ui,
                 focus: focus.clone(),
             })
+            .maybe_child(
+                (self.data.open_desk_id() == Some(self.id) && self.data.open_desk_unexplained())
+                    .then_some(bar::OpenDeskHint),
+            )
             .child(
                 rect()
                     .width(Size::fill())
@@ -548,9 +552,9 @@ impl Shortcuts {
                     true
                 }
                 ("o", false) => {
-                    crate::flows::pickers::document_picker(
-                        crate::flows::pickers::Purpose::NewTab { pane },
-                    );
+                    crate::flows::pickers::document_picker(crate::flows::pickers::Purpose::Open {
+                        at: pane.map(|pane| (pane, crate::space::Spot::Tab)),
+                    });
                     true
                 }
                 (",", _) => {

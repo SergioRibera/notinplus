@@ -13,9 +13,9 @@ use notin_ui_kit::{
     Trailing,
 };
 
-use crate::library::{FolderId, ItemId, LinkKind, PaneId, ROOT_FOLDER, TabTarget};
+use crate::library::{FolderId, ItemId, LinkKind, PaneId, ROOT_FOLDER, TabTarget, WorkspaceId};
 use crate::references::kind_color;
-use crate::space::OpenHint;
+use crate::space::{OpenHint, Spot};
 use crate::state::LibraryView;
 
 /// Why the document selector is open.
@@ -27,9 +27,9 @@ pub enum Purpose {
     UseAsNotebook { of: ItemId },
     /// Pick which document gets a new notebook.
     NotebookFor,
-    /// Open the picked document in a new tab of `pane` (or the focused
-    /// pane).
-    NewTab { pane: Option<PaneId> },
+    /// Open the picked document at `spot` of `pane`, or where the user
+    /// is.
+    Open { at: Option<(PaneId, Spot)> },
 }
 
 impl Purpose {
@@ -38,7 +38,7 @@ impl Purpose {
             Self::Link { .. } => tr!("flows-pickers-link-title"),
             Self::UseAsNotebook { .. } => tr!("flows-pickers-use-canvas-title"),
             Self::NotebookFor => tr!("flows-pickers-notebook-for-title"),
-            Self::NewTab { .. } => tr!("flows-pickers-new-tab-title"),
+            Self::Open { .. } => tr!("flows-pickers-new-tab-title"),
         }
     }
 
@@ -46,7 +46,7 @@ impl Purpose {
         match self {
             Self::Link { from } => Some(from),
             Self::UseAsNotebook { of } => Some(of),
-            Self::NotebookFor | Self::NewTab { .. } => None,
+            Self::NotebookFor | Self::Open { .. } => None,
         }
     }
 
@@ -56,7 +56,7 @@ impl Purpose {
             Self::UseAsNotebook { .. } => crate::plugins::catalog()
                 .notebook_kind()
                 .map(|kind| kind.info().id.into_owned()),
-            Self::Link { .. } | Self::NotebookFor | Self::NewTab { .. } => None,
+            Self::Link { .. } | Self::NotebookFor | Self::Open { .. } => None,
         }
     }
 
@@ -66,9 +66,12 @@ impl Purpose {
             Self::Link { from } => link(from, item, LinkKind::Related),
             Self::UseAsNotebook { of } => link(of, item, LinkKind::Companion),
             Self::NotebookFor => crate::notebooks::new_notebook(item),
-            Self::NewTab { pane } => crate::space::open(
+            Self::Open { at } => crate::space::open(
                 TabTarget::Item(item),
-                pane.map_or(OpenHint::Focused, OpenHint::InPane),
+                at.map_or(OpenHint::Focused, |(pane, spot)| OpenHint::At {
+                    pane,
+                    spot,
+                }),
             ),
         }
     }
@@ -210,7 +213,7 @@ impl Component for DocumentPicker {
                 .child(Group::default().children(rows))
             }))
             .maybe_child(empty.then(|| {
-                let can_create = matches!(purpose, Purpose::NewTab { .. }) && !typed.is_empty();
+                let can_create = matches!(purpose, Purpose::Open { .. }) && !typed.is_empty();
                 rect()
                     .width(Size::fill())
                     .spacing(10.0)
@@ -356,6 +359,50 @@ pub fn notebook_sheet(item: ItemId) {
                         }),
                 ),
         )
+        .open();
+}
+
+/// Pick a mesa: what is open here, then the saved ones. `except` is
+/// left out.
+#[sismo::function("flows::mesa_picker")]
+pub fn mesa_picker(
+    title: String,
+    except: Option<WorkspaceId>,
+    on_pick: impl Fn(WorkspaceId) + 'static,
+) {
+    let Some(data) = LibraryView::get().peek_data() else {
+        return;
+    };
+    let on_pick = Rc::new(on_pick);
+    let desks = data.desks(crate::sync::snapshot().device);
+    let rows: Vec<Element> = desks
+        .open
+        .into_iter()
+        .chain(desks.saved.iter().copied())
+        .filter(|w| Some(w.id) != except)
+        .map(|w| {
+            let id = w.id;
+            let on_pick = Rc::clone(&on_pick);
+            ListRow::new(data.workspace_title(id))
+                .subtitle(tr!("home-desk-tab-count", "count" => w.tabs().count()))
+                .icon(freya::icons::lucide::layout_grid())
+                .on_press(move |_| {
+                    ModalController::get().close();
+                    on_pick(id);
+                })
+                .into_element()
+        })
+        .collect();
+    Sheet::titled(title)
+        .child(if rows.is_empty() {
+            EmptyState::new(
+                freya::icons::lucide::layout_grid(),
+                tr!("flows-pickers-no-desks"),
+            )
+            .into_element()
+        } else {
+            Group::default().children(rows).into_element()
+        })
         .open();
 }
 

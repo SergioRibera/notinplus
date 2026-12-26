@@ -756,6 +756,26 @@ pub fn start() {
     }
 }
 
+/// Who this device is, also before [`start`] ran. `None` until it synced
+/// for the first time.
+#[must_use]
+#[sismo::function("sync::known_device")]
+pub fn known_device() -> Option<DeviceId> {
+    static STORED: OnceLock<DeviceId> = OnceLock::new();
+    snapshot().device.or_else(|| {
+        if let Some(id) = STORED.get() {
+            return Some(*id);
+        }
+        let path = bodies::root_dir().join(PROFILE_FILE);
+        if !path.exists() {
+            return None;
+        }
+        DeviceProfile::load_or_create(&path, &default_device_name())
+            .ok()
+            .map(|profile| *STORED.get_or_init(|| profile.id()))
+    })
+}
+
 fn default_device_name() -> String {
     if cfg!(target_os = "android") {
         return "Android".to_owned();

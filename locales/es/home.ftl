@@ -70,3 +70,7 @@ home-card-shared-with-more = Compartís con { $name } y { $count } más
 # $name: quien organiza.
 home-card-shared-by = De { $name }
 home-card-shared-paused = en pausa
+home-desks-earlier = ANTERIORES
+# $device: nombre del dispositivo vinculado.
+home-open-on-device = Lo abierto en { $device }
+home-open-on-other-device = Lo abierto en otro dispositivo

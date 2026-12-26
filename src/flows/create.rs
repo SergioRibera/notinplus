@@ -1464,39 +1464,19 @@ pub fn new_mesa() {
                             return;
                         };
                         let mut lib = handle.lock().await;
-                        let open_now: Vec<TabTarget> = lib
-                            .active_workspace()
-                            .and_then(|w| lib.workspace(w))
-                            .map(|w| {
-                                w.layout
-                                    .leaves()
-                                    .into_iter()
-                                    .flat_map(|p| p.tabs.iter().map(|t| t.target))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let workspace = match lib.create_workspace(&title, None).await {
-                            Ok(w) => w,
+                        let shown = crate::space::on_screen();
+                        let made = match how {
+                            StartWith::Empty => lib.create_workspace(&title, None).await,
+                            StartWith::OpenNow => lib.keep_what_is_open(shown, &title).await,
+                            StartWith::Pick => lib.create_workspace_of(&title, &chosen).await,
+                        };
+                        let workspace = match made {
+                            Ok(workspace) => workspace,
                             Err(err) => {
                                 tracing::error!("new mesa: {err}");
                                 return;
                             }
                         };
-                        let targets: Vec<TabTarget> = match how {
-                            StartWith::Empty => Vec::new(),
-                            StartWith::OpenNow => open_now,
-                            StartWith::Pick => chosen.into_iter().map(TabTarget::Item).collect(),
-                        };
-                        if let Err(err) = lib.set_active_workspace(Some(workspace)).await {
-                            tracing::error!("activate mesa: {err}");
-                        }
-                        for target in targets {
-                            if let Err(err) =
-                                crate::space::open_in(&mut lib, target, OpenHint::Focused).await
-                            {
-                                tracing::error!("mesa tab: {err}");
-                            }
-                        }
                         drop(lib);
                         crate::space::open_space(workspace);
                     }));

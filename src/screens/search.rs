@@ -88,7 +88,7 @@ impl Line {
                 crate::flows::pickers::create_quick(
                     (**entry).clone(),
                     name.clone(),
-                    crate::flows::pickers::Purpose::NewTab { pane: None },
+                    crate::flows::pickers::Purpose::Open { at: None },
                 );
             }
         }

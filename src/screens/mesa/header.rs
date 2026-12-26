@@ -73,7 +73,7 @@ impl TabLook {
 #[sismo::function("mesa::header_menu_for")]
 fn menu_for(tab: &PaneTab, data: &Arc<LibraryData>, slot: Option<ViewSlot>, at: CursorPoint) {
     if let Some(item) = tab.item() {
-        let mut entries = crate::actions::for_item(data, item, crate::actions::Origin::Header);
+        let mut entries = crate::actions::for_open_item(data, item, at);
         let (doc, pane) = (
             crate::plugins::content::doc_id(item),
             slot.map(crate::plugins::faces::pane_key),

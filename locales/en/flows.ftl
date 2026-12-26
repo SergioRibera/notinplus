@@ -36,6 +36,9 @@ flows-fate-keep-hint = They stay in the library, unlinked.
 flows-fate-trash = Move them to the trash too
 flows-fate-trash-hint = They can be restored together.
 # $title: desk name.
-flows-delete-desk-title = Delete the desk “{ $title }”?
-flows-delete-desk-hint = The documents stay in the library. Only this group of tabs closes.
-flows-delete-desk = Delete desk
+flows-desk-deleted = Desk “{ $title }” deleted. Its documents are still in the library.
+flows-desk-emptied = { $count ->
+    [one] { $count } tab closed
+   *[other] { $count } tabs closed
+}
+flows-desk-saved = Desk “{ $title }” saved

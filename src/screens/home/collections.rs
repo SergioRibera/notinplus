@@ -378,10 +378,7 @@ impl Component for CollectionCard {
         };
         let data = Arc::clone(&self.data);
         let menu = move |at: CursorPoint| {
-            crate::actions::show(
-                crate::actions::for_item(&data, item, crate::actions::Origin::Library),
-                at,
-            );
+            crate::actions::show(crate::actions::for_item(&data, item, at), at);
         };
         let more = menu.clone();
         let head = rect()

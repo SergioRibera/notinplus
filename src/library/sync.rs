@@ -175,16 +175,17 @@ impl Library {
                 upsert(&mut self.data.links.links, link, |l| l.id);
                 self.persist_links()?;
             }
+            // What is open here is this device's to say: the copy the
+            // others hold is replaced with it.
+            SyncRecord::Workspace(workspace) if self.data.desks.open == Some(workspace.id) => {
+                self.reassert_open_desk(workspace.updated_at, yard)?;
+            }
             SyncRecord::Workspace(mut workspace) => {
                 yard.revive(Buried::Workspace, workspace.id.0);
                 if let Some(held) = self.data.workspaces.workspace(workspace.id) {
                     workspace.keep_view_of(held);
                 }
                 upsert(&mut self.data.workspaces.workspaces, workspace, |w| w.id);
-                if self.data.workspaces.active.is_none() {
-                    self.data.workspaces.active =
-                        self.data.workspaces.workspaces.first().map(|w| w.id);
-                }
                 self.persist_workspaces()?;
             }
             SyncRecord::Snapshot {
@@ -255,9 +256,29 @@ impl Library {
         Ok(true)
     }
 
+    /// Make this device's open desk newer than what another device says
+    /// of it as of `than`.
+    fn reassert_open_desk(&mut self, than: u64, yard: &mut Graveyard) -> Result<()> {
+        if let Some(desk) = self
+            .data
+            .desks
+            .open
+            .and_then(|id| self.data.workspaces.workspace_mut(id))
+        {
+            yard.revive(Buried::Workspace, desk.id.0);
+            desk.updated_at = desk.updated_at.max(than + 1);
+        }
+        self.persist_workspaces()
+    }
+
     /// Something was deleted on another device: delete it here too.
     #[sismo::function("library::sync::apply_gone")]
     async fn apply_gone(&mut self, stone: &Tombstone, yard: &mut Graveyard) -> Result<()> {
+        if stone.kind == Buried::Workspace
+            && self.data.desks.open == Some(super::WorkspaceId(stone.id))
+        {
+            return self.reassert_open_desk(stone.at, yard);
+        }
         yard.bury(stone.kind, stone.id, stone.at);
         match stone.kind {
             Buried::Item => {
@@ -290,8 +311,7 @@ impl Library {
                 let id = super::WorkspaceId(stone.id);
                 self.data.workspaces.workspaces.retain(|w| w.id != id);
                 if self.data.workspaces.active == Some(id) {
-                    self.data.workspaces.active =
-                        self.data.workspaces.workspaces.first().map(|w| w.id);
+                    self.data.workspaces.active = self.data.desks.open;
                 }
                 self.persist_workspaces()?;
             }

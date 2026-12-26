@@ -770,6 +770,46 @@ pub fn edit_folder(folder: FolderId) {
     });
 }
 
+/// The sheet that names a mesa that has no name: what is open, or one
+/// left from before.
+#[sismo::function("flows::save_as_mesa_form")]
+pub fn save_as_mesa(workspace: WorkspaceId) {
+    let Some(data) = LibraryView::get().peek_data() else {
+        return;
+    };
+    let Some(desk) = data.workspace(workspace) else {
+        return;
+    };
+    let suggested = data.workspace_summary(desk);
+    let spec = FormSpec {
+        title: tr!("flows-forms-save-desk"),
+        kind_icon: Some(freya::icons::lucide::layout_grid()),
+        kind_color: Some(palette().highlighters[2]),
+        color: true,
+        placeholder: suggested.clone(),
+        submit: tr!("common-save"),
+        ..FormSpec::default()
+    };
+    let initial = FormValues {
+        color: desk.color,
+        ..FormValues::default()
+    };
+    open(spec, initial, move |values| {
+        let suggested = suggested.clone();
+        state::edit(crate::state::LibraryEdit::SaveDesk, async move |lib| {
+            let typed = values.name.trim();
+            let name = if typed.is_empty() { &suggested } else { typed };
+            lib.rename_workspace(workspace, name).await?;
+            lib.set_workspace_color(workspace, values.color).await?;
+            let title = lib.workspace_title(workspace);
+            notin_ui_kit::Toasts::get().show(notin_ui_kit::Toast::new(
+                tr!("flows-desk-saved", "title" => title),
+            ));
+            Ok(())
+        });
+    });
+}
+
 /// The edit sheet of a mesa.
 #[sismo::function("flows::edit_mesa_form")]
 pub fn edit_mesa(workspace: WorkspaceId) {

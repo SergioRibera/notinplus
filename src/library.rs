@@ -22,6 +22,7 @@
 #![allow(clippy::unused_async)]
 
 pub mod bodies;
+mod desks;
 pub mod error;
 pub mod formats;
 pub mod graveyard;
@@ -47,6 +48,7 @@ use notin_i18n::tr;
 /// device is expected to stay away.
 const TOMBSTONE_TTL_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 
+pub use self::desks::{Desks, LocalDesks};
 pub use self::error::{LibraryError, NotFoundKind, Result};
 pub use self::import::{Conflict, ImportPlan, ImportReceipt, Resolution, Review};
 pub use self::links::{Link, LinkIndex, LinkKind};
@@ -88,6 +90,7 @@ pub struct LibraryData {
     index: LibraryIndex,
     workspaces: WorkspaceIndex,
     links: LinkIndex,
+    desks: LocalDesks,
 }
 
 impl std::ops::Deref for Library {
@@ -125,6 +128,10 @@ impl Library {
             }
         }
         let links = index::load_links(&client).await?;
+        let desks = desks::load(&client).await.unwrap_or_else(|err| {
+            tracing::error!("open desk: {err}");
+            LocalDesks::default()
+        });
         sismo::counter!("library.items", index.items.len());
         sismo::counter!("library.folders", index.folders.len());
         sismo::counter!("library.links", links.links.len());
@@ -134,9 +141,10 @@ impl Library {
                 index,
                 workspaces,
                 links,
+                desks,
             },
         };
-        lib.ensure_default_workspace().await?;
+        lib.ensure_open_desk()?;
         lib.forget_closed_drafts();
         lib.compact_tombstones().await?;
         Ok(lib)
@@ -196,8 +204,8 @@ impl Library {
         if self.data.workspaces.workspace(id).is_some() {
             return Ok(id);
         }
-        let mut workspace = Workspace::fresh(id, title.trim().to_owned(), None, now_millis());
-        workspace.named = !workspace.name.is_empty();
+        let mut workspace = Workspace::fresh(id, desk_name(title), None, now_millis());
+        workspace.named = true;
         workspace.device = crate::sync::snapshot().device;
         if let Some(pane) = workspace.layout.leaves_mut().into_iter().next() {
             pane.tabs = docs.iter().copied().map(PaneTab::new).collect();
@@ -207,21 +215,130 @@ impl Library {
         Ok(id)
     }
 
-    /// Guarantee a non-empty [`WorkspaceIndex`]: the switcher assumes
-    /// at least one workspace exists and that `active` points at it.
-    /// Idempotent — a fresh install mints "Workspace 1" exactly once;
-    /// subsequent opens pass through.
-    #[sismo::function("library::ensure_default_workspace")]
-    async fn ensure_default_workspace(&mut self) -> Result<()> {
-        if !self.data.workspaces.workspaces.is_empty() {
-            if self.data.workspaces.active.is_none() {
-                self.data.workspaces.active = Some(self.data.workspaces.workspaces[0].id);
-                self.persist_workspaces()?;
-            }
-            return Ok(());
+    /// Make sure this device has its open desk: the mesa it had, or a
+    /// new one. The mesa to go back to is that one unless another was
+    /// left open.
+    #[sismo::function("library::ensure_open_desk")]
+    fn ensure_open_desk(&mut self) -> Result<()> {
+        let me = crate::sync::known_device();
+        let picked = self.data.desks.pick(&self.data.workspaces, me);
+        if picked.is_none() || picked != self.data.desks.open {
+            self.set_open_desk(picked)?;
         }
-        self.create_workspace("", None).await?;
+        let active = self.data.workspaces.active;
+        if active.is_none_or(|id| self.data.workspaces.workspace(id).is_none()) {
+            self.data.workspaces.active = self.data.desks.open;
+            self.persist_view()?;
+        }
         Ok(())
+    }
+
+    /// Make `id` the open desk, or a new empty mesa when there is none.
+    fn set_open_desk(&mut self, id: Option<WorkspaceId>) -> Result<()> {
+        let id = id.unwrap_or_else(|| {
+            let id = WorkspaceId::new_v4();
+            let mut desk = Workspace::fresh(id, String::new(), None, now_millis());
+            desk.device = crate::sync::known_device();
+            self.data.workspaces.workspaces.push(desk);
+            id
+        });
+        self.data.desks.open = Some(id);
+        self.persist_desks()?;
+        self.persist_workspaces()
+    }
+
+    #[sismo::function("library::persist_desks")]
+    fn persist_desks(&self) -> Result<()> {
+        index::store(
+            &self.client,
+            desks::DESKS_KEY,
+            index::encode(&self.data.desks)?,
+        );
+        shared::notify();
+        Ok(())
+    }
+
+    /// Give the open desk a name: it becomes a mesa, as it is, and this
+    /// device starts an empty open desk. Returns the mesa.
+    ///
+    /// # Errors
+    /// [`LibraryError::NotFound`]; persistence errors.
+    #[sismo::function]
+    pub async fn save_open_desk(&mut self, name: &str, color: Option<Rgba>) -> Result<WorkspaceId> {
+        let id = self.open_desk()?;
+        self.rename_workspace(id, name).await?;
+        self.set_workspace_color(id, color).await?;
+        Ok(id)
+    }
+
+    /// The open desk of this device.
+    ///
+    /// # Errors
+    /// Persistence errors when it had to be made again.
+    pub fn open_desk(&mut self) -> Result<WorkspaceId> {
+        let kept = self
+            .data
+            .desks
+            .open
+            .filter(|id| self.data.workspaces.workspace(*id).is_some());
+        if let Some(id) = kept {
+            return Ok(id);
+        }
+        self.set_open_desk(None)?;
+        self.data
+            .desks
+            .open
+            .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(
+                WorkspaceId::nil(),
+            )))
+    }
+
+    /// The line that explains the open desk was closed.
+    ///
+    /// # Errors
+    /// Persistence errors.
+    pub fn explain_open_desk(&mut self) -> Result<()> {
+        self.data.desks.explained = true;
+        self.persist_desks()
+    }
+
+    /// Open here, in the open desk, the documents of mesa `from` that
+    /// are not open yet. Returns the open desk.
+    ///
+    /// # Errors
+    /// [`LibraryError::NotFound`] when `from` is gone.
+    #[sismo::function]
+    pub async fn bring_tabs(&mut self, from: WorkspaceId) -> Result<WorkspaceId> {
+        let missing = || LibraryError::NotFound(NotFoundKind::Workspace(from));
+        let incoming: Vec<PaneTab> = self
+            .data
+            .workspace(from)
+            .ok_or_else(missing)?
+            .tabs()
+            .filter(|tab| tab.item().is_some())
+            .cloned()
+            .collect();
+        let open = self.open_desk()?;
+        let desk = self
+            .data
+            .workspaces
+            .workspace_mut(open)
+            .ok_or_else(missing)?;
+        let new: Vec<PaneTab> = incoming
+            .into_iter()
+            .filter(|tab| desk.find_tab(tab.target).is_none())
+            .collect();
+        if !new.is_empty()
+            && let Some(pane) = desk
+                .pane_in_use()
+                .and_then(|id| desk.layout.find_leaf_mut(id))
+        {
+            pane.active_tab = u32::try_from(pane.tabs.len()).unwrap_or(u32::MAX);
+            pane.tabs.extend(new);
+            desk.updated_at = now_millis();
+        }
+        self.persist_workspaces()?;
+        Ok(open)
     }
 
     // ---------- Reads ---------------------------------------------------
@@ -873,8 +990,8 @@ impl Library {
 
     // ---------- Workspaces ---------------------------------------------
 
-    /// Create a new empty workspace. Becomes active automatically when
-    /// the index previously had no active entry.
+    /// Create an empty mesa. Without a `name` it gets one from today's
+    /// date: only the open desk goes without.
     ///
     /// # Errors
     /// Runtime / data-store / codec failures surfacing through
@@ -887,15 +1004,57 @@ impl Library {
     ) -> Result<WorkspaceId> {
         let now = now_millis();
         let id = WorkspaceId::new_v4();
-        let mut workspace = Workspace::fresh(id, name.trim().to_owned(), color, now);
-        workspace.named = !workspace.name.is_empty();
+        let mut workspace = Workspace::fresh(id, desk_name(name), color, now);
+        workspace.named = true;
         workspace.device = crate::sync::snapshot().device;
         self.data.workspaces.workspaces.push(workspace);
-        if self.data.workspaces.active.is_none() {
-            self.data.workspaces.active = Some(id);
+        self.persist_workspaces()?;
+        Ok(id)
+    }
+
+    /// Create a mesa with a tab for each of `items`.
+    ///
+    /// # Errors
+    /// Runtime / data-store / codec failures.
+    #[sismo::function]
+    pub async fn create_workspace_of(
+        &mut self,
+        name: &str,
+        items: &[ItemId],
+    ) -> Result<WorkspaceId> {
+        let id = self.create_workspace(name, None).await?;
+        if let Some(pane) = self
+            .data
+            .workspaces
+            .workspace_mut(id)
+            .and_then(|w| w.layout.leaves_mut().into_iter().next())
+        {
+            pane.tabs = items.iter().copied().map(PaneTab::new).collect();
         }
         self.persist_workspaces()?;
         Ok(id)
+    }
+
+    /// Make a mesa named `name` of what is open: a copy of the mesa
+    /// `shown`, or the open desk itself, which starts over.
+    ///
+    /// # Errors
+    /// [`LibraryError::NotFound`]; persistence errors.
+    #[sismo::function]
+    pub async fn keep_what_is_open(
+        &mut self,
+        shown: Option<WorkspaceId>,
+        name: &str,
+    ) -> Result<WorkspaceId> {
+        let open = self.open_desk()?;
+        match shown.filter(|id| *id != open && self.data.workspace(*id).is_some()) {
+            Some(mesa) => {
+                let copy = self.duplicate_workspace(mesa).await?;
+                self.rename_workspace(copy, name).await?;
+                Ok(copy)
+            }
+            None => self.save_open_desk(&desk_name(name), None).await,
+        }
     }
 
     /// Copy a workspace — layout, tabs and colour — under a new id
@@ -913,7 +1072,7 @@ impl Library {
             .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(id)))?;
         let copy = Workspace {
             id: WorkspaceId::new_v4(),
-            name: tr!("library-desk-copy-name", "name" => source.name.clone()),
+            name: tr!("library-desk-copy-name", "name" => self.data.workspace_title(id)),
             named: true,
             pinned: false,
             color: source.color,
@@ -929,6 +1088,9 @@ impl Library {
         Ok(new_id)
     }
 
+    /// Name a mesa; an empty `name` leaves it as it is. Naming the open
+    /// desk makes a mesa of it, and an empty open desk takes its place.
+    ///
     /// # Errors
     /// [`LibraryError::NotFound`].
     #[sismo::function]
@@ -939,9 +1101,16 @@ impl Library {
             .workspaces
             .workspace_mut(id)
             .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(id)))?;
-        name.trim().clone_into(&mut w.name);
-        w.named = !w.name.is_empty();
+        let name = name.trim();
+        if name.is_empty() {
+            return Ok(());
+        }
+        name.clone_into(&mut w.name);
+        w.named = true;
         w.updated_at = now;
+        if self.data.desks.open == Some(id) {
+            return self.set_open_desk(None);
+        }
         self.persist_workspaces()
     }
 
@@ -1446,14 +1615,29 @@ impl Library {
         self.persist_view()
     }
 
-    /// Remove a workspace. If it was the active one, the active
-    /// pointer falls back to the first remaining workspace (or `None`
-    /// when the list is now empty).
+    /// Remove a mesa, or close everything in the open desk, which is
+    /// always there. Returns it as it was, for
+    /// [`Self::restore_workspace`]. If it was the active one, the open
+    /// desk is now.
     ///
     /// # Errors
     /// [`LibraryError::NotFound`].
     #[sismo::function]
-    pub async fn delete_workspace(&mut self, id: WorkspaceId) -> Result<()> {
+    pub async fn delete_workspace(&mut self, id: WorkspaceId) -> Result<Workspace> {
+        if self.data.desks.open == Some(id) {
+            let desk = self
+                .data
+                .workspaces
+                .workspace_mut(id)
+                .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(id)))?;
+            let was = desk.clone();
+            let root = desk.alloc_pane_id();
+            desk.layout = PaneLayout::leaf(root);
+            desk.focused_pane = Some(root);
+            desk.updated_at = now_millis();
+            self.persist_workspaces()?;
+            return Ok(was);
+        }
         let pos = self
             .data
             .workspaces
@@ -1461,11 +1645,38 @@ impl Library {
             .iter()
             .position(|w| w.id == id)
             .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(id)))?;
-        self.data.workspaces.workspaces.remove(pos);
+        let was = self.data.workspaces.workspaces.remove(pos);
         if self.data.workspaces.active == Some(id) {
-            self.data.workspaces.active = self.data.workspaces.workspaces.first().map(|w| w.id);
+            self.data.workspaces.active = self.data.desks.open;
         }
         graveyard::bury(graveyard::Buried::Workspace, id.0, now_millis());
+        self.persist_workspaces()?;
+        Ok(was)
+    }
+
+    /// Put back a mesa [`Self::delete_workspace`] took away.
+    ///
+    /// # Errors
+    /// Persistence errors.
+    #[sismo::function]
+    pub async fn restore_workspace(&mut self, mut was: Workspace) -> Result<()> {
+        let mut yard = graveyard::Graveyard::load();
+        let buried = yard
+            .get(graveyard::Buried::Workspace, was.id.0)
+            .map(|s| s.at);
+        if let Some(at) = buried {
+            yard.revive(graveyard::Buried::Workspace, was.id.0);
+            if let Err(err) = yard.save() {
+                tracing::error!("graveyard save: {err}");
+            }
+            // Newer than the deletion other devices may have heard of.
+            was.updated_at = was.updated_at.max(at + 1);
+        }
+        was.updated_at = was.updated_at.max(now_millis());
+        match self.data.workspaces.workspace_mut(was.id) {
+            Some(held) => *held = was,
+            None => self.data.workspaces.workspaces.push(was),
+        }
         self.persist_workspaces()
     }
 
@@ -1602,7 +1813,17 @@ impl Library {
     }
 
     #[sismo::function("library::persist_workspaces")]
-    fn persist_workspaces(&self) -> Result<()> {
+    fn persist_workspaces(&mut self) -> Result<()> {
+        // The first open desk is made before this device knows who it is.
+        if let Some(desk) = self
+            .data
+            .desks
+            .open
+            .and_then(|id| self.data.workspaces.workspace_mut(id))
+            && desk.device.is_none()
+        {
+            desk.device = crate::sync::snapshot().device;
+        }
         self.persist_view()?;
         crate::sync::local_changed();
         Ok(())
@@ -1669,6 +1890,16 @@ async fn store_client(runtime: &Arc<Runtime>) -> Result<DataStoreClient> {
     .await?)
 }
 
+/// What a mesa made with `name` is called.
+fn desk_name(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        tr!("library-desk-dated", "date" => chrono::Local::now().format("%d/%m").to_string())
+    } else {
+        name.to_owned()
+    }
+}
+
 pub(crate) fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1678,15 +1909,20 @@ pub(crate) fn now_millis() -> u64 {
 impl LibraryData {
     /// Data assembled in memory, for screen previews.
     #[cfg(all(test, not(feature = "hotreload")))]
-    pub(crate) const fn from_parts(
+    pub(crate) fn from_parts(
         index: LibraryIndex,
         workspaces: WorkspaceIndex,
         links: LinkIndex,
     ) -> Self {
+        let desks = LocalDesks {
+            open: LocalDesks::default().pick(&workspaces, None),
+            explained: true,
+        };
         Self {
             index,
             workspaces,
             links,
+            desks,
         }
     }
 
@@ -1853,8 +2089,28 @@ impl LibraryData {
         self.workspaces.active
     }
 
-    /// Name a mesa shows: what the user typed, or one derived from the
-    /// documents open in it ("Romans commentary and 2 more").
+    /// The open desk of this device.
+    #[must_use]
+    pub const fn open_desk_id(&self) -> Option<WorkspaceId> {
+        self.desks.open
+    }
+
+    /// Whether the line that explains the open desk is still to be read.
+    #[must_use]
+    pub const fn open_desk_unexplained(&self) -> bool {
+        !self.desks.explained
+    }
+
+    /// The mesas sorted as the user finds them, on device `me`.
+    #[must_use]
+    #[sismo::function("library::desks")]
+    pub fn desks(&self, me: Option<notin_sync::DeviceId>) -> Desks<'_> {
+        Desks::of(&self.workspaces, self.desks.open, me)
+    }
+
+    /// Name a mesa shows: what the user typed, what this device has
+    /// open, or one derived from the documents open in it ("Romans
+    /// commentary and 2 more").
     #[must_use]
     pub fn workspace_title(&self, id: WorkspaceId) -> String {
         let Some(w) = self.workspaces.workspace(id) else {
@@ -1863,6 +2119,16 @@ impl LibraryData {
         if w.named {
             return w.name.clone();
         }
+        if self.desks.open == Some(id) {
+            return tr!("library-open-desk");
+        }
+        self.workspace_summary(w)
+    }
+
+    /// The documents of `w` in a few words: the first one and how many
+    /// more there are.
+    #[must_use]
+    pub fn workspace_summary(&self, w: &Workspace) -> String {
         let mut names = w
             .layout
             .leaves()

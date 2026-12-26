@@ -207,6 +207,8 @@ impl Library {
             let mut copy = workspace.clone();
             copy.id = WorkspaceId::new_v4();
             copy.layout.retarget_items(&item_ids);
+            // It is not what some other device has open.
+            copy.device = crate::sync::snapshot().device;
             copy.updated_at = now;
             receipt.workspaces.push(copy.id);
             self.data.workspaces.workspaces.push(copy);
@@ -368,7 +370,7 @@ impl Library {
         }
         for workspace in &receipt.workspaces {
             if self.data.workspaces.workspace(*workspace).is_some() {
-                self.delete_workspace(*workspace).await?;
+                let _gone = self.delete_workspace(*workspace).await?;
             }
         }
         if receipt.destination != ROOT_FOLDER

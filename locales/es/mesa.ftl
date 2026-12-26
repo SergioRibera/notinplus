@@ -15,7 +15,6 @@ mesa-gone-title = Esta mesa ya no existe
 mesa-gone-body = Se borró en este u otro dispositivo.
 mesa-go-home = Ir al inicio
 
-mesa-bar-options = Opciones de la mesa
 mesa-bar-search = Buscar en la mesa
 mesa-bar-back-home = Volver al inicio
 # $count: personas trabajando ahora en los documentos de esta mesa.
@@ -104,3 +103,10 @@ mesa-outline-no-match = Nada con ese nombre.
 # $owner: quien organiza.
 mesa-notice-paused = { $owner } no está. La sesión sigue cuando vuelva.
 mesa-notice-see-session = Ver sesión
+mesa-bar-options = Cambiar de mesa
+mesa-bar-share = Compartir mesa
+mesa-bar-save = Guardar como mesa
+mesa-open-desk-hint = Aquí queda lo que vas abriendo. Guárdalo como mesa si quieres volver a este grupo.
+mesa-landed-tab = No cabe otro panel: se abrió como pestaña
+mesa-landed-beside = No cabe abajo: se abrió al lado
+mesa-landed-below = No cabe al lado: se abrió abajo

@@ -37,12 +37,6 @@ pub fn open_beside(item: ItemId) {
     crate::space::open(TabTarget::Item(item), OpenHint::Beside);
 }
 
-/// Open `item` alone in a new mesa.
-#[sismo::function("flows::open_in_new_mesa")]
-pub fn open_in_new_mesa(item: ItemId) {
-    crate::space::open(TabTarget::Item(item), OpenHint::NewSpace);
-}
-
 /// Open `item` where the user is.
 #[sismo::function("flows::open")]
 pub fn open(item: ItemId) {
@@ -443,31 +437,45 @@ pub fn duplicate_mesa(workspace: WorkspaceId) {
     });
 }
 
-/// Delete a mesa after one confirmation; its documents stay.
+/// Delete a mesa, or close everything in the open desk, offering it
+/// back. Its documents stay.
 #[sismo::function("flows::delete_mesa")]
 pub fn delete_mesa(workspace: WorkspaceId) {
-    spawn_in_window(traced!("task::flows::delete_mesa", async move {
-        let Ok(handle) = crate::library::shared().await else {
-            return;
+    state::edit(crate::state::LibraryEdit::DeleteDesk, async move |lib| {
+        let open = lib.open_desk_id() == Some(workspace);
+        let title = lib.workspace_title(workspace);
+        let was = lib.delete_workspace(workspace).await?;
+        let text = if open {
+            tr!("flows-desk-emptied", "count" => was.tabs().count())
+        } else {
+            tr!("flows-desk-deleted", "title" => title)
         };
-        let title = handle.lock().await.workspace_title(workspace);
-        Sheet::titled(tr!("flows-delete-desk-title", "title" => title))
-            .subtitle(tr!("flows-delete-desk-hint"))
-            .footer(SheetFooter::new([
-                Button::new(tr!("common-cancel"))
-                    .ghost()
-                    .on_press(|_| ModalController::get().close())
-                    .into_element(),
-                Button::new(tr!("flows-delete-desk"))
-                    .variant(ButtonVariant::DangerFill)
-                    .on_press(move |_| {
-                        ModalController::get().close();
-                        state::edit(crate::state::LibraryEdit::DeleteDesk, async move |lib| {
-                            lib.delete_workspace(workspace).await
-                        });
-                    })
-                    .into_element(),
-            ]))
-            .open();
-    }));
+        Toasts::get().show(Toast::new(text).tone(ToastTone::Trash).action(
+            tr!("flows-undo"),
+            move |()| {
+                let was = was.clone();
+                state::edit(crate::state::LibraryEdit::DeleteDesk, async move |lib| {
+                    lib.restore_workspace(was).await
+                });
+            },
+        ));
+        if !open && crate::space::on_screen() == Some(workspace) {
+            crate::screens::home::open_folder(crate::screens::home::Browse::get().folder());
+        }
+        Ok(())
+    });
+}
+
+/// Give a mesa without a name one, which keeps it.
+#[sismo::function("flows::save_as_mesa")]
+pub fn save_as_mesa(workspace: WorkspaceId) {
+    forms::save_as_mesa(workspace);
+}
+
+/// Open `item` in a mesa chosen from the list.
+#[sismo::function("flows::open_in_mesa")]
+pub fn open_in_mesa(item: ItemId) {
+    pickers::mesa_picker(tr!("flows-pickers-open-in-desk"), None, move |mesa| {
+        crate::space::open(TabTarget::Item(item), OpenHint::Desk(mesa))
+    });
 }

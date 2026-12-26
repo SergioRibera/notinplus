@@ -6,46 +6,30 @@ use notin_i18n::tr;
 use notin_ui_kit::theme::{Palette, palette};
 use notin_ui_kit::{Button, Icon, IconButton, TapExt, Text, TextRole, tokens, use_press_gesture};
 
-use crate::library::{LibraryData, PaneLayout, SplitOrientation, Workspace, WorkspaceId};
+use crate::library::{Desks, LibraryData, PaneLayout, SplitOrientation, Workspace, WorkspaceId};
 use crate::references::kind_color;
 
 const fn rgba(color: [u8; 4]) -> Color {
     Color::from_argb(color[3], color[0], color[1], color[2])
 }
 
-/// The mesa Home offers to continue: the active one, else the newest.
-#[must_use]
-pub fn continue_target(data: &LibraryData) -> Option<WorkspaceId> {
-    data.active_workspace()
-        .filter(|id| data.workspace(*id).is_some())
-        .or_else(|| {
-            data.workspaces()
-                .iter()
-                .max_by_key(|w| w.updated_at)
-                .map(|w| w.id)
-        })
-}
-
-/// The other mesas: pinned first, then newest.
-#[must_use]
-pub fn others(data: &LibraryData, except: Option<WorkspaceId>) -> Vec<&Workspace> {
-    let mut list: Vec<&Workspace> = data
-        .workspaces()
-        .iter()
-        .filter(|w| Some(w.id) != except)
-        .collect();
-    list.sort_by_key(|w| (!w.pinned, std::cmp::Reverse(w.updated_at)));
-    list
-}
-
-fn tab_count(w: &Workspace) -> usize {
-    w.layout.leaves().iter().map(|p| p.tabs.len()).sum()
+/// The mesa Home offers to continue: what is open here, else the mesa
+/// used last.
+fn continue_target(data: &LibraryData, desks: &Desks<'_>) -> Option<WorkspaceId> {
+    let named = |id: &WorkspaceId| data.workspace(*id).is_some_and(|w| w.named);
+    desks
+        .open
+        .filter(|w| !w.is_blank())
+        .map(|w| w.id)
+        .or_else(|| data.active_workspace().filter(named))
+        .or_else(|| desks.saved.first().map(|w| w.id))
+        .or_else(|| desks.open.map(|w| w.id))
 }
 
 fn mesa_meta(w: &Workspace, now: u64) -> String {
     format!(
-        "{} · {}",
-        tr!("home-desk-tab-count", "count" => tab_count(w)),
+        "{}, {}",
+        tr!("home-desk-tab-count", "count" => w.tabs().count()),
         crate::format::ago(w.updated_at, now)
     )
 }
@@ -135,10 +119,17 @@ fn origin(w: &Workspace) -> Option<String> {
     ))
 }
 
-/// An unnamed mesa with nothing open: a placeholder every device makes
-/// for itself, not something to come back to.
-fn is_blank(w: &Workspace) -> bool {
-    !w.named && tab_count(w) == 0
+/// What a row of another device's open desk is called.
+fn opened_on(w: &Workspace) -> String {
+    let device = w.device;
+    crate::sync::snapshot()
+        .trusted
+        .iter()
+        .find(|d| Some(d.id) == device)
+        .map_or_else(
+            || tr!("home-open-on-other-device"),
+            |d| tr!("home-open-on-device", "device" => d.name.clone()),
+        )
 }
 
 /// Height of the card of the mesa to continue.
@@ -201,6 +192,14 @@ impl MesaCard {
                 Text::new(self.data.workspace_title(id))
                     .role(TextRole::Strong)
                     .lines(1),
+            )
+            .maybe_child(
+                (self.data.open_desk_id() == Some(id) && !w.is_blank()).then(|| {
+                    Text::new(self.data.workspace_summary(w))
+                        .role(TextRole::Meta)
+                        .color(p.t2)
+                        .lines(1)
+                }),
             )
             .child(Text::new(mesa_meta(w, now)).role(TextRole::Meta).lines(1))
             .maybe_child(from.map(|from| {
@@ -311,23 +310,83 @@ fn new_mesa_card(width: f32) -> Element {
         .into_element()
 }
 
-/// The mesas Home lists: the one to continue, then the others that hold
-/// something, pinned first and newest next.
+/// One line of the list beside "Continuar".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    Mesa(WorkspaceId),
+    /// What another device has open.
+    Elsewhere(WorkspaceId),
+    /// Over the mesas that never got a name.
+    Earlier,
+    /// Starts a mesa when there is none.
+    New,
+}
+
+/// The mesas Home lists: the one to continue, the saved ones, what the
+/// other devices have open, and those that never got a name.
 struct Listed {
     current: Option<WorkspaceId>,
-    rest: Vec<WorkspaceId>,
+    saved: Vec<WorkspaceId>,
+    elsewhere: Vec<WorkspaceId>,
+    earlier: Vec<WorkspaceId>,
 }
 
 impl From<&LibraryData> for Listed {
     #[sismo::function("home::mesas_listed")]
     fn from(data: &LibraryData) -> Self {
-        let current = continue_target(data);
-        let rest = others(data, current)
-            .into_iter()
-            .filter(|w| !is_blank(w))
-            .map(|w| w.id)
+        let desks = data.desks(crate::sync::known_device());
+        let current = continue_target(data, &desks);
+        let ids = |list: &[&Workspace]| {
+            list.iter()
+                .map(|w| w.id)
+                .filter(|id| Some(*id) != current)
+                .collect()
+        };
+        Self {
+            saved: ids(&desks.saved),
+            elsewhere: desks.elsewhere.iter().map(|(_, w)| w.id).collect(),
+            earlier: ids(&desks.earlier),
+            current,
+        }
+    }
+}
+
+impl Listed {
+    /// Saved mesas listed while folded.
+    const SHOWN: usize = 3;
+
+    /// Whether some are only seen unfolded.
+    const fn folds(&self) -> bool {
+        self.saved.len() > Self::SHOWN || !self.earlier.is_empty()
+    }
+
+    /// Every mesa there is to see unfolded.
+    fn total(&self) -> usize {
+        self.saved.len() + self.earlier.len() + usize::from(self.current.is_some())
+    }
+
+    fn lines(&self, expanded: bool) -> Vec<Line> {
+        let shown = if expanded {
+            self.saved.len()
+        } else {
+            Self::SHOWN
+        };
+        let mut lines: Vec<Line> = self
+            .saved
+            .iter()
+            .take(shown)
+            .copied()
+            .map(Line::Mesa)
             .collect();
-        Self { current, rest }
+        lines.extend(self.elsewhere.iter().copied().map(Line::Elsewhere));
+        if expanded && !self.earlier.is_empty() {
+            lines.push(Line::Earlier);
+            lines.extend(self.earlier.iter().copied().map(Line::Mesa));
+        }
+        if lines.is_empty() && self.current.is_some() {
+            lines.push(Line::New);
+        }
+        lines
     }
 }
 
@@ -337,6 +396,9 @@ struct MesaRow {
     data: std::sync::Arc<LibraryData>,
     workspace: WorkspaceId,
     height: f32,
+    /// It is what another device has open: pressing it opens the same
+    /// documents here.
+    elsewhere: bool,
 }
 
 impl Component for MesaRow {
@@ -350,7 +412,12 @@ impl Component for MesaRow {
         };
         let id = w.id;
         let data = std::sync::Arc::clone(&self.data);
-        let title = self.data.workspace_title(id);
+        let elsewhere = self.elsewhere;
+        let title = if elsewhere {
+            opened_on(w)
+        } else {
+            self.data.workspace_title(id)
+        };
         let row = rect()
             .width(Size::fill())
             .height(Size::px(self.height))
@@ -368,13 +435,19 @@ impl Component for MesaRow {
                 hovering.set(notin_ui_kit::is_mouse(&e));
             })
             .on_pointer_leave(move |_| hovering.set(false))
-            .child(
+            .child(if elsewhere {
+                Icon::new(freya::icons::lucide::monitor_smartphone())
+                    .size(tokens::size::ICON_XS)
+                    .color(p.t3)
+                    .into_element()
+            } else {
                 rect()
                     .width(Size::px(8.0))
                     .height(Size::px(8.0))
                     .corner_radius(tokens::radius::FULL)
-                    .background(w.color.map_or(p.t3, rgba)),
-            )
+                    .background(w.color.map_or(p.t3, rgba))
+                    .into_element()
+            })
             .child(Text::new(title).role(TextRole::Strong).lines(1).fill())
             .maybe_child(w.pinned.then(|| {
                 Icon::new(freya::icons::lucide::pin())
@@ -389,7 +462,13 @@ impl Component for MesaRow {
         gesture
             .apply(
                 row,
-                move || crate::space::open_space(id),
+                move || {
+                    if elsewhere {
+                        crate::space::bring(id);
+                    } else {
+                        crate::space::open_space(id);
+                    }
+                },
                 move |at| crate::actions::show(crate::actions::for_mesa(&data, id), at),
             )
             .into_element()
@@ -532,8 +611,6 @@ impl std::fmt::Debug for MesaStrip {
 }
 
 impl MesaStrip {
-    /// Rows listed while folded.
-    const SHOWN: usize = 3;
     /// Files opened from outside the library listed first.
     const EXTERNAL_SHOWN: usize = 3;
     /// The section label and the space under it.
@@ -550,25 +627,10 @@ impl MesaStrip {
         }
     }
 
-    /// Rows the list shows: the other mesas, or the one that starts a
-    /// mesa when the one to continue is alone.
-    fn rows(listed: &Listed, expanded: bool) -> usize {
-        match (listed.current, listed.rest.len()) {
-            (None, _) => 0,
-            (Some(_), 0) => 1,
-            (Some(_), n) if expanded => n,
-            (Some(_), n) => n.min(Self::SHOWN),
-        }
-    }
-
     fn list_height(listed: &Listed, external: usize, compact: bool, expanded: bool) -> f32 {
         #[allow(clippy::cast_precision_loss)] // a handful of rows
-        let rows = (Self::rows(listed, expanded) + external.min(Self::EXTERNAL_SHOWN)) as f32;
-        let more = if listed.rest.len() > Self::SHOWN {
-            Self::MORE
-        } else {
-            0.0
-        };
+        let rows = (listed.lines(expanded).len() + external.min(Self::EXTERNAL_SHOWN)) as f32;
+        let more = if listed.folds() { Self::MORE } else { 0.0 };
         rows.mul_add(Self::row_height(compact), more)
     }
 
@@ -602,19 +664,22 @@ impl MesaStrip {
         let mut expanded = self.expanded;
         let open = expanded();
         let row = Self::row_height(self.compact);
-        let shown = if open {
-            listed.rest.len()
-        } else {
-            listed.rest.len().min(Self::SHOWN)
-        };
-        let total = listed.rest.len() + usize::from(listed.current.is_some());
-        let rows = listed.rest.iter().take(shown).map(|&workspace| {
-            MesaRow {
+        let total = listed.total();
+        let rows = listed.lines(open).into_iter().map(|line| match line {
+            Line::Mesa(workspace) | Line::Elsewhere(workspace) => MesaRow {
                 data: std::sync::Arc::clone(&self.data),
                 workspace,
                 height: row,
+                elsewhere: matches!(line, Line::Elsewhere(_)),
             }
-            .into_element()
+            .into_element(),
+            Line::Earlier => rect()
+                .height(Size::px(row))
+                .padding((0.0, 10.0))
+                .main_align(Alignment::Center)
+                .child(Text::new(tr!("home-desks-earlier")).role(TextRole::Label))
+                .into_element(),
+            Line::New => new_mesa_row(row),
         });
         rect()
             .width(if self.compact {
@@ -636,10 +701,7 @@ impl MesaStrip {
                     }),
             )
             .children(rows)
-            .maybe_child(
-                (listed.current.is_some() && listed.rest.is_empty()).then(|| new_mesa_row(row)),
-            )
-            .maybe_child((listed.rest.len() > Self::SHOWN).then(|| {
+            .maybe_child(listed.folds().then(|| {
                 Button::new(if open {
                     tr!("home-desk-show-less")
                 } else {

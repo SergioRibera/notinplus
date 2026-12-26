@@ -358,7 +358,7 @@ fn doc_menu(
             selection.write().toggle_item(id);
             return;
         }
-        let mut entries = crate::actions::for_item(&data, id, crate::actions::Origin::Library);
+        let mut entries = crate::actions::for_item(&data, id, at);
         entries.insert(
             0,
             ActionEntry::Item(
@@ -697,11 +697,7 @@ impl Component for PinnedRow {
                                 base_menu(at);
                                 return;
                             }
-                            let mut entries = crate::actions::for_item(
-                                &data,
-                                id,
-                                crate::actions::Origin::Library,
-                            );
+                            let mut entries = crate::actions::for_item(&data, id, at);
                             let moves = [
                                 (index > 0).then(|| (tr!("home-pinned-move-left"), index - 1)),
                                 (index < last).then(|| (tr!("home-pinned-move-right"), index + 1)),

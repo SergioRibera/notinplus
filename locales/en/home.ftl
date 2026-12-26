@@ -67,3 +67,7 @@ home-card-shared-with-more = Shared with { $name } and { $count } more
 # $name: who organizes.
 home-card-shared-by = From { $name }
 home-card-shared-paused = paused
+home-desks-earlier = EARLIER
+# $device: name of the paired device.
+home-open-on-device = Open tabs on { $device }
+home-open-on-other-device = Open tabs on another device

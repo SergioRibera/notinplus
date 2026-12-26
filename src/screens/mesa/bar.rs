@@ -60,7 +60,7 @@ impl MesaBar {
         move |_| super::palette::open(Arc::clone(&data), super::Ops { mesa }, ui, focus.as_ref())
     }
 
-    /// The mesa's colour and name; pressing it shows the mesa actions.
+    /// The mesa's colour and name; pressing it goes to another.
     #[sismo::function("mesa::bar_name")]
     fn name(&self, compact: bool) -> Rect {
         let p = palette();
@@ -80,7 +80,8 @@ impl MesaBar {
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(tr!("mesa-bar-options"))
             .on_tap(move |e: Event<PressEventData>| {
-                crate::actions::show(crate::actions::for_mesa(&data, mesa), anchor(&e));
+                let at = anchor(&e);
+                crate::actions::show(crate::actions::mesa_selector(&data, mesa, at), at);
             })
             .child(
                 rect()
@@ -201,6 +202,76 @@ impl MesaBar {
     }
 }
 
+impl MesaBar {
+    /// What is open can be kept as a mesa; a mesa can be shared.
+    fn keep_or_share(&self, compact: bool) -> Element {
+        use freya::icons::lucide;
+        let mesa = self.mesa;
+        let named = self.data.workspace(mesa).is_some_and(|w| w.named);
+        let blank = self
+            .data
+            .workspace(mesa)
+            .is_none_or(crate::library::Workspace::is_blank);
+        let (label, icon) = if named {
+            (tr!("mesa-bar-share"), lucide::share_2())
+        } else {
+            (tr!("mesa-bar-save"), lucide::bookmark_plus())
+        };
+        let press = move |_: Event<PressEventData>| {
+            if named {
+                crate::flows::share_mesa(mesa);
+            } else {
+                crate::flows::save_as_mesa(mesa);
+            }
+        };
+        if compact {
+            IconButton::new(icon, label)
+                .enabled(named || !blank)
+                .on_press(press)
+                .into_element()
+        } else {
+            Button::new(label)
+                .tonal()
+                .small()
+                .icon(icon)
+                .enabled(named || !blank)
+                .on_press(press)
+                .into_element()
+        }
+    }
+}
+
+/// What the open desk is, said once under the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OpenDeskHint;
+
+impl Component for OpenDeskHint {
+    #[sismo::function("mesa::open_desk_hint")]
+    fn render(&self) -> impl IntoElement {
+        rect()
+            .width(Size::fill())
+            .padding((0.0, tokens::space::MD, tokens::space::XS, tokens::space::MD))
+            .horizontal()
+            .cross_align(Alignment::Center)
+            .content(Content::Flex)
+            .spacing(tokens::space::SM)
+            .child(
+                Text::new(tr!("mesa-open-desk-hint"))
+                    .role(TextRole::Meta)
+                    .fill(),
+            )
+            .child(
+                IconButton::new(freya::icons::lucide::x(), tr!("common-close"))
+                    .size(tokens::size::BUTTON_SM)
+                    .on_press(|_| {
+                        crate::state::edit(crate::state::LibraryEdit::SaveDesk, async move |lib| {
+                            lib.explain_open_desk()
+                        });
+                    }),
+            )
+    }
+}
+
 impl Component for MesaBar {
     #[sismo::function("mesa::mesa_bar")]
     fn render(&self) -> impl IntoElement {
@@ -208,7 +279,7 @@ impl Component for MesaBar {
         // Re-render when shares change, for the avatars.
         let _sync = crate::sync::use_sync().read().shares.len();
         let compact = width_class().is_compact();
-        let (mesa, ui) = (self.mesa, self.ui);
+        let ui = self.ui;
         let panel_open = *self.ui.panel.read();
         rect()
             .width(Size::fill())
@@ -243,17 +314,6 @@ impl Component for MesaBar {
                 self.search().into_element()
             })
             .maybe_child(self.avatars())
-            .child(if compact {
-                IconButton::new(lucide::share_2(), tr!("common-share"))
-                    .on_press(move |_| crate::flows::share_mesa(mesa))
-                    .into_element()
-            } else {
-                Button::new(tr!("common-share"))
-                    .tonal()
-                    .small()
-                    .icon(lucide::share_2())
-                    .on_press(move |_| crate::flows::share_mesa(mesa))
-                    .into_element()
-            })
+            .child(self.keep_or_share(compact))
     }
 }

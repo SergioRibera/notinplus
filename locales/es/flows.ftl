@@ -36,6 +36,9 @@ flows-fate-keep-hint = Quedan en la biblioteca, sin vínculo.
 flows-fate-trash = Mandarlos también a la papelera
 flows-fate-trash-hint = Se pueden restaurar juntos.
 # $title: nombre de la mesa.
-flows-delete-desk-title = ¿Borrar la mesa «{ $title }»?
-flows-delete-desk-hint = Los documentos quedan en la biblioteca. Solo se cierra este grupo de pestañas.
-flows-delete-desk = Borrar mesa
+flows-desk-deleted = Mesa «{ $title }» borrada. Sus documentos siguen en la biblioteca.
+flows-desk-emptied = { $count ->
+    [one] { $count } pestaña cerrada
+   *[other] { $count } pestañas cerradas
+}
+flows-desk-saved = Mesa «{ $title }» guardada

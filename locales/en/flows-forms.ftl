@@ -28,3 +28,4 @@ flows-forms-edit-kind = Edit { $kind }
 flows-forms-replace = Replace
 flows-forms-edit-folder = Edit folder
 flows-forms-edit-desk = Edit desk
+flows-forms-save-desk = Save as a desk

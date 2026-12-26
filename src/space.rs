@@ -1,30 +1,38 @@
-//! Opening things on the active mesa.
+//! Opening things on a mesa.
 //!
-//! Every path that shows a document — a card on Home, a chip, the
-//! sidebar, the tab picker, a notebook button — comes through here so
-//! the rules of where a tab lands live in one place:
+//! Every path that shows a document comes through here so the rules of
+//! where it lands live in one place.
 //!
-//! * [`OpenHint::Focused`]: a new tab on the focused pane, or focus
-//!   the tab that already shows the target.
-//! * [`OpenHint::Beside`]: never replace what the user is reading —
-//!   a tab on another pane, splitting the focused one when the mesa
-//!   has a single pane.
-//! * [`OpenHint::InPane`]: a tab on a specific pane (the `+` button).
-//! * [`OpenHint::NewSpace`]: a fresh mesa holding only the target.
+//! Which mesa: the one on screen; from anywhere else, the open desk of
+//! this device; [`OpenHint::Desk`] names another.
 //!
-//! A target already open anywhere on the mesa is focused instead of
-//! opened twice.
+//! Where on it:
+//!
+//! * [`OpenHint::Focused`]: a tab on the pane in use.
+//! * [`OpenHint::Beside`]: never over what the user is reading, on
+//!   another pane, made next to the one in use when it is alone.
+//! * [`OpenHint::At`]: a tab on a pane, or a pane beside or below it.
+//!
+//! A pane that does not fit where it was asked for goes to the other
+//! side, or becomes a tab, and says so. A document already open on the
+//! mesa is brought forward instead of opened twice; [`open_again`] is
+//! how to get a second view of it.
 //!
 //! Views that render a mesa subscribe to [`changes`] so an open made
 //! from outside their own callbacks (Home, a chip, a plugin) refreshes
 //! them.
 
+pub mod room;
+
 use std::sync::{Mutex, OnceLock};
 
+use notin_i18n::tr;
+use notin_ui_kit::{Toast, ToastTone, Toasts};
+
+pub use self::room::Spot;
 use crate::library::shared as open_library;
 use crate::library::{
-    Library, LibraryError, NotFoundKind, PaneId, PaneLayout, Result, SplitOrientation, SplitSide,
-    TabTarget, WorkspaceId,
+    Library, LibraryError, NotFoundKind, PaneId, Result, SplitSide, TabTarget, WorkspaceId,
 };
 use crate::route::Route;
 
@@ -33,8 +41,8 @@ use crate::route::Route;
 pub enum OpenHint {
     Focused,
     Beside,
-    InPane(PaneId),
-    NewSpace,
+    At { pane: PaneId, spot: Spot },
+    Desk(WorkspaceId),
 }
 
 /// Where a target ended up.
@@ -42,11 +50,38 @@ pub enum OpenHint {
 pub struct Opened {
     pub workspace: WorkspaceId,
     pub pane: PaneId,
+    /// Where it went, when that is not what was asked for.
+    pub instead: Option<Spot>,
 }
 
-/// Open `target` on the active mesa and navigate to it. Fire and
-/// forget: failures are logged.
+/// The mesa on screen, if one is.
+#[must_use]
+pub fn on_screen() -> Option<WorkspaceId> {
+    match crate::app::global_router().current::<Route>() {
+        Route::Space { id } => Some(id),
+        Route::Home | Route::Trash => None,
+    }
+}
+
+/// Open `target` and go to it. Fire and forget: failures are logged.
 pub fn open(target: TabTarget, hint: OpenHint) {
+    open_with(target, hint, false);
+}
+
+/// Open another view of `target` next to `pane`, though the mesa shows
+/// it already. Both share the document; each looks where it wants.
+pub fn open_again(target: TabTarget, pane: PaneId) {
+    open_with(
+        target,
+        OpenHint::At {
+            pane,
+            spot: Spot::Beside,
+        },
+        true,
+    );
+}
+
+fn open_with(target: TabTarget, hint: OpenHint, again: bool) {
     sismo::marker(match target {
         TabTarget::Item(_) => "open document",
         TabTarget::Scratch(_) => "open scratch canvas",
@@ -59,26 +94,38 @@ pub fn open(target: TabTarget, hint: OpenHint) {
         };
         let opened = {
             let mut lib = handle.lock().await;
-            open_in(&mut lib, target, hint).await
+            open_on(&mut lib, on_screen(), target, hint, again).await
         };
         match opened {
             Ok(opened) => {
-                notify_changed();
-                sismo::scope!("space::navigate");
-                let router = crate::app::global_router();
-                if router.current::<Route>()
-                    != (Route::Space {
-                        id: opened.workspace,
-                    })
-                {
-                    let _ = router.push(Route::Space {
-                        id: opened.workspace,
-                    });
+                if let Some(spot) = opened.instead {
+                    say_where(spot);
                 }
+                notify_changed();
+                go_to(opened.workspace);
             }
             Err(err) => tracing::error!("space::open: {err}"),
         }
     }));
+}
+
+/// Say a document went somewhere else for want of room.
+fn say_where(spot: Spot) {
+    let text = match spot {
+        Spot::Tab => tr!("mesa-landed-tab"),
+        Spot::Beside => tr!("mesa-landed-beside"),
+        Spot::Below => tr!("mesa-landed-below"),
+    };
+    Toasts::get().show(Toast::new(text).tone(ToastTone::Info));
+}
+
+fn go_to(workspace: WorkspaceId) {
+    sismo::scope!("space::navigate");
+    let route = Route::Space { id: workspace };
+    let router = crate::app::global_router();
+    if router.current::<Route>() != route {
+        let _ = router.push(route);
+    }
 }
 
 /// Make `workspace` the active mesa and navigate to it.
@@ -94,102 +141,93 @@ pub fn open_space(workspace: WorkspaceId) {
         match switched {
             Ok(()) => {
                 notify_changed();
-                sismo::scope!("space::navigate");
-                let _ = crate::app::global_router().push(Route::Space { id: workspace });
+                go_to(workspace);
             }
             Err(err) => tracing::error!("space::open_space: {err}"),
         }
     }));
 }
 
-/// Apply the opening rules on `lib`. Callers that already hold the
-/// library lock (view callbacks) use this directly and refresh
-/// themselves; everything else goes through [`open`].
+/// Open here what another device has open, and go to it.
+pub fn bring(from: WorkspaceId) {
+    freya::prelude::spawn_in_window(traced!("task::space::bring", async move {
+        let Ok(handle) = open_library().await else {
+            return;
+        };
+        let brought = handle.lock().await.bring_tabs(from).await;
+        match brought {
+            Ok(desk) => open_space(desk),
+            Err(err) => tracing::error!("space::bring: {err}"),
+        }
+    }));
+}
+
+/// Open `target` in `lib`, on the mesa `on_screen` or the open desk.
+/// With `again`, even when it is already there.
 ///
 /// # Errors
-/// Library persistence failures, or a hint naming a pane that is gone.
+/// Library persistence failures, or a hint naming a pane or a mesa that
+/// is gone.
 #[sismo::function("notinplus::space::open")]
-pub async fn open_in(lib: &mut Library, target: TabTarget, hint: OpenHint) -> Result<Opened> {
-    if hint == OpenHint::NewSpace {
-        return open_in_new_space(lib, target).await;
-    }
-
-    let workspace = if let Some(id) = lib.active_workspace() {
-        id
-    } else {
-        let id = lib.create_workspace("", None).await?;
-        lib.set_active_workspace(Some(id)).await?;
-        id
+pub async fn open_on(
+    lib: &mut Library,
+    on_screen: Option<WorkspaceId>,
+    target: TabTarget,
+    hint: OpenHint,
+    again: bool,
+) -> Result<Opened> {
+    let workspace = match (hint, on_screen) {
+        (OpenHint::Desk(id), _) => id,
+        (_, Some(id)) if lib.workspace(id).is_some() => id,
+        _ => lib.open_desk()?,
     };
-    let ws = lib
-        .workspace(workspace)
-        .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))?;
+    lib.set_active_workspace(Some(workspace)).await?;
+    let missing = || LibraryError::NotFound(NotFoundKind::Workspace(workspace));
+    let ws = lib.workspace(workspace).ok_or_else(missing)?;
 
-    // Already shown somewhere on this mesa: bring it forward.
-    if let Some((pane, index)) = ws.find_tab(target) {
-        lib.focus_workspace_pane(workspace, Some(pane)).await?;
+    if !again && let Some((pane, index)) = ws.find_tab(target) {
         lib.focus_pane_tab(workspace, pane, index).await?;
-        return Ok(Opened { workspace, pane });
+        return Ok(Opened {
+            workspace,
+            pane,
+            instead: None,
+        });
     }
 
-    let focused = ws
-        .focused_pane
-        .filter(|id| ws.layout.find_leaf(*id).is_some())
-        .or_else(|| ws.layout.leaves().first().map(|p| p.id))
-        .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))?;
-    let leaves: Vec<PaneId> = ws.layout.leaves().iter().map(|p| p.id).collect();
-
-    let pane = match hint {
-        OpenHint::Focused => focused,
-        OpenHint::InPane(pane) => {
-            if ws.layout.find_leaf(pane).is_none() {
-                return Err(LibraryError::NotFound(NotFoundKind::Workspace(workspace)));
-            }
-            pane
+    let used = ws.pane_in_use().ok_or_else(missing)?;
+    let used_is_blank = ws
+        .layout
+        .find_leaf(used)
+        .is_some_and(|pane| pane.tabs.is_empty());
+    let (pane, wanted) = match hint {
+        OpenHint::Focused | OpenHint::Desk(_) => (used, Spot::Tab),
+        OpenHint::At { pane, spot } => {
+            ws.layout.find_leaf(pane).ok_or_else(missing)?;
+            (pane, spot)
         }
-        OpenHint::Beside => match leaves.iter().find(|id| **id != focused) {
-            Some(other) => *other,
-            None => {
-                lib.split_workspace_pane(
-                    workspace,
-                    focused,
-                    SplitOrientation::Horizontal,
-                    SplitSide::Second,
-                )
-                .await?
-            }
-        },
-        OpenHint::NewSpace => return open_in_new_space(lib, target).await,
+        // Nothing is being read there.
+        OpenHint::Beside if used_is_blank => (used, Spot::Tab),
+        OpenHint::Beside => {
+            let other = ws.layout.neighbour(used);
+            other.map_or((used, Spot::Beside), |other| (other, Spot::Tab))
+        }
     };
-
+    let spot = room::landing(pane, wanted);
+    let pane = match spot.split() {
+        None => pane,
+        Some(orientation) => {
+            lib.split_workspace_pane(workspace, pane, orientation, SplitSide::Second)
+                .await?
+        }
+    };
     lib.add_tab(workspace, pane, target).await?;
     lib.focus_workspace_pane(workspace, Some(pane)).await?;
-    Ok(Opened { workspace, pane })
-}
-
-/// Open `target` on a mesa of its own.
-#[sismo::function("space::open_in_new_space")]
-async fn open_in_new_space(lib: &mut Library, target: TabTarget) -> Result<Opened> {
-    let workspace = lib.create_workspace("", None).await?;
-    lib.set_active_workspace(Some(workspace)).await?;
-    let pane = root_pane(lib, workspace)?;
-    lib.add_tab(workspace, pane, target).await?;
-    Ok(Opened { workspace, pane })
-}
-
-fn root_pane(lib: &Library, workspace: WorkspaceId) -> Result<PaneId> {
-    let ws = lib
-        .workspace(workspace)
-        .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))?;
-    match &ws.layout {
-        PaneLayout::Leaf(pane) => Ok(pane.id),
-        PaneLayout::Split { .. } => ws
-            .layout
-            .leaves()
-            .first()
-            .map(|p| p.id)
-            .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace))),
-    }
+    Ok(Opened {
+        workspace,
+        pane,
+        // A phone never had another place for it.
+        instead: (spot != wanted && !room::single()).then_some(spot),
+    })
 }
 
 type Listeners = Mutex<Vec<flume::Sender<()>>>;
@@ -218,23 +256,4 @@ pub fn notify_changed() {
         list.retain(|tx| tx.send(()).is_ok());
         sismo::counter!("space.listeners", list.len());
     }
-}
-
-/// Close the tab showing `target` on the active mesa, if any.
-pub fn close_tab(target: TabTarget) {
-    freya::prelude::spawn_in_window(traced!("task::space::close_tab", async move {
-        let Ok(handle) = open_library().await else {
-            return;
-        };
-        let mut lib = handle.lock().await;
-        let Some(workspace) = lib.active_workspace() else {
-            return;
-        };
-        let found = lib.workspace(workspace).and_then(|w| w.find_tab(target));
-        if let Some((pane, index)) = found
-            && let Err(err) = lib.close_pane_tab(workspace, pane, index).await
-        {
-            tracing::error!("close_tab: {err}");
-        }
-    }));
 }

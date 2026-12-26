@@ -15,7 +15,6 @@ mesa-gone-title = This desk no longer exists
 mesa-gone-body = It was deleted on this or another device.
 mesa-go-home = Go home
 
-mesa-bar-options = { -desk } options
 mesa-bar-search = Search the desk
 mesa-bar-back-home = Back to home
 # $count: people working on this desk's documents right now.
@@ -104,3 +103,10 @@ mesa-outline-no-match = Nothing with that name.
 # $owner: who organizes.
 mesa-notice-paused = { $owner } is away. The session goes on when they are back.
 mesa-notice-see-session = See session
+mesa-bar-options = Switch desk
+mesa-bar-share = Share desk
+mesa-bar-save = Save as a desk
+mesa-open-desk-hint = What you open stays here. Save it as a desk if you want to come back to this group.
+mesa-landed-tab = No room for another pane: opened as a tab
+mesa-landed-beside = No room below: opened at the side
+mesa-landed-below = No room at the side: opened below
