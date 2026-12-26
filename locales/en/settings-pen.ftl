@@ -18,3 +18,11 @@ settings-pen-beautify = Beautify handwriting
 settings-pen-beautify-hint = Each word straightens onto the line and evens out once you finish it. Your ink is kept: the lasso's Original brings it back.
 settings-pen-snap-shapes = Snap shapes when holding
 settings-pen-snap-shapes-hint = Hold the pen still at the end of a line, arrow, box or circle and it turns into a clean shape.
+
+## The brushes of new documents (src/screens/settings/brushes.rs).
+settings-brushes = Brushes of new documents
+settings-brushes-hint = What a new document starts with. After that each one remembers its own, and the ones you already drew on do not change. All of it stays on this device and does not sync.
+# $tool: name of a tool, such as Pen.
+settings-brushes-sample = How { $tool } looks
+settings-brushes-reset = Back to the original values
+settings-brushes-reset-all = All back to the original values

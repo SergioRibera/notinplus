@@ -765,13 +765,10 @@ impl Board {
         self.ping_prefs();
     }
 
-    /// Prime the per-kind size memory without changing the active
-    /// preset. Used by the prefs-restore path to repopulate every
-    /// remembered size before `set_current_preset` folds the matching
-    /// one into the live tool.
-    pub fn set_size_scale(&mut self, kind: BrushKind, scale: f32) {
-        let clamped = scale.clamp(SIZE_SCALE_MIN, SIZE_SCALE_MAX);
-        self.size_scales.insert(kind, clamped);
+    /// Bring back how thick each tool was. Takes effect on the next tool
+    /// picked.
+    pub fn set_size_scales(&mut self, sizes: impl IntoIterator<Item = (BrushKind, f32)>) {
+        self.size_scales = sizes.into_iter().collect();
     }
 
     /// Snapshot of every remembered per-kind size. Used by the prefs
@@ -807,6 +804,7 @@ impl Board {
         }
         self.ink_rev += 1;
         self.notify();
+        self.ping_prefs();
     }
 
     /// Whether the highlighter leaves a line from where it goes down to
@@ -819,8 +817,7 @@ impl Board {
         )
     }
 
-    /// Have the highlighter draw straight lines, or follow the hand. It
-    /// stays that way for the next canvas.
+    /// Have the highlighter draw straight lines, or follow the hand.
     pub fn set_highlights_straight(&mut self, on: bool) {
         let mut config = self.brush_config(BrushKind::Highlighter);
         if let BrushConfig::Highlighter { straight, .. } = &mut config

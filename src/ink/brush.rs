@@ -22,20 +22,30 @@ const LARGEST_DOT: f32 = 28.0;
 
 /// Tuning of the active tool.
 #[derive(Clone)]
-pub(super) struct BrushPopover {
+pub(crate) struct BrushPopover {
     board: Arc<Mutex<Board>>,
     tool: Tool,
+    /// In Settings, where each brush that writes is tuned by itself and
+    /// others change the board too: what counts those changes.
+    alone: Option<u32>,
 }
 
 impl PartialEq for BrushPopover {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.board, &other.board) && self.tool == other.tool
+        Arc::ptr_eq(&self.board, &other.board)
+            && self.tool == other.tool
+            && self.alone == other.alone
     }
 }
 
 impl BrushPopover {
     pub(super) fn open(board: Arc<Mutex<Board>>, tool: Tool, at: Area) {
-        Popover::new(at, Self { board, tool })
+        let tuning = Self {
+            board,
+            tool,
+            alone: None,
+        };
+        Popover::new(at, tuning)
             .width(320.0)
             .side(PopoverSide::Above)
             .align(PopoverAlign::Center)
@@ -47,6 +57,27 @@ impl BrushPopover {
             })
             .sheet_title(tool.label())
             .open();
+    }
+
+    /// Tuning of the brush `board` has in hand, as part of a page.
+    /// `changes` counts what was changed on the board from anywhere.
+    pub(crate) fn alone(board: Arc<Mutex<Board>>, changes: u32) -> Self {
+        let tool = Tool::of(&lock(&board));
+        Self {
+            board,
+            tool,
+            alone: Some(changes),
+        }
+    }
+}
+
+/// The name of the tool that draws `kind`.
+pub(crate) fn name(kind: BrushKind) -> String {
+    match kind {
+        BrushKind::Highlighter => Tool::Highlighter.label(),
+        BrushKind::Eraser => Tool::Eraser.label(),
+        BrushKind::Shape(_) => Tool::Shape.label(),
+        writer => Writer::of(writer).label(),
     }
 }
 
@@ -452,7 +483,7 @@ impl Component for BrushPopover {
         drop(guard);
         let mut sheet = rect().width(Size::fill()).padding(16.0).spacing(16.0);
         match self.tool {
-            Tool::Write => {
+            Tool::Write if self.alone.is_none() => {
                 sheet = sheet.child(section(tr!("ink-type"), self.writers(kind, bump)));
             }
             Tool::Shape => {
@@ -472,7 +503,9 @@ impl Component for BrushPopover {
         }
         sheet
             .maybe_child(self.specific(kind, config, bump))
-            .maybe_child((self.tool == Tool::Write).then_some(BeautifySwitch))
+            .maybe_child(
+                (self.tool == Tool::Write && self.alone.is_none()).then_some(BeautifySwitch),
+            )
     }
 }
 

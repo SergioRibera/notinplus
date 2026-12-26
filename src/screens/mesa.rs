@@ -164,17 +164,23 @@ fn scratch_closed(scratch: crate::library::ScratchId) {
         return;
     }
     let folder = crate::screens::home::Browse::get().folder();
+    // The canvas is still open: what was just picked is on its board.
+    let brushes = crate::brushes::BrushSet::of(&crate::canvas::lock(&board));
     Toasts::get().show(
         Toast::new(tr!("mesa-draft-discarded"))
             .duration(SCRATCH_GRACE)
             .action(tr!("common-save"), move |()| {
-                save_scratch(doc.clone(), folder);
+                save_scratch(doc.clone(), brushes.clone(), folder);
             }),
     );
 }
 
 #[sismo::function("mesa::save_scratch")]
-fn save_scratch(doc: crate::doc::Doc, folder: crate::library::FolderId) {
+fn save_scratch(
+    doc: crate::doc::Doc,
+    brushes: crate::brushes::BrushSet,
+    folder: crate::library::FolderId,
+) {
     let name = tr!(
         "mesa-draft-name",
         "date" => chrono::Local::now().format("%d/%m").to_string(),
@@ -191,6 +197,11 @@ fn save_scratch(doc: crate::doc::Doc, folder: crate::library::FolderId) {
             )
             .await?;
         lib.save_doc(item, &doc).await?;
+        let mount = crate::app::CanvasMount::Item {
+            id: item,
+            slot: None,
+        };
+        crate::brushes::keep(mount, brushes);
         Toasts::get().show(
             Toast::new(tr!("mesa-draft-saved", "name" => name.clone()))
                 .action(tr!("common-open"), move |()| crate::flows::open(item)),

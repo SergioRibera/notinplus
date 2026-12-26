@@ -18,3 +18,11 @@ settings-pen-beautify = Embellecer escritura
 settings-pen-beautify-hint = Cada palabra se endereza sobre el renglón y queda pareja al terminarla. Tu tinta se guarda: «Original» en el lazo la devuelve.
 settings-pen-snap-shapes = Ajustar figuras al mantener
 settings-pen-snap-shapes-hint = Mantén el lápiz quieto al final de una línea, flecha, caja o círculo y se vuelve una figura limpia.
+
+## Los pinceles de los documentos nuevos (src/screens/settings/brushes.rs).
+settings-brushes = Pinceles de los documentos nuevos
+settings-brushes-hint = Con lo que empieza un documento nuevo. Después cada uno recuerda los suyos, y los que ya dibujaste no cambian. Todo queda en este dispositivo y no se sincroniza.
+# $tool: nombre de una herramienta, como Pluma.
+settings-brushes-sample = Cómo se ve { $tool }
+settings-brushes-reset = Volver a los valores originales
+settings-brushes-reset-all = Todos a los valores originales

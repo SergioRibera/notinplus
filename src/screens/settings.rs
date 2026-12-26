@@ -3,6 +3,7 @@
 
 mod about;
 mod appearance;
+mod brushes;
 mod devices;
 mod library;
 mod notes;

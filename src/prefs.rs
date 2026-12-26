@@ -4,10 +4,10 @@
 //! through [`crate::library::bodies`]. Two bits of state do **not** live in
 //! the doc:
 //!
-//! * **Global toolbar prefs** — selected brush kind, per-kind size scale,
-//!   last-used colour, draw / pan toggle. Users expect "marker at 0.25"
-//!   to survive relaunch regardless of which doc opens next, so these
-//!   land in a single global file.
+//! * **Global toolbar prefs** — draw / pan toggle and handwriting style,
+//!   the same whichever doc opens next, in a single global file. It also
+//!   holds the brushes from when those were global too: see
+//!   [`crate::brushes`].
 //! * **Per-doc view state** — pan + zoom of the canvas viewport. Users
 //!   expect each doc to reopen at the same place they left it, so each
 //!   doc gets a sidecar keyed by [`ItemId`].
@@ -25,7 +25,6 @@
 //! (`set_prefs_sink`, `set_view_sink`) and drained by the workers in
 //! [`crate::route`].
 
-use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -38,7 +37,12 @@ use crate::persist::Persisted;
 
 const VIEWS_SUBDIR: &str = "views";
 const VIEW_EXT: &str = "bin";
-/// Global toolbar prefs. `HashMap`-shaped state is serialised as
+
+/// Global toolbar prefs.
+///
+/// The brushes here are those the whole app shared
+/// before each document had its own; nothing writes them any more, and
+/// older versions still read them. `HashMap`-shaped state is serialised as
 /// `Vec<(K, V)>` to keep the derive requirements narrow.
 #[istmo::message]
 #[derive(Clone, Debug, Default)]
@@ -58,7 +62,8 @@ impl Persisted for Prefs {
     const FILE: &'static str = "prefs.bin";
 }
 
-/// The last colour picked for each tool. A record of its own: [`Prefs`] is
+/// The last colour picked for each tool while the whole app shared them,
+/// only read now. A record of its own: [`Prefs`] is
 /// read by position and older versions know nothing of these.
 #[istmo::message]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -70,7 +75,8 @@ impl Persisted for ToolColors {
     const FILE: &'static str = "tool-colors.v1.bin";
 }
 
-/// How the highlighter draws. A record of its own, for the same reason as
+/// How the highlighter drew while the whole app shared it, only read now.
+/// A record of its own, for the same reason as
 /// [`ToolColors`].
 #[istmo::message]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,11 +97,6 @@ impl Prefs {
         } else {
             InputMode::Draw
         }
-    }
-
-    #[must_use]
-    pub fn size_scales_map(&self) -> HashMap<BrushKind, f32> {
-        self.size_scales.iter().copied().collect()
     }
 }
 

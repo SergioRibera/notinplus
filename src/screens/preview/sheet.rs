@@ -11,10 +11,11 @@ use notin_i18n::tr;
 
 use super::{demo, out, sandbox, shell_with};
 use crate::app::{CanvasMount, CanvasPane};
-use crate::brush::{BrushPreset, InkPoint};
+use crate::brush::{BrushKind, BrushPreset, InkPoint};
 use crate::canvas::{Board, HeldTool, Pointer, lock};
 use crate::library::{ItemId, ScratchId};
 
+mod brushes;
 mod edges;
 mod find;
 mod links;
@@ -83,15 +84,6 @@ fn runner(size: (f32, f32)) -> (TestingRunner, Arc<Mutex<Board>>) {
     settle(&mut runner);
     let mount = MOUNT.get().expect("mounted");
     let board = crate::active_boards::get(mount).expect("its board");
-    {
-        // Whatever tool another test left as the last one used.
-        let mut board = lock(&board);
-        board.set_tool_colors([]);
-        board.set_highlights_straight(false);
-        board.choose_preset(BrushPreset::pen());
-        board.set_current_color(BrushPreset::pen().color);
-    }
-    settle(&mut runner);
     // The board learns the size of its sheet when it is painted.
     runner.render_to_surface();
     (runner, board)
@@ -441,7 +433,10 @@ fn the_highlighter_draws_straight_when_asked_and_stays_that_way() {
         });
         settle(&mut runner);
         let board = crate::active_boards::get(MOUNT.get().expect("mounted")).expect("its board");
-        assert!(lock(&board).highlights_straight(), "the next canvas too");
+        assert!(lock(&board).highlights_straight());
+        assert_eq!(lock(&board).current_kind(), BrushKind::Pen);
+        // Pick it, then open its options.
+        press(&mut runner, &tr!("ink-tool-highlighter"));
         press(&mut runner, &tr!("ink-tool-highlighter"));
         press(&mut runner, &tr!("ink-line-hand"));
         named_key(&mut runner, NamedKey::Escape);

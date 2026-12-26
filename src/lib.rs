@@ -34,6 +34,7 @@ pub mod app;
 pub mod bookmark;
 pub mod broken;
 pub mod brush;
+pub(crate) mod brushes;
 pub mod builtin;
 pub mod bundle;
 pub mod canvas;

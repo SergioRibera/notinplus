@@ -290,6 +290,7 @@ pub fn read_pdf(id: ItemId) -> Result<Vec<u8>> {
 /// idempotently.
 #[sismo::function("library::bodies::purge")]
 pub fn purge(id: ItemId) {
+    crate::brushes::forget(id);
     let _ = fs::remove_dir_all(item_root(id));
 }
 

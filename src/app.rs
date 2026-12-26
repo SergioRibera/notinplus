@@ -20,6 +20,7 @@ use istmo::plugins::EdgeInsets;
 
 use crate::route::Route;
 
+use crate::brushes::BrushSet;
 use crate::canvas::{AnchorSourceRef, Board, InputMode, RedrawNotifier, drawing_surface, lock};
 use crate::hooks::use_safe_area_insets;
 use crate::library::{ItemId, ScratchId, TabTarget, ViewSlot};
@@ -101,53 +102,86 @@ impl std::fmt::Debug for AnchorSourceCtx {
     }
 }
 
-/// Debounced writer for global toolbar prefs. One worker per app process
-/// — the sink installed in `root()` wakes it on every preset / size /
-/// colour / input-mode mutation, and the drain-loop collapses bursts
-/// into a single disk write.
-fn spawn_prefs_worker(board: Arc<Mutex<Board>>, rx: flume::Receiver<()>) {
-    use crate::persist::Persisted as _;
+/// What is kept of the tools of a board, and what of it is already on its
+/// way to disk: its brushes with the document it shows, the rest for the
+/// whole app.
+struct ToolKeeper {
+    board: Arc<Mutex<Board>>,
+    mount: CanvasMount,
+    brushes: BrushSet,
+    pan: bool,
+    style: notin_beautify::StyleProfile,
+}
 
-    let (mut saved_colors, mut saved_straight) = {
-        let guard = lock(&board);
-        (guard.tool_colors().clone(), guard.highlights_straight())
-    };
-    spawn(traced!("task::app::prefs_worker", async move {
+impl ToolKeeper {
+    fn new(board: Arc<Mutex<Board>>, mount: CanvasMount) -> Self {
+        let (brushes, pan, style) = Self::now(&board);
+        Self {
+            board,
+            mount,
+            brushes,
+            pan,
+            style,
+        }
+    }
+
+    fn now(board: &Arc<Mutex<Board>>) -> (BrushSet, bool, notin_beautify::StyleProfile) {
+        let board = lock(board);
+        (
+            BrushSet::of(&board),
+            matches!(board.own_tool().mode, InputMode::Pan),
+            board.style_profile().clone(),
+        )
+    }
+
+    /// Keep what changed.
+    #[sismo::function("app::keep_tools")]
+    fn keep(&mut self) {
+        let (brushes, pan, style) = Self::now(&self.board);
+        if brushes != self.brushes {
+            crate::brushes::keep(self.mount, brushes.clone());
+            self.brushes = brushes;
+        }
+        let restyled = style != self.style;
+        if pan == self.pan && !restyled {
+            return;
+        }
+        // The brushes in this record are those from before documents had
+        // their own: they stay as they are.
+        let mut prefs = prefs::load_prefs();
+        if pan != self.pan {
+            prefs.input_mode_pan = pan;
+        }
+        if restyled {
+            prefs.style.clone_from(&style);
+        }
+        if let Err(err) = prefs::save_prefs(&prefs) {
+            tracing::error!("save_prefs: {err}");
+            return;
+        }
+        self.pan = pan;
+        if restyled {
+            // The writing style follows the person to their other devices.
+            crate::settings::stored::save_handwriting(&style);
+            self.style = style;
+        }
+    }
+}
+
+/// What was just picked goes with a canvas that closes.
+impl Drop for ToolKeeper {
+    fn drop(&mut self) {
+        self.keep();
+    }
+}
+
+/// Keep the tools of `board` as they change, and when it closes.
+fn spawn_tool_keeper(board: Arc<Mutex<Board>>, mount: CanvasMount, rx: flume::Receiver<()>) {
+    let mut keeper = ToolKeeper::new(board, mount);
+    spawn(traced!("task::app::tool_keeper", async move {
         while rx.recv_async().await.is_ok() {
             while rx.try_recv().is_ok() {}
-            sismo::scope!("app::save_prefs");
-            let (snapshot, colors, straight) = {
-                let g = lock(&board);
-                let own = g.own_tool();
-                let snapshot = prefs::Prefs {
-                    current_preset: Some(own.preset),
-                    current_color: Some(own.color),
-                    size_scales: g.size_scales_snapshot(),
-                    input_mode_pan: matches!(own.mode, InputMode::Pan),
-                    style: g.style_profile().clone(),
-                };
-                (snapshot, g.tool_colors().clone(), g.highlights_straight())
-            };
-            if let Err(err) = prefs::save_prefs(&snapshot) {
-                tracing::error!("save_prefs: {err}");
-            }
-            if colors != saved_colors {
-                let record = prefs::ToolColors {
-                    colors: colors.iter().map(|(kind, color)| (*kind, *color)).collect(),
-                };
-                match record.save() {
-                    Ok(()) => saved_colors = colors,
-                    Err(err) => tracing::error!("save tool colours: {err}"),
-                }
-            }
-            if straight != saved_straight {
-                match (prefs::HighlighterLine { straight }).save() {
-                    Ok(()) => saved_straight = straight,
-                    Err(err) => tracing::error!("save highlighter line: {err}"),
-                }
-            }
-            // The writing style follows the person to their other devices.
-            crate::settings::stored::save_handwriting(&snapshot.style);
+            keeper.keep();
         }
     }));
 }
@@ -351,6 +385,8 @@ impl Component for AppShell {
             sismo::scope!("app::updates_root");
             crate::update::use_updates_root();
         }
+        // Before anything new is created.
+        use_hook(crate::brushes::begin);
         crate::state::use_library_root();
         crate::screens::home::use_browse_root();
         crate::external_files::use_external_root();
@@ -637,7 +673,7 @@ pub(crate) fn canvas_body(mount: CanvasMount, state: &ChromeState) -> impl IntoE
         ))
 }
 
-/// Create a fresh `Board` for `mount`, restore global toolbar prefs,
+/// Create a fresh `Board` for `mount`, restore its brushes,
 /// spawn the autosave + prefs + redraw-sync workers, publish the
 /// board to `active_boards` + the chrome's `active_board` signal, and
 /// install the `Arc<Mutex<Board>>` as a context value so descendants
@@ -658,6 +694,11 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
     let ink = state.ink;
     let mut asking = state.asked_place;
 
+    let created_at = mount.item().and_then(|item| {
+        let data = crate::state::LibraryView::try_get()?.peek_data()?;
+        Some(data.item(item)?.created_at)
+    });
+    let brushes = crate::brushes::on(mount, created_at);
     let board = Arc::new(Mutex::new(Board::default()));
     let window = Platform::get().current_window();
     let (notifier, rx) = RedrawNotifier::new();
@@ -665,23 +706,10 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
     {
         let mut g = lock(&board);
         g.set_notifier(notifier);
-        // Restore global toolbar prefs before any UI reads
-        // `current_preset`. Sink is installed after the apply so the
-        // restore itself does not re-ping and churn disk at launch.
+        // Before any UI reads the tools, and before the sink is there: this
+        // is not a change to write.
+        brushes.take_up(&mut g);
         let saved = prefs::load_prefs();
-        for (kind, scale) in &saved.size_scales {
-            g.set_size_scale(*kind, *scale);
-        }
-        g.set_tool_colors(<prefs::ToolColors as crate::persist::Persisted>::load().colors);
-        g.set_highlights_straight(
-            <prefs::HighlighterLine as crate::persist::Persisted>::load().straight,
-        );
-        if let Some(preset) = saved.current_preset {
-            g.set_current_preset(preset);
-        }
-        if let Some(color) = saved.current_color {
-            g.set_current_color(color);
-        }
         g.set_input_mode(saved.input_mode());
         // Learned here or on another device; the toolbar file only holds it
         // from before it travelled.
@@ -710,7 +738,7 @@ pub(crate) fn mount_board(mount: CanvasMount, state: &ChromeState) -> Arc<Mutex<
         let seen = crate::ink::InkSnapshot::of(&lock(&board));
         ink.show(seen);
     }
-    spawn_prefs_worker(Arc::clone(&board), prefs_rx);
+    spawn_tool_keeper(Arc::clone(&board), mount, prefs_rx);
     let sync_board = Arc::clone(&board);
     let mut warning = None;
     spawn(traced!("task::app::redraw_sync", async move {

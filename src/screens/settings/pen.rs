@@ -185,6 +185,7 @@ impl Component for Pen {
                         ),
                 ),
             )
+            .child(super::brushes::NewDocumentBrushes)
             .child(
                 Section::new(tr!("settings-pen-shortcuts"))
                     .child(Text::new(tr!("settings-pen-shortcuts-hint")).role(TextRole::Hint))

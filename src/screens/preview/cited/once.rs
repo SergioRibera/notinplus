@@ -194,17 +194,13 @@ fn every_kind_is_listed_once_and_asks_how() {
     sources();
     let [live, reference, copy, picture] = all_ways();
     let text = [live.clone(), reference.clone(), copy.clone()];
+    let page = [copy, reference, picture];
     // What is typed, what is listed, the ways it has, and what it holds.
     let cases = [
         ("xerot", "Termodinámica › Xerotermia", &text[..], "calor"),
         ("eph 6:1", "EPH 6:1", &text[..], "obedeced"),
         ("chipa", "Chipá asada", &text[..], "leche"),
-        (
-            "xilotecnio",
-            "p. 1",
-            &[copy.clone(), reference.clone(), picture.clone()][..],
-            "Purgar",
-        ),
+        ("xilotecnio", "p. 1", &page[..], "Purgar"),
     ];
     for (size, screen) in [(DESKTOP, "desktop"), (TABLET, "tablet"), (PHONE, "phone")] {
         for (index, (query, shown, ways, holds)) in cases.iter().enumerate() {

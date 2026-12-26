@@ -13,7 +13,7 @@ use crate::brush::{BrushKind, BrushPreset};
 use crate::canvas::{Board, Bounds, InputMode, Picked, lock};
 use crate::library::ItemId;
 
-mod brush;
+pub(crate) mod brush;
 pub(crate) mod choose;
 pub(crate) mod clipboard;
 mod dock;
