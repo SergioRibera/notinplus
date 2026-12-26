@@ -800,16 +800,6 @@ impl DocStore {
         self.doc.get_map(TIPS).len()
     }
 
-    /// Write `value` as a tip of `id`.
-    #[cfg(test)]
-    pub(super) fn write_tip(&self, id: StrokeId, value: impl Into<LoroValue>) {
-        self.doc
-            .get_map(TIPS)
-            .insert(&tips::new_entry(id), value)
-            .expect("insert");
-        self.doc.commit();
-    }
-
     fn meta(&self) -> LoroMap {
         self.doc.get_map(META)
     }

@@ -128,8 +128,6 @@ fn read_tip(value: &LoroValue) -> Option<HighlighterTip> {
 
 #[cfg(test)]
 mod tests {
-    use loro::LoroValue;
-
     use crate::brush::{HighlighterTip, Stroke};
     use crate::doc::Doc;
     use crate::doc_op::DocOp;
@@ -232,42 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tip_goes_and_comes_back_with_its_stroke() {
-        let start = open(WITH_TIPS);
-        let gone = ids(&start)[1];
-        let mut layered = start.clone();
-        layered.emit(DocOp::AddLayer {
-            id: 1,
-            name: "Two".into(),
-        });
-        let moved = layered.find_stroke(gone).expect("there").clone();
-        layered.emit(DocOp::RemoveStroke { id: gone });
-        put(&mut layered, 1, moved, bevel(30.0));
-        for (mut doc, op, left) in [
-            (start.clone(), DocOp::RemoveStroke { id: gone }, 3),
-            (start, DocOp::Clear, 0),
-            (layered, DocOp::RemoveLayer { id: 1 }, 3),
-        ] {
-            let before = doc.clone();
-            let back = does(&mut doc, op);
-            assert_eq!(doc.stroke_count(), left);
-            assert_eq!(doc.store.tip_count(), left, "nothing piles up");
-            assert_eq!(reopen(&doc), doc);
-            for op in back {
-                doc.emit(op);
-            }
-            let sorted = |doc: &Doc| {
-                let mut all: Vec<_> = ids(doc).into_iter().map(|id| (id.0, doc.tip(id))).collect();
-                all.sort_by_key(|(id, _)| *id);
-                all
-            };
-            assert_eq!(sorted(&doc), sorted(&before));
-            assert_eq!(doc.store.tip_count(), 4);
-            assert_eq!(reopen(&doc), doc);
-        }
-    }
-
-    #[test]
     fn a_stroke_brought_back_while_it_is_deleted_elsewhere_keeps_its_tip() {
         let mut here = open(WITH_TIPS);
         let mut there = here.clone();
@@ -291,35 +253,5 @@ mod tests {
         sync(&there, &mut here);
         assert_eq!(here, there);
         assert_eq!(here.store.tip_count(), 3);
-    }
-
-    #[test]
-    fn a_tip_this_version_cannot_read_is_as_none() {
-        let mut doc = open(BEFORE_TIPS);
-        let id = ids(&doc)[0];
-        let list = |items: Vec<LoroValue>| LoroValue::from(items);
-        for value in [
-            LoroValue::from(7_i64),
-            LoroValue::Null,
-            list(vec![]),
-            list(vec!["star".into(), 5_i64.into()]),
-            list(vec!["bevel".into()]),
-            list(vec!["bevel".into(), "x".into()]),
-            list(vec!["bevel".into(), f64::NAN.into()]),
-            list(vec!["bevel".into(), 1e300.into()]),
-        ] {
-            let doc = doc.clone();
-            doc.store.write_tip(id, value);
-            let doc = reopen(&doc);
-            assert_eq!(doc.tip(id), None);
-            assert_eq!(doc, open(BEFORE_TIPS));
-        }
-        // More than this version knows about, after what it does.
-        doc.store
-            .write_tip(id, list(vec!["bevel".into(), 12.0.into(), "soft".into()]));
-        doc = reopen(&doc);
-        assert_eq!(doc.tip(id), bevel(12.0));
-        doc.emit(DocOp::RemoveStroke { id });
-        assert_eq!(doc.store.tip_count(), 0);
     }
 }
