@@ -1,7 +1,8 @@
 //! Uniform-grid spatial index over committed strokes.
 //!
 //! Buckets are 128-dp squares — a stroke registers under every bucket
-//! any of its points falls into. Eraser queries hit-test against the
+//! its line goes through, not only those its points fall into: a straight
+//! line is two points however long it is. Eraser queries hit-test against the
 //! union of buckets touched by the eraser circle, pruning the O(N)
 //! stroke scan to O(K) where K = strokes actually near the cursor.
 //!
@@ -39,23 +40,14 @@ impl SpatialIndex {
     /// same bucket.
     #[sismo::function("spatial::insert")]
     pub fn insert(&mut self, id: StrokeId, points: &[InkPoint]) {
-        let mut seen = HashSet::new();
-        for p in points {
-            let key = bucket_of(p.x, p.y);
-            if seen.insert(key) {
-                self.buckets.entry(key).or_default().push(id);
-            }
+        for key in buckets_along(points) {
+            self.buckets.entry(key).or_default().push(id);
         }
     }
 
     #[sismo::function("spatial::remove")]
     pub fn remove(&mut self, id: StrokeId, points: &[InkPoint]) {
-        let mut seen = HashSet::new();
-        for p in points {
-            let key = bucket_of(p.x, p.y);
-            if !seen.insert(key) {
-                continue;
-            }
+        for key in buckets_along(points) {
             if let Some(v) = self.buckets.get_mut(&key) {
                 v.retain(|x| *x != id);
                 if v.is_empty() {
@@ -111,6 +103,46 @@ impl SpatialIndex {
         out.dedup();
         out
     }
+}
+
+/// Every bucket the line through `points` crosses, once each.
+fn buckets_along(points: &[InkPoint]) -> HashSet<BucketKey> {
+    /// Longer than any line someone draws: coordinates that are not real
+    /// ones never fill the memory.
+    const MAX_SPAN: u32 = 1 << 14;
+    let mut keys: HashSet<BucketKey> = points.iter().map(|p| bucket_of(p.x, p.y)).collect();
+    for pair in points.windows(2) {
+        let (a, b) = if pair[0].x <= pair[1].x {
+            (&pair[0], &pair[1])
+        } else {
+            (&pair[1], &pair[0])
+        };
+        let (from, to) = (bucket_of(a.x, a.y), bucket_of(b.x, b.y));
+        let (across, up) = (from.0.abs_diff(to.0), from.1.abs_diff(to.1));
+        if across + up < 2 || across > MAX_SPAN || up > MAX_SPAN {
+            continue;
+        }
+        let slope = (b.y - a.y) / (b.x - a.x).max(f32::EPSILON);
+        let y_at = |x: f32| (x - a.x).mul_add(slope, a.y);
+        for column in from.0..=to.0 {
+            // Where the line comes into the column, and where it leaves.
+            #[expect(clippy::cast_precision_loss, reason = "within the span of a line")]
+            let left = column as f32 * BUCKET_DP;
+            let enter = if column == from.0 { a.y } else { y_at(left) };
+            let leave = if column == to.0 {
+                b.y
+            } else {
+                y_at(left + BUCKET_DP)
+            };
+            let (first, last) = (bucket_of(left, enter).1, bucket_of(left, leave).1);
+            // Rounding never takes it past its own ends.
+            let (low, high) = (from.1.min(to.1), from.1.max(to.1));
+            for row in first.min(last).max(low)..=first.max(last).min(high) {
+                keys.insert((column, row));
+            }
+        }
+    }
+    keys
 }
 
 #[allow(clippy::cast_possible_truncation)]
