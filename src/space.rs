@@ -23,8 +23,8 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::library::shared as open_library;
 use crate::library::{
-    ItemId, Library, LibraryError, NotFoundKind, PaneId, PaneLayout, Result, SplitOrientation,
-    SplitSide, TabTarget, WorkspaceId,
+    Library, LibraryError, NotFoundKind, PaneId, PaneLayout, Result, SplitOrientation, SplitSide,
+    TabTarget, WorkspaceId,
 };
 use crate::route::Route;
 
@@ -47,10 +47,6 @@ pub struct Opened {
 /// Open `target` on the active mesa and navigate to it. Fire and
 /// forget: failures are logged.
 pub fn open(target: TabTarget, hint: OpenHint) {
-    open_with(target, hint, true);
-}
-
-fn open_with(target: TabTarget, hint: OpenHint, dedupe: bool) {
     sismo::marker(match target {
         TabTarget::Item(_) => "open document",
         TabTarget::Scratch(_) => "open scratch canvas",
@@ -63,7 +59,7 @@ fn open_with(target: TabTarget, hint: OpenHint, dedupe: bool) {
         };
         let opened = {
             let mut lib = handle.lock().await;
-            open_in_with(&mut lib, target, hint, dedupe).await
+            open_in(&mut lib, target, hint).await
         };
         match opened {
             Ok(opened) => {
@@ -112,34 +108,8 @@ pub fn open_space(workspace: WorkspaceId) {
 ///
 /// # Errors
 /// Library persistence failures, or a hint naming a pane that is gone.
-pub async fn open_in(lib: &mut Library, target: TabTarget, hint: OpenHint) -> Result<Opened> {
-    open_in_with(lib, target, hint, true).await
-}
-
-/// Open a second view of `item` beside the current one even though it
-/// is already on the mesa. Both views share the document; each keeps
-/// its own viewport.
-pub fn open_copy(item: ItemId) {
-    open_with(TabTarget::Item(item), OpenHint::Beside, false);
-}
-
-/// Open `target` on a mesa of its own.
-#[sismo::function("space::open_in_new_space")]
-async fn open_in_new_space(lib: &mut Library, target: TabTarget) -> Result<Opened> {
-    let workspace = lib.create_workspace("", None).await?;
-    lib.set_active_workspace(Some(workspace)).await?;
-    let pane = root_pane(lib, workspace)?;
-    lib.add_tab(workspace, pane, target).await?;
-    Ok(Opened { workspace, pane })
-}
-
 #[sismo::function("notinplus::space::open")]
-async fn open_in_with(
-    lib: &mut Library,
-    target: TabTarget,
-    hint: OpenHint,
-    dedupe: bool,
-) -> Result<Opened> {
+pub async fn open_in(lib: &mut Library, target: TabTarget, hint: OpenHint) -> Result<Opened> {
     if hint == OpenHint::NewSpace {
         return open_in_new_space(lib, target).await;
     }
@@ -156,7 +126,7 @@ async fn open_in_with(
         .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))?;
 
     // Already shown somewhere on this mesa: bring it forward.
-    if dedupe && let Some((pane, index)) = ws.find_tab(target) {
+    if let Some((pane, index)) = ws.find_tab(target) {
         lib.focus_workspace_pane(workspace, Some(pane)).await?;
         lib.focus_pane_tab(workspace, pane, index).await?;
         return Ok(Opened { workspace, pane });
@@ -194,6 +164,16 @@ async fn open_in_with(
 
     lib.add_tab(workspace, pane, target).await?;
     lib.focus_workspace_pane(workspace, Some(pane)).await?;
+    Ok(Opened { workspace, pane })
+}
+
+/// Open `target` on a mesa of its own.
+#[sismo::function("space::open_in_new_space")]
+async fn open_in_new_space(lib: &mut Library, target: TabTarget) -> Result<Opened> {
+    let workspace = lib.create_workspace("", None).await?;
+    lib.set_active_workspace(Some(workspace)).await?;
+    let pane = root_pane(lib, workspace)?;
+    lib.add_tab(workspace, pane, target).await?;
     Ok(Opened { workspace, pane })
 }
 

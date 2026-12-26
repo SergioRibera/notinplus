@@ -386,6 +386,29 @@ pub struct Pane {
     pub active_tab: u32,
 }
 
+impl Pane {
+    /// Take the tab at `index` out. The tab shown stays the same one;
+    /// when it is the one leaving, the next comes forward, or the one
+    /// before when it was last.
+    pub fn take_tab(&mut self, index: usize) -> Option<PaneTab> {
+        if index >= self.tabs.len() {
+            return None;
+        }
+        let tab = self.tabs.remove(index);
+        let active = self.active_tab as usize;
+        let active = if index < active { active - 1 } else { active };
+        self.active_tab =
+            u32::try_from(active.min(self.tabs.len().saturating_sub(1))).unwrap_or(u32::MAX);
+        Some(tab)
+    }
+
+    /// The tab shown.
+    #[must_use]
+    pub fn shown(&self) -> Option<&PaneTab> {
+        self.tabs.get(self.active_tab as usize)
+    }
+}
+
 /// Direction the divider inside a [`PaneLayout::Split`] runs.
 ///
 /// * `Horizontal` → the two children sit side-by-side; the divider is
@@ -682,6 +705,25 @@ impl PaneLayout {
         found
     }
 
+    /// The pane that takes the room `target` leaves when it closes: the
+    /// one of its sibling closest to it. `None` when `target` is alone
+    /// or not here.
+    #[must_use]
+    pub fn neighbour(&self, target: PaneId) -> Option<PaneId> {
+        let Self::Split { first, second, .. } = self else {
+            return None;
+        };
+        if first.find_leaf(target).is_some() {
+            return first
+                .neighbour(target)
+                .or_else(|| second.leaves().first().map(|p| p.id));
+        }
+        second.find_leaf(target)?;
+        second
+            .neighbour(target)
+            .or_else(|| first.leaves().last().map(|p| p.id))
+    }
+
     /// Overwrite the `ratio` of the split node addressed by `path`.
     /// Each entry in `path` says which child to descend into; the final
     /// node reached must be a [`PaneLayout::Split`]. Ratio is clamped
@@ -718,44 +760,21 @@ impl PaneLayout {
     /// pane / index is missing.
     ///
     /// Returns `true` on a hit so the caller can decide whether to
-    /// persist. `src` keeps the usual active-index clamp after removal.
+    /// persist. `src` keeps showing what it showed (see [`Pane::take_tab`]).
     pub fn move_tab(&mut self, src: PaneId, src_index: usize, dst: PaneId) -> bool {
         if src == dst {
             return false;
         }
-        let tab = {
-            let Some(leaf) = self.find_leaf_mut(src) else {
-                return false;
-            };
-            if src_index >= leaf.tabs.len() {
-                return false;
-            }
-            let tab = leaf.tabs.remove(src_index);
-            let new_len = leaf.tabs.len();
-            let active = leaf.active_tab as usize;
-            leaf.active_tab = if new_len == 0 {
-                0
-            } else if active >= new_len {
-                u32::try_from(new_len.saturating_sub(1)).unwrap_or(u32::MAX)
-            } else {
-                leaf.active_tab
-            };
-            tab
+        if self.find_leaf(dst).is_none() {
+            return false;
+        }
+        let Some(tab) = self
+            .find_leaf_mut(src)
+            .and_then(|leaf| leaf.take_tab(src_index))
+        else {
+            return false;
         };
         let Some(dst_leaf) = self.find_leaf_mut(dst) else {
-            // Reinsert at the original slot so a missing destination is
-            // observable but not destructive. Index may have shifted
-            // past the end — push instead of insert in that case.
-            if let Some(src_leaf) = self.find_leaf_mut(src) {
-                if src_index <= src_leaf.tabs.len() {
-                    src_leaf.tabs.insert(src_index, tab);
-                } else {
-                    src_leaf.tabs.push(tab);
-                }
-                src_leaf.active_tab =
-                    u32::try_from(src_index.min(src_leaf.tabs.len().saturating_sub(1)))
-                        .unwrap_or(u32::MAX);
-            }
             return false;
         };
         dst_leaf.tabs.push(tab);
@@ -788,6 +807,20 @@ impl PaneLayout {
         }
         self.split_leaf(target, orientation, new_id, new_side)
             && self.move_tab(src, src_index, new_id)
+    }
+
+    /// Whether both hold the same panes, sizes and tabs, whatever tab
+    /// each pane shows.
+    #[must_use]
+    pub fn same_as(&self, other: &Self) -> bool {
+        let looking_at_first = |layout: &Self| {
+            let mut layout = layout.clone();
+            for pane in layout.leaves_mut() {
+                pane.active_tab = 0;
+            }
+            layout
+        };
+        looking_at_first(self) == looking_at_first(other)
     }
 
     /// Remove the leaf `pane` if it holds no tabs — the usual aftermath
@@ -902,6 +935,35 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Keep looking at what `held`, the same mesa as it was here, looked
+    /// at: the pane in use and the tab each pane shows are this
+    /// device's, whoever changed the mesa.
+    pub fn keep_view_of(&mut self, held: &Self) {
+        if let Some(focused) = held.focused_pane
+            && self.layout.find_leaf(focused).is_some()
+        {
+            self.focused_pane = Some(focused);
+        }
+        for pane in self.layout.leaves_mut() {
+            let shown = held
+                .layout
+                .find_leaf(pane.id)
+                .and_then(Pane::shown)
+                .and_then(|tab| pane.tabs.iter().position(|t| t.target == tab.target));
+            if let Some(index) = shown {
+                pane.active_tab = u32::try_from(index).unwrap_or(u32::MAX);
+            }
+        }
+    }
+
+    /// The pane in use: the focused one, else the first.
+    #[must_use]
+    pub fn pane_in_use(&self) -> Option<PaneId> {
+        self.focused_pane
+            .filter(|id| self.layout.find_leaf(*id).is_some())
+            .or_else(|| self.layout.leaves().first().map(|p| p.id))
+    }
+
     /// Pane and tab index showing `target`, if any leaf does.
     #[must_use]
     pub fn find_tab(&self, target: TabTarget) -> Option<(PaneId, usize)> {
@@ -939,6 +1001,25 @@ impl Workspace {
     #[allow(clippy::unused_self)]
     pub fn alloc_pane_id(&self) -> PaneId {
         PaneId::new_v4()
+    }
+}
+
+/// What closing a pane took away, to put it back.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ClosedPane {
+    pub(super) workspace: WorkspaceId,
+    pub(super) pane: PaneId,
+    pub(super) before: PaneLayout,
+    pub(super) after: PaneLayout,
+}
+
+impl ClosedPane {
+    /// The tabs the pane held.
+    #[must_use]
+    pub fn tabs(&self) -> &[PaneTab] {
+        self.before
+            .find_leaf(self.pane)
+            .map_or(&[], |pane| &pane.tabs)
     }
 }
 

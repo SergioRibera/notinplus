@@ -175,8 +175,11 @@ impl Library {
                 upsert(&mut self.data.links.links, link, |l| l.id);
                 self.persist_links()?;
             }
-            SyncRecord::Workspace(workspace) => {
+            SyncRecord::Workspace(mut workspace) => {
                 yard.revive(Buried::Workspace, workspace.id.0);
+                if let Some(held) = self.data.workspaces.workspace(workspace.id) {
+                    workspace.keep_view_of(held);
+                }
                 upsert(&mut self.data.workspaces.workspaces, workspace, |w| w.id);
                 if self.data.workspaces.active.is_none() {
                     self.data.workspaces.active =

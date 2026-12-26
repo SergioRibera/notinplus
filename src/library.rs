@@ -1212,10 +1212,11 @@ impl Library {
         self.persist_workspaces()
     }
 
-    /// Close the tab at `index` within the given pane. The next tab
-    /// up (or down when the removed one was last) takes focus. A pane
-    /// left with no tabs closes too, unless it is the only one; focus
-    /// then moves to the first remaining pane.
+    /// Close the tab at `index` within the given pane. Closing the one
+    /// shown brings the next one forward (the one before when it was
+    /// last); closing another leaves the shown one alone. A pane left
+    /// with no tabs closes too, unless it is the only one; focus then
+    /// moves to the pane that takes its room.
     ///
     /// # Errors
     /// * [`LibraryError::NotFound`] when the workspace or pane is
@@ -1237,21 +1238,12 @@ impl Library {
             .layout
             .find_leaf_mut(pane)
             .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))?;
-        if index >= leaf.tabs.len() {
+        if leaf.take_tab(index).is_none() {
             return Err(LibraryError::NotFound(NotFoundKind::Workspace(workspace)));
         }
-        leaf.tabs.remove(index);
-        let new_len = leaf.tabs.len();
-        let active = leaf.active_tab as usize;
-        leaf.active_tab = if new_len == 0 {
-            0
-        } else if active >= new_len {
-            u32::try_from(new_len.saturating_sub(1)).unwrap_or(u32::MAX)
-        } else {
-            leaf.active_tab
-        };
+        let heir = w.layout.neighbour(pane);
         if w.layout.prune_empty_leaf(pane) && w.focused_pane == Some(pane) {
-            w.focused_pane = w.layout.leaves().first().map(|p| p.id);
+            w.focused_pane = heir;
         }
         w.updated_at = now;
         self.persist_workspaces()
@@ -1269,16 +1261,14 @@ impl Library {
         let mut touched = false;
         for workspace in &mut self.data.workspaces.workspaces {
             for pane in workspace.layout.leaves_mut() {
-                let before = pane.tabs.len();
-                pane.tabs.retain(
-                    |tab| !matches!(tab.target, TabTarget::Item(id) if items.contains(&id)),
-                );
-                if pane.tabs.len() == before {
-                    continue;
+                let gone = |tab: &PaneTab| matches!(tab.target, TabTarget::Item(id) if items.contains(&id));
+                let mut closed = false;
+                while let Some(index) = pane.tabs.iter().position(gone) {
+                    pane.take_tab(index);
+                    closed = true;
                 }
-                let last = pane.tabs.len().saturating_sub(1);
-                if pane.active_tab as usize > last {
-                    pane.active_tab = u32::try_from(last).unwrap_or(u32::MAX);
+                if !closed {
+                    continue;
                 }
                 workspace.updated_at = now;
                 touched = true;
@@ -1290,7 +1280,8 @@ impl Library {
         Ok(())
     }
 
-    /// Flip the active tab inside `pane`. Out-of-range `index` is
+    /// Flip the active tab inside `pane`, on this device only: looking at
+    /// another tab does not change the mesa. Out-of-range `index` is
     /// clamped to the last valid tab.
     ///
     /// # Errors
@@ -1314,13 +1305,16 @@ impl Library {
             .find_leaf_mut(pane)
             .ok_or(LibraryError::NotFound(NotFoundKind::Workspace(workspace)))?;
         let max = leaf.tabs.len().saturating_sub(1);
-        leaf.active_tab = u32::try_from(index.min(max)).unwrap_or(u32::MAX);
+        let shown = u32::try_from(index.min(max)).unwrap_or(u32::MAX);
+        if leaf.active_tab == shown && w.focused_pane == Some(pane) {
+            return Ok(());
+        }
+        leaf.active_tab = shown;
         w.focused_pane = Some(pane);
-        w.updated_at = now;
-        self.persist_workspaces()
+        self.persist_view()
     }
 
-    /// Focus the given pane. `None` clears focus (the shell routes
+    /// Focus the given pane, on this device only. `None` clears focus (the shell routes
     /// input to no pane in particular — rare, mostly a test seam).
     ///
     /// # Errors
@@ -1332,7 +1326,6 @@ impl Library {
         workspace: WorkspaceId,
         pane: Option<PaneId>,
     ) -> Result<()> {
-        let now = now_millis();
         let w = self
             .data
             .workspaces
@@ -1344,8 +1337,7 @@ impl Library {
             return Err(LibraryError::NotFound(NotFoundKind::Workspace(workspace)));
         }
         w.focused_pane = pane;
-        w.updated_at = now;
-        self.persist_workspaces()
+        self.persist_view()
     }
 
     /// Flip the active workspace. `None` clears the selection — the
@@ -1385,7 +1377,7 @@ impl Library {
             self.data.workspaces.active = self.data.workspaces.workspaces.first().map(|w| w.id);
         }
         graveyard::bury(graveyard::Buried::Workspace, id.0, now_millis());
-        self.persist_workspaces()
+        self.persist_view()
     }
 
     // ---------- Bundle import ------------------------------------------
@@ -1429,6 +1421,9 @@ impl Library {
         for item in &bundle.manifest.items {
             let mut i = item.clone();
             if !known_folders.contains(&i.folder) {
+        if w.focused_pane == pane {
+            return Ok(());
+        }
                 i.folder = ROOT_FOLDER;
             }
             drop_undrawable(&mut i.thumbnail);
@@ -1457,7 +1452,6 @@ impl Library {
             }
         }
 
-        let now = now_millis();
         for (id, tags) in &bundle.manifest.item_tags {
             let tags = tags.clone();
             self.data.index.item_tags.insert(
@@ -1527,7 +1521,6 @@ impl Library {
             index::WORKSPACES_KEY,
             index::encode(&self.data.workspaces)?,
         );
-        crate::sync::local_changed();
         shared::notify();
         Ok(())
     }
@@ -1609,6 +1602,15 @@ impl LibraryData {
     }
 
     /// Borrow the raw index — convenient for UIs that render the full
+        self.persist_view()?;
+        crate::sync::local_changed();
+        Ok(())
+    }
+
+    /// Store the mesas after a change only this device cares about:
+    /// which pane is in use, which tab it shows, which mesa is open.
+    #[sismo::function("library::persist_view")]
+    fn persist_view(&self) -> Result<()> {
     /// tree in a single traversal.
     #[must_use]
     pub const fn index(&self) -> &LibraryIndex {
@@ -2326,6 +2328,74 @@ mod tests {
         let mut layout = PaneLayout::Split {
             orientation: SplitOrientation::Horizontal,
             ratio: 0.5,
+    #[test]
+    fn taking_a_tab_out_keeps_showing_the_same_one() {
+        let pane = |active_tab| Pane {
+            id: mk_pane(1),
+            tabs: (1..=3).map(|i| PaneTab::new(mk_item(i))).collect(),
+            active_tab,
+        };
+        let shown_after = |active, taken| {
+            let mut pane = pane(active);
+            pane.take_tab(taken);
+            pane.shown().and_then(PaneTab::item)
+        };
+        assert_eq!(shown_after(2, 0), Some(mk_item(3)));
+        assert_eq!(shown_after(0, 2), Some(mk_item(1)));
+        assert_eq!(shown_after(1, 1), Some(mk_item(3)));
+        assert_eq!(shown_after(2, 2), Some(mk_item(2)));
+        assert!(pane(0).take_tab(3).is_none());
+    }
+
+    #[test]
+    fn a_closing_pane_hands_its_room_to_the_one_beside_it() {
+        let mut layout = PaneLayout::leaf(mk_pane(1));
+        layout.split_leaf(
+            mk_pane(1),
+            SplitOrientation::Horizontal,
+            mk_pane(2),
+            SplitSide::Second,
+        );
+        layout.split_leaf(
+            mk_pane(2),
+            SplitOrientation::Vertical,
+            mk_pane(3),
+            SplitSide::Second,
+        );
+        assert_eq!(layout.neighbour(mk_pane(3)), Some(mk_pane(2)));
+        assert_eq!(layout.neighbour(mk_pane(2)), Some(mk_pane(3)));
+        assert_eq!(layout.neighbour(mk_pane(1)), Some(mk_pane(2)));
+        assert_eq!(layout.neighbour(mk_pane(9)), None);
+        assert_eq!(PaneLayout::leaf(mk_pane(1)).neighbour(mk_pane(1)), None);
+    }
+
+    #[test]
+    fn a_mesa_changed_elsewhere_keeps_what_is_looked_at_here() {
+        let mut held = Workspace::fresh(mk_workspace(1), "W".into(), None, 0);
+        let root = held.focused_pane.unwrap();
+        held.layout.split_leaf(
+            root,
+            SplitOrientation::Horizontal,
+            mk_pane(2),
+            SplitSide::Second,
+        );
+        held.layout.find_leaf_mut(root).unwrap().tabs =
+            vec![PaneTab::new(mk_item(1)), PaneTab::new(mk_item(2))];
+        held.focused_pane = Some(root);
+
+        let mut incoming = held.clone();
+        incoming.focused_pane = Some(mk_pane(2));
+        let leaf = incoming.layout.find_leaf_mut(root).unwrap();
+        leaf.tabs.insert(0, PaneTab::new(mk_item(9)));
+        leaf.active_tab = 0;
+
+        held.layout.find_leaf_mut(root).unwrap().active_tab = 1;
+        incoming.keep_view_of(&held);
+        assert_eq!(incoming.focused_pane, Some(root));
+        let shown = incoming.layout.find_leaf(root).and_then(Pane::shown);
+        assert_eq!(shown.and_then(PaneTab::item), Some(mk_item(2)));
+    }
+
             first: Box::new(PaneLayout::Leaf(Pane {
                 id: left,
                 tabs: vec![PaneTab::new(mk_item(10))],
