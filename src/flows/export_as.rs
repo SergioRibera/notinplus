@@ -1,8 +1,9 @@
-//! "Exportar como…": one document as a file with the options its kind
-//! declares.
+//! "Exportar como…": one document, or a map, as a file with the options
+//! it has.
 //!
-//! The kind describes the options as settings fields
-//! ([`DocumentKind::export_fields`]) and the sheet renders them with the
+//! [`ExportSheet`] asks for a name and the options, and saves what they
+//! make. For a document, its kind describes the options as settings
+//! fields ([`DocumentKind::export_fields`]) and the sheet renders them with the
 //! same form the plugin settings use, so a plugin gets the full choice of
 //! options without drawing anything. The chosen values go back to the
 //! kind ([`DocumentKind::export_with`]); one file is saved as is, several
@@ -29,18 +30,31 @@ use crate::library::{Item, ItemId, bodies};
 use crate::plugins::content;
 use crate::references::kind_color;
 
+/// The options a sheet shows for the values it holds.
+type Fields = Box<dyn Fn(&ExportValues) -> Vec<ConfigField> + Send + Sync>;
+/// Makes the files, away from the UI thread.
+pub(crate) type Render = Box<dyn FnOnce() -> Result<Vec<ExportFile>, String> + Send>;
+
 /// The values of the export sheet, held the way the settings form reads
 /// and writes them.
 struct SheetValues {
-    fields: Vec<ConfigField>,
+    fields: Fields,
     values: Mutex<ExportValues>,
+    /// Tells the sheet that a value changed.
+    changed: flume::Sender<()>,
+    changes: flume::Receiver<()>,
 }
 
 impl SheetValues {
-    fn new(fields: Vec<ConfigField>) -> Self {
+    fn new(fields: Fields, values: Option<ExportValues>) -> Self {
+        let values =
+            values.unwrap_or_else(|| ExportValues::defaults(&fields(&ExportValues::default())));
+        let (tell, changes) = flume::bounded(1);
         Self {
-            values: Mutex::new(ExportValues::defaults(&fields)),
+            values: Mutex::new(values),
             fields,
+            changed: tell,
+            changes,
         }
     }
 
@@ -50,13 +64,17 @@ impl SheetValues {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
+
+    fn fields(&self) -> Vec<ConfigField> {
+        (self.fields)(&self.snapshot())
+    }
 }
 
 impl PluginSettings for SheetValues {
     fn schema(&self) -> ConfigSchema {
         ConfigSchema {
             version: 0,
-            fields: self.fields.clone(),
+            fields: self.fields(),
         }
     }
 
@@ -65,7 +83,7 @@ impl PluginSettings for SheetValues {
     }
 
     fn set(&self, key: &str, value: ConfigValue) -> Result<(), ConfigError> {
-        if !self.fields.iter().any(|field| field.key == key) {
+        if !self.fields().iter().any(|field| field.key == key) {
             return Err(ConfigError::UnknownKey(key.to_owned()));
         }
         {
@@ -78,7 +96,166 @@ impl PluginSettings for SheetValues {
                 None => values.0.push((key.to_owned(), value)),
             }
         }
+        // Full means that nobody has looked since the last change.
+        let _ = self.changed.try_send(());
         Ok(())
+    }
+}
+
+/// What an open sheet has now: the name of the file and its options.
+#[derive(Clone)]
+pub(crate) struct Chosen {
+    values: Arc<SheetValues>,
+    name: State<String>,
+}
+
+impl PartialEq for Chosen {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.values, &other.values)
+    }
+}
+
+impl std::fmt::Debug for Chosen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Chosen")
+            .field("values", &self.values.snapshot())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Chosen {
+    /// To open a sheet later as this one is.
+    pub(crate) fn keep(&self) -> Kept {
+        Kept {
+            values: self.values.snapshot(),
+            name: self.name.peek().clone(),
+        }
+    }
+
+    /// The options now; the caller renders again when they change.
+    pub(crate) fn use_values(&self) -> ExportValues {
+        let mut now = use_state(|| self.values.snapshot());
+        let values = Arc::clone(&self.values);
+        use_hook(move || {
+            spawn(traced!("task::flows::export_options", async move {
+                while values.changes.recv_async().await.is_ok() {
+                    now.set_if_modified(values.snapshot());
+                }
+            }));
+        });
+        now.read().clone()
+    }
+}
+
+/// How a sheet was left.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Kept {
+    pub(crate) values: ExportValues,
+    pub(crate) name: String,
+}
+
+/// A sheet that turns something into files.
+pub(crate) struct ExportSheet {
+    chosen: Chosen,
+    icon: Bytes,
+    color: Color,
+    above: Option<Element>,
+    below: Option<Element>,
+    over: bool,
+}
+
+impl std::fmt::Debug for ExportSheet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExportSheet")
+            .field("chosen", &self.chosen)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ExportSheet {
+    /// A sheet that starts as `kept`, or with `name` and every option as
+    /// `fields` has it.
+    pub(crate) fn new(
+        name: String,
+        (icon, color): (Bytes, Color),
+        fields: impl Fn(&ExportValues) -> Vec<ConfigField> + Send + Sync + 'static,
+        kept: Option<Kept>,
+    ) -> Self {
+        let (name, values) = kept.map_or((name, None), |kept| (kept.name, Some(kept.values)));
+        Self {
+            chosen: Chosen {
+                values: Arc::new(SheetValues::new(Box::new(fields), values)),
+                name: State::create_in_scope(name, ScopeId::ROOT),
+            },
+            icon,
+            color,
+            above: None,
+            below: None,
+            over: false,
+        }
+    }
+
+    pub(crate) fn chosen(&self) -> Chosen {
+        self.chosen.clone()
+    }
+
+    /// Something between the name and the options.
+    pub(crate) fn above(mut self, element: impl IntoElement) -> Self {
+        self.above = Some(element.into_element());
+        self
+    }
+
+    /// Something after the options.
+    pub(crate) fn below(mut self, element: impl IntoElement) -> Self {
+        self.below = Some(element.into_element());
+        self
+    }
+
+    /// Show it over the screen it was asked for from, which is in a
+    /// modal itself, instead of taking its place.
+    pub(crate) const fn over(mut self) -> Self {
+        self.over = true;
+        self
+    }
+
+    /// Show it. `render` is asked for what makes the files once the
+    /// user saves.
+    #[sismo::function("flows::export_sheet")]
+    pub(crate) fn open(self, render: impl Fn(ExportValues) -> Render + 'static) {
+        let chosen = self.chosen.clone();
+        let over = self.over;
+        let footer = SheetFooter::new([
+            Button::new(tr!("common-cancel"))
+                .ghost()
+                .on_press(|_| ModalController::get().close())
+                .into_element(),
+            Button::new(tr!("export-save"))
+                .primary()
+                .on_press(move |_| {
+                    let Kept { values, name } = chosen.keep();
+                    ModalController::get().close();
+                    run(render(values), name.trim().to_owned(), over);
+                })
+                .into_element(),
+        ]);
+        let mut sheet = Sheet::titled(tr!("export-title"))
+            .kind(self.icon, self.color)
+            .child(TextField::new(self.chosen.name).label(tr!("export-name")));
+        if let Some(above) = self.above {
+            sheet = sheet.child(above);
+        }
+        sheet = sheet.child(crate::screens::settings::schema::SchemaForm {
+            settings: self.chosen.values as Arc<dyn PluginSettings>,
+        });
+        if let Some(below) = self.below {
+            sheet = sheet.child(below);
+        }
+        let sheet = sheet.footer(footer);
+        if over {
+            sheet.push();
+        } else {
+            sheet.open();
+        }
     }
 }
 
@@ -109,7 +286,6 @@ pub fn export_as(item: ItemId) {
     }));
 }
 
-#[sismo::function("flows::export_sheet")]
 fn open_sheet(
     item: Item,
     kind: Arc<dyn ErasedKind>,
@@ -117,38 +293,21 @@ fn open_sheet(
     attachment: Option<Vec<u8>>,
     fields: Vec<ConfigField>,
 ) {
-    let values = Arc::new(SheetValues::new(fields));
-    let name = State::create_in_scope(item.name.clone(), ScopeId::ROOT);
     let info = kind.info();
-    let save_values = Arc::clone(&values);
-    let footer = SheetFooter::new([
-        Button::new(tr!("common-cancel"))
-            .ghost()
-            .on_press(|_| ModalController::get().close())
-            .into_element(),
-        Button::new(tr!("export-save"))
-            .primary()
-            .on_press(move |_| {
-                ModalController::get().close();
-                run(
-                    item.clone(),
-                    Arc::clone(&kind),
-                    content.clone(),
-                    attachment.clone(),
-                    save_values.snapshot(),
-                    name.peek().trim().to_owned(),
-                );
-            })
-            .into_element(),
-    ]);
-    Sheet::titled(tr!("export-title"))
-        .kind(info.icon.clone(), kind_color(&palette(), info.color))
-        .child(TextField::new(name).label(tr!("export-name")))
-        .child(crate::screens::settings::schema::SchemaForm {
-            settings: values as Arc<dyn PluginSettings>,
+    let look = (info.icon.clone(), kind_color(&palette(), info.color));
+    ExportSheet::new(item.name.clone(), look, move |_| fields.clone(), None).open(move |values| {
+        let (item, kind) = (item.clone(), Arc::clone(&kind));
+        let (content, attachment) = (content.clone(), attachment.clone());
+        Box::new(move || {
+            kind.export_with(
+                content::meta(&item),
+                &content,
+                attachment.as_deref(),
+                &values,
+            )
+            .map_err(|err| err.user_message())
         })
-        .footer(footer)
-        .open();
+    });
 }
 
 /// The file the sheet produces: one as is, several zipped.
@@ -160,14 +319,7 @@ struct Produced {
 
 /// Render off the UI thread, then ask where to save.
 #[sismo::function("flows::export_run")]
-fn run(
-    item: Item,
-    kind: Arc<dyn ErasedKind>,
-    content: Vec<u8>,
-    attachment: Option<Vec<u8>>,
-    values: ExportValues,
-    name: String,
-) {
+fn run(render: Render, name: String, over: bool) {
     let name = if name.is_empty() {
         tr!("common-untitled")
     } else {
@@ -178,9 +330,7 @@ fn run(
         let worker_name = name.clone();
         std::thread::spawn(move || {
             sismo::scope!("flows::export_render");
-            let meta = content::meta(&item);
-            let files = kind.export_with(meta, &content, attachment.as_deref(), &values);
-            let _ = tx.send(files.map_err(|err| err.user_message()).and_then(|files| {
+            let _ = tx.send(render().and_then(|files| {
                 bundle(&worker_name, files).ok_or_else(|| tr!("export-nothing"))
             }));
         });
@@ -201,7 +351,7 @@ fn run(
         let suggested = format!("{name}.{extension}");
         match crate::files::save(&tr!("export-title"), &suggested, &mime, &extension, &bytes).await
         {
-            Ok(Some(saved)) => super::transfer::done_sheet(saved, bytes, mime),
+            Ok(Some(saved)) => super::transfer::done_sheet(saved, bytes, mime, over),
             Ok(None) => {}
             Err(err) => {
                 tracing::error!("export as: {err}");

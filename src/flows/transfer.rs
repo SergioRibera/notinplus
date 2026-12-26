@@ -522,7 +522,7 @@ fn save_copy(
 ) {
     spawn_in_window(traced!("task::flows::save_copy", async move {
         match crate::files::save(&tr!("flows-transfer-save-copy"), &name, mime, ext, &bytes).await {
-            Ok(Some(saved)) => done_sheet(saved, bytes, mime.to_owned()),
+            Ok(Some(saved)) => done_sheet(saved, bytes, mime.to_owned(), false),
             Ok(None) => {}
             Err(crate::files::FileError::Io(err))
                 if err.kind() == std::io::ErrorKind::StorageFull =>
@@ -538,8 +538,10 @@ fn save_copy(
     }));
 }
 
+/// The file was saved: show it or share it. `over` keeps the modal it
+/// was made from.
 #[sismo::function("flows::done_sheet")]
-pub(super) fn done_sheet(saved: crate::files::Saved, bytes: Vec<u8>, mime: String) {
+pub(super) fn done_sheet(saved: crate::files::Saved, bytes: Vec<u8>, mime: String, over: bool) {
     let size = crate::format::size(u64::try_from(bytes.len()).unwrap_or(0));
     let crate::files::Saved { name, path } = saved;
     let subtitle = tr!("flows-transfer-saved-subtitle", "name" => name.clone(), "size" => size);
@@ -571,15 +573,19 @@ pub(super) fn done_sheet(saved: crate::files::Saved, bytes: Vec<u8>, mime: Strin
             })
             .into_element(),
     );
-    Sheet::default()
+    let sheet = Sheet::default()
         .without_close()
         .child(
             ListRow::new(tr!("flows-transfer-saved"))
                 .subtitle(subtitle)
                 .icon(freya::icons::lucide::circle_check()),
         )
-        .footer(SheetFooter::new(buttons))
-        .open();
+        .footer(SheetFooter::new(buttons));
+    if over {
+        sheet.push();
+    } else {
+        sheet.open();
+    }
 }
 
 #[sismo::function("flows::no_space")]
