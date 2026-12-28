@@ -31,7 +31,7 @@ jobs:
 
       - name: Cargo.nix matches Cargo.lock
         run: |
-          nix run nixpkgs#crate2nix -- generate -f Cargo.toml -o nix/Cargo.nix -h nix/crate-hashes.json
+          nix run --inputs-from . nixpkgs#crate2nix -- generate -f Cargo.toml -o nix/Cargo.nix -h nix/crate-hashes.json
           git diff --exit-code -- nix/Cargo.nix nix/crate-hashes.json \
             || { echo "::error::nix/Cargo.nix is stale: run \`just cargo-nix\`"; exit 1; }
 

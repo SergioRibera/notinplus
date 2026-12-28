@@ -19,4 +19,4 @@ if [ "${DRY_RUN:-false}" = true ]; then
   exit 0
 fi
 cd "$root"
-nix run nixpkgs#crate2nix -- generate -f Cargo.toml -o nix/Cargo.nix -h nix/crate-hashes.json
+nix run --inputs-from . nixpkgs#crate2nix -- generate -f Cargo.toml -o nix/Cargo.nix -h nix/crate-hashes.json
