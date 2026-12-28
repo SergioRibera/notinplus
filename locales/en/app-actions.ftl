@@ -2,7 +2,7 @@
 ## (src/app_actions/, src/screens/settings/apps.rs).
 
 # $name: a folder.
-app-actions-offer-folder = Everything in the folder “{ $name }”
+app-actions-offer-folder = Folder { $name } and everything in it
 app-actions-offer-library = The whole library
 # $name: a document; $count: devices of other people that have it.
 app-actions-offer-shared = { $name } (shared: { $count ->
