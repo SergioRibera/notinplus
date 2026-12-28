@@ -47,6 +47,8 @@ pub(super) const LABEL_WIDTH: f32 = 220.0;
 pub(super) const LABEL_HALF: f32 = 13.0;
 /// Smallest size of the words over a line.
 const LABEL_LEAST: f32 = 0.75;
+/// Where along its line a label may go, best first.
+const LABEL_PLACES: [f32; 9] = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
 
 /// How much of a card there is room to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -288,10 +290,16 @@ pub(super) struct Route {
 }
 
 impl Route {
-    /// Halfway along the curve.
+    /// The point `t` of the way along the curve, from 0 to 1.
     #[must_use]
-    pub(super) fn middle(&self) -> (f32, f32) {
-        let mix = |a: f32, b: f32, c: f32, d: f32| 3.0f32.mul_add(b + c, a + d) / 8.0;
+    fn point(&self, t: f32) -> (f32, f32) {
+        let u = 1.0 - t;
+        let mix = |a: f32, b: f32, c: f32, d: f32| {
+            (u * u * u).mul_add(
+                a,
+                (3.0 * u * u * t).mul_add(b, (3.0 * u * t * t).mul_add(c, t * t * t * d)),
+            )
+        };
         let ((bx, by), (cx, cy)) = self.bend;
         (
             mix(self.from.0, bx, cx, self.to.0),
@@ -576,7 +584,7 @@ impl Scene {
             return None;
         }
         let slack = LABEL_SLACK + pointing.slack;
-        self.labels(&self.routes(None), view, lit)
+        self.labels(&self.routes(None), view, lit, None)
             .into_iter()
             .find(|label| label.area.grown(slack).contains(at))
             .map(|label| Hit::Line(label.line))
@@ -742,10 +750,34 @@ impl Scene {
     }
 
     /// The words that show over lines drawn along `routes`: those that
-    /// are lit, but for the ones that would cover another.
+    /// are lit, but for the ones that find no room along their line that
+    /// is off the cards and off the words before them. What is only
+    /// proposed asks for no room but the middle of its line.
     #[must_use]
-    pub(super) fn labels(&self, routes: &[Route], view: View, lit: Option<&Lit>) -> Vec<Label> {
+    pub(super) fn labels(
+        &self,
+        routes: &[Route],
+        view: View,
+        lit: Option<&Lit>,
+        moved: Moved,
+    ) -> Vec<Label> {
         let level = Level::of(view.scale);
+        let cards: Vec<Bounds> = self
+            .cards
+            .iter()
+            .enumerate()
+            .map(|(i, card)| {
+                let mut area = self.area(i, moved);
+                if level == Level::Near && card.detail.is_some() {
+                    area.y1 += DETAIL_HEIGHT;
+                }
+                let ((x0, y0), (x1, y1)) = (
+                    view.to_stage((area.x0, area.y0)),
+                    view.to_stage((area.x1, area.y1)),
+                );
+                Bounds::new(x0, y0, x1, y1)
+            })
+            .collect();
         let size = view.scale.clamp(LABEL_LEAST, 1.0);
         let mut shown: Vec<Label> = Vec::new();
         for (i, (line, route)) in self.lines.iter().zip(routes).enumerate() {
@@ -756,10 +788,20 @@ impl Scene {
             if dimmed || !(line.labelled || level == Level::Near) {
                 continue;
             }
-            let at = view.to_stage(route.middle());
             let (w, h) = (label_half(words) * size, LABEL_HALF * size);
-            let area = Bounds::new(at.0 - w, at.1 - h, at.0 + w, at.1 + h);
-            if shown.iter().all(|other| !other.area.touches(&area)) {
+            let places = if line.stroke == Stroke::Proposed {
+                1
+            } else {
+                LABEL_PLACES.len()
+            };
+            let place = LABEL_PLACES[..places].iter().find_map(|&t| {
+                let at = view.to_stage(route.point(t));
+                let area = Bounds::new(at.0 - w, at.1 - h, at.0 + w, at.1 + h);
+                let free = shown.iter().all(|other| !other.area.touches(&area))
+                    && cards.iter().all(|card| !card.touches(&area));
+                free.then_some((at, area))
+            });
+            if let Some((at, area)) = place {
                 shown.push(Label {
                     line: i,
                     at,
@@ -1119,7 +1161,7 @@ pub(super) mod tests {
         assert!((route.from.1 - row).abs() < f32::EPSILON);
         assert!((route.from.0 - CARD_WIDTH).abs() < f32::EPSILON);
         assert!((route.to.0 - CARD_WIDTH).abs() < f32::EPSILON);
-        assert!(route.middle().0 > CARD_WIDTH + 20.0);
+        assert!(route.point(0.5).0 > CARD_WIDTH + 20.0);
     }
 
     #[test]
@@ -1154,6 +1196,32 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn words_keep_off_the_cards_their_line_goes_under() {
+        let mut scene = scene();
+        scene.lines.truncate(1);
+        scene.lines[0].label = Some("is used in".into());
+        scene.lines[0].labelled = true;
+        scene.cards[2].corner = (1200.0, 0.0);
+        let shown = |scene: &Scene, moved| {
+            let routes = scene.routes(moved);
+            scene.labels(&routes, View::default(), None, moved)
+        };
+        let middle = shown(&scene, None)[0].at;
+        // Over the middle of the line: the words go beside it.
+        scene.cards[1].corner = (middle.0 - CARD_WIDTH / 2.0, middle.1 - 20.0);
+        let aside = shown(&scene, None)[0];
+        assert!(!aside.area.touches(&scene.area(1, None)));
+        assert_ne!(aside.at, middle);
+        // Also while the card is being dragged there.
+        let corner = std::mem::replace(&mut scene.cards[1].corner, (0.0, 900.0));
+        let moved = Some((1, corner));
+        assert!(!shown(&scene, moved)[0].area.touches(&scene.area(1, moved)));
+        // No room between two cards side by side.
+        scene.cards[2].corner = (CARD_WIDTH + 10.0, 0.0);
+        assert!(shown(&scene, None).is_empty());
+    }
+
+    #[test]
     fn words_that_would_cover_others_are_left_out() {
         let mut scene = scene();
         for line in &mut scene.lines {
@@ -1161,10 +1229,16 @@ pub(super) mod tests {
             line.labelled = true;
         }
         let routes = scene.routes(None);
-        assert_eq!(scene.labels(&routes, View::default(), None).len(), 2);
+        assert_eq!(scene.labels(&routes, View::default(), None, None).len(), 2);
         scene.cards[2].corner = (400.0, -70.0);
         let routes = scene.routes(None);
-        let shown = scene.labels(&routes, View::default(), None);
+        let shown = scene.labels(&routes, View::default(), None, None);
+        assert_eq!(shown.len(), 2, "one goes along its line");
+        assert!(!shown[0].area.touches(&shown[1].area));
+        for line in &mut scene.lines {
+            line.stroke = Stroke::Proposed;
+        }
+        let shown = scene.labels(&routes, View::default(), None, None);
         assert_eq!(shown.len(), 1);
         assert_eq!(
             scene.hit(shown[0].at, View::default(), Pointing::default(), None),

@@ -370,7 +370,7 @@ impl Painter {
             }
         }
         if level != Level::Far {
-            for label in scene.labels(routes, view, focus.lit.as_deref()) {
+            for label in scene.labels(routes, view, focus.lit.as_deref(), focus.moved) {
                 let line = &scene.lines[label.line];
                 canvas.save();
                 canvas.translate(label.at);

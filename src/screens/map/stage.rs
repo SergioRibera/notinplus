@@ -1123,6 +1123,7 @@ pub(in crate::screens) mod probe {
                 &scene.routes(None),
                 surface.nav.now(),
                 surface.lit.as_deref(),
+                None,
             )
             .into_iter()
             .map(|label| {

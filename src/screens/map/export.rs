@@ -325,7 +325,7 @@ fn drawn(scene: &Scene) -> Option<Bounds> {
     });
     let lines = routes.iter().map(|route| on_page(reach(route)));
     let words = scene
-        .labels(&routes, view, None)
+        .labels(&routes, view, None, None)
         .into_iter()
         .map(|l| l.area);
     let names = scene.groups.iter().filter_map(|group| {
