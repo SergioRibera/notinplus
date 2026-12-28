@@ -196,7 +196,7 @@ mod tests {
         };
         assert_eq!(
             run(READ, "reference", "jhn 3:16").unwrap(),
-            "Porque de tal manera\n\n(JHN 3:16 (spa_x))"
+            "Porque de tal manera\n\nJHN 3:16 (spa_x)"
         );
         assert!(matches!(
             run(READ, "reference", "jhn 9:1"),
