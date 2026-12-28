@@ -177,6 +177,15 @@ collections-map-summary = { $collections ->
     [one] { $relations } relación
    *[other] { $relations } relaciones
 }
+collections-map-search = Filtrar por contenido
+collections-map-search-nothing = Ninguna colección tiene eso
+# En la tarjeta de una colección, cuántas de sus piezas tienen lo que se busca.
+collections-map-found = { $count ->
+    [one] { $count } pieza lo tiene
+   *[other] { $count } piezas lo tienen
+}
+collections-map-suggestions-hide = Ocultar las sugerencias de la app
+collections-map-suggestions-show = Mostrar las sugerencias de la app
 collections-map-handle-hint = Arrastra el punto para relacionar
 # Sobre la línea que junta todas las relaciones de dos colecciones.
 collections-over-many = { $count ->

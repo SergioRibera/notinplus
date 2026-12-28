@@ -76,6 +76,18 @@ impl Persisted for LeftMaps {
     const FILE: &'static str = "map-view.bin";
 }
 
+/// What the map of collections leaves out on this device.
+#[istmo::message]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Quiet {
+    /// Nothing the app would relate is drawn.
+    suggestions: bool,
+}
+
+impl Persisted for Quiet {
+    const FILE: &'static str = "map-quiet.bin";
+}
+
 impl LeftMap {
     /// Where `nav` is looking; subscribes the caller.
     fn of(nav: &stage::Navigator) -> Self {

@@ -334,6 +334,75 @@ fn a_proposal_is_answered_on_the_map() {
     assert!(line.relation.arrow);
 }
 
+/// What the app proposes can be left out, and a search leaves only what
+/// has it, until Escape.
+#[test]
+fn the_map_shows_less_when_asked() {
+    sandbox();
+    let runner_of = |size: (f32, f32)| {
+        let app = shell_with(crowd, map, size, notin_ui_kit::Gutters::default());
+        let (mut runner, ()) = TestingRunner::new(app, size.into(), |_| (), 1.0);
+        settle(&mut runner);
+        runner
+    };
+    let words = |runner: &TestingRunner| runner.run_in(crate::screens::map::probe::labels);
+    let mut runner = runner_of(DESKTOP);
+    runner.render_to_file(out("collections-map-crowd"));
+    assert!(!words(&runner).is_empty());
+    let button = runner
+        .find(|node, element| {
+            (element.accessibility().builder.label() == Some("Hide the app's suggestions"))
+                .then(|| node.layout().area.center().to_f64().to_tuple())
+        })
+        .expect("the switch");
+    runner.click_cursor(button);
+    settle(&mut runner);
+    runner.render_to_file(out("collections-map-quiet"));
+    assert!(words(&runner).is_empty());
+
+    runner.click_cursor((930.0, 36.0));
+    settle(&mut runner);
+    runner.write_text("grupo 3");
+    settle(&mut runner);
+    settle(&mut runner);
+    runner.render_to_file(out("collections-map-search"));
+    let cards = |runner: &TestingRunner| {
+        let at = |n: u8| crate::screens::map::probe::at([0x90 + n; 16], None);
+        runner.run_in(|| (0..11).filter(|n| at(*n).is_some()).collect::<Vec<_>>())
+    };
+    assert_eq!(cards(&runner), [3]);
+    runner.press_key(Key::Named(NamedKey::Escape));
+    settle(&mut runner);
+    assert_eq!(cards(&runner).len(), 11);
+    runner_of(TABLET).render_to_file(out("collections-map-crowd-tablet"));
+    let mut phone = runner_of(PHONE);
+    phone.render_to_file(out("collections-map-crowd-phone"));
+}
+
+/// Collections that keep the same document, all proposed to each other.
+fn crowd() -> LibraryData {
+    static HELD: OnceLock<LibraryData> = OnceLock::new();
+    HELD.get_or_init(|| {
+        let ids: Vec<ItemId> = (0..11).map(|n| ItemId([0x90 + n; 16])).collect();
+        let made = ids.iter().enumerate().map(|(n, id)| crate::library::Item {
+            id: *id,
+            ..item(&format!("Grupo {n}"), KIND, ROOT_FOLDER, 1)
+        });
+        let data = demo_with(made.collect());
+        let plan = source(&data, "Plan de lectura");
+        for id in ids {
+            collections::edit(id, |c| {
+                for topic in ["Uno", "Dos", "Tres", "Cuatro"] {
+                    c.topic_named(topic, 1);
+                }
+                c.add(piece(plan.clone(), None, "", 7));
+            });
+        }
+        data
+    })
+    .clone()
+}
+
 #[test]
 fn collection_relations() {
     let mut phone = snap("collections-page-phone", PHONE, page);

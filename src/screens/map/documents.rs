@@ -386,7 +386,7 @@ impl Component for Documents {
                         matches
                             .as_ref()
                             .is_some_and(Vec::is_empty)
-                            .then(|| over(nothing_found(window.width))),
+                            .then(|| over(nothing_found(window.width, tr!("map-search-nothing")))),
                     )
                     .maybe_child(
                         (on_map && !choosing && shown.read().only.is_some()).then(|| {
@@ -552,7 +552,7 @@ fn is_match(matches: Option<&[usize]>, d: usize) -> bool {
     matches.is_none_or(|m| m.binary_search(&d).is_ok())
 }
 
-fn nothing_found(width: f32) -> Rect {
+pub(super) fn nothing_found(width: f32, words: String) -> Rect {
     rect()
         .position(Position::new_absolute().top(12.0).left(0.0))
         .width(Size::px(width))
@@ -560,7 +560,7 @@ fn nothing_found(width: f32) -> Rect {
         .child(
             panel()
                 .padding((10.0, 16.0))
-                .child(Text::new(tr!("map-search-nothing")).role(TextRole::Meta)),
+                .child(Text::new(words).role(TextRole::Meta)),
         )
 }
 

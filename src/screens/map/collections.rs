@@ -12,25 +12,26 @@ use notin_i18n::tr;
 use notin_plugin::services::Placement;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Button, EmptyState, IconButton, Leading, ListRow, ModalController, ScrollContent, Section,
-    Text, TextRole, Toast, Toasts, WidthClass, tokens, width_class,
+    Button, EmptyState, IconButton, Leading, ListRow, ModalController, ScrollContent, SearchField,
+    Section, Text, TextRole, Toast, Toasts, WidthClass, tokens, width_class,
 };
 
 use super::documents::{
     CARD_WIDTH, EDGE, EDGE_COMPACT, FOOT_COMPACT, area_at, area_bar, around_minimap, close_and,
-    side_card,
+    nothing_found, side_card,
 };
 use super::export::{self, AreaBar, Choosing, Material, use_area};
 use super::layout::{self, Input};
 use super::placing::{Placing, use_placing};
 use super::scene::{self, Card, Key, Line, MAX_ROWS, Scene, Spot, Stroke};
 use super::stage::{Aimed, Did, MINIMAP, Minimap, Navigator, Stage, ZoomBar, panel, use_navigator};
-use super::{HEADER, HEADER_COMPACT, Left, LeftMap, MapTabs};
+use super::{HEADER, HEADER_COMPACT, Left, LeftMap, MapTabs, Quiet};
 use crate::collections::relations;
 use crate::collections::suggest::{self, Proposal};
 use crate::collections::{self, Collection, CollectionAnchor, End, TopicId};
 use crate::library::places::{self, MapId};
 use crate::library::{ItemId, LibraryData};
+use crate::persist::Persisted;
 use crate::screens::collections::prompt::Prompt;
 use crate::screens::collections::relate::{self, Proposed};
 use crate::screens::collections::{color_of, page};
@@ -397,21 +398,103 @@ impl CollectionMap {
     }
 }
 
+/// How many of the pieces of a collection have what was searched. Its name
+/// or one of its topics may have it too.
+type Found = HashMap<ItemId, usize>;
+
+/// The collections that have `query` in their name, their topics or their
+/// pieces, or `None` without one.
+#[sismo::function("map::collections_having")]
+fn having(all: &[(ItemId, Arc<Collection>)], data: &LibraryData, query: &str) -> Option<Found> {
+    let needle = notin_plugin::fold(query.trim());
+    if needle.is_empty() {
+        return None;
+    }
+    let has = |text: &str| notin_plugin::fold(text).contains(&needle);
+    Some(
+        all.iter()
+            .filter_map(|(id, held)| {
+                let pieces = held
+                    .pieces
+                    .iter()
+                    .filter(|p| has(&p.saved.text) || has(&p.saved.source) || has(&p.note))
+                    .count();
+                let named = || {
+                    data.item(*id).is_some_and(|item| has(&item.name))
+                        || held.topics.iter().any(|topic| has(&topic.name))
+                };
+                (pieces > 0 || named()).then_some((*id, pieces))
+            })
+            .collect(),
+    )
+}
+
+/// What of the map is drawn.
+#[derive(Clone, Debug, Default)]
+struct Seen {
+    /// The collection chosen, see [`CollectionMap::scene`].
+    open: Option<ItemId>,
+    /// Only these, when something is searched.
+    found: Option<Rc<Found>>,
+    /// Without what the app would relate.
+    quiet: bool,
+}
+
+impl PartialEq for Seen {
+    fn eq(&self, other: &Self) -> bool {
+        self.open == other.open
+            && self.quiet == other.quiet
+            && match (&self.found, &other.found) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Seen {
+    fn has(&self, item: ItemId) -> bool {
+        self.found
+            .as_ref()
+            .is_none_or(|found| found.contains_key(&item))
+    }
+
+    /// The scene of `map` with only what is seen of it, where it was.
+    fn of(&self, map: &CollectionMap) -> Scene {
+        let mut scene = map.scene(self.open);
+        if self.quiet {
+            scene.lines.retain(|line| line.stroke != Stroke::Proposed);
+        }
+        let Some(found) = &self.found else {
+            return scene;
+        };
+        for card in &mut scene.cards {
+            if let Some(count) = found.get(&ItemId(card.key)).filter(|count| **count > 0) {
+                card.caption = tr!("collections-map-found", "count" => *count);
+            }
+        }
+        let cards: HashSet<usize> = (0..scene.cards.len())
+            .filter(|&card| self.has(ItemId(scene.cards[card].key)))
+            .collect();
+        scene.among(&cards)
+    }
+}
+
 /// The scenes of a map, each worked out once: it is asked for on every
-/// render and changes only with the map and with what is chosen.
+/// render and changes only with the map and with what is seen of it.
 #[derive(Debug, Default)]
-struct Scenes(Option<(Rc<CollectionMap>, Option<ItemId>, Rc<Scene>)>);
+struct Scenes(Option<(Rc<CollectionMap>, Seen, Rc<Scene>)>);
 
 impl Scenes {
-    fn of(&mut self, map: &Rc<CollectionMap>, open: Option<ItemId>) -> Rc<Scene> {
-        if let Some((of, chosen, scene)) = &self.0
+    fn of(&mut self, map: &Rc<CollectionMap>, seen: &Seen) -> Rc<Scene> {
+        if let Some((of, was, scene)) = &self.0
             && Rc::ptr_eq(of, map)
-            && *chosen == open
+            && was == seen
         {
             return Rc::clone(scene);
         }
-        let scene = Rc::new(map.scene(open));
-        self.0 = Some((Rc::clone(map), open, Rc::clone(&scene)));
+        let scene = Rc::new(seen.of(map));
+        self.0 = Some((Rc::clone(map), seen.clone(), Rc::clone(&scene)));
         scene
     }
 }
@@ -427,6 +510,12 @@ struct Screen {
     chosen: State<Option<Chosen>>,
     area: Choosing,
     card_height: State<f32>,
+    /// What is searched.
+    query: State<String>,
+    /// The search takes the header of a phone.
+    searching: State<bool>,
+    /// The suggestions of the app are not drawn.
+    quiet: State<bool>,
 }
 
 impl PartialEq for Screen {
@@ -453,8 +542,12 @@ impl std::fmt::Debug for Screen {
 }
 
 impl Screen {
-    /// Choose `end`, and bring it to the middle.
+    /// Choose `end`, and bring it to the middle. A search that leaves it
+    /// out is over.
     fn go(&self, end: End) {
+        if self.scene.position(end.item().0).is_none() {
+            self.search_nothing();
+        }
         self.choose(end);
         self.reveal(end);
     }
@@ -530,19 +623,43 @@ impl Screen {
 
     fn held(&self, chosen: Option<Chosen>) -> Option<Chosen> {
         match chosen? {
-            Chosen::Place(end) => self.map.settled(end).map(Chosen::Place),
-            Chosen::Proposal(key) => self.map.proposal(key).map(|_| Chosen::Proposal(key)),
+            Chosen::Place(end) => {
+                self.scene.position(end.item().0)?;
+                self.map.settled(end).map(Chosen::Place)
+            }
+            Chosen::Proposal(key) => {
+                let drawn = self.scene.lines.iter().any(|line| line.key == key);
+                drawn.then_some(Chosen::Proposal(key))
+            }
+        }
+    }
+
+    fn search_nothing(&self) {
+        let (mut query, mut searching) = (self.query, self.searching);
+        query.set_if_modified(String::new());
+        searching.set_if_modified(false);
+    }
+
+    /// Draw what the app would relate, or stop drawing it, from now on.
+    fn toggle_suggestions(&self) {
+        let mut quiet = self.quiet;
+        let suggestions = !*quiet.peek();
+        quiet.set(suggestions);
+        if cfg!(not(test))
+            && let Err(err) = (Quiet { suggestions }).save()
+        {
+            tracing::warn!("suggestions of the map: {err}");
         }
     }
 
     /// Choose the collection `by` places after the chosen one.
     fn step_collection(&self, by: isize) {
         let now = match self.current() {
-            Some(Chosen::Place(end)) => self.map.position(end.item()),
+            Some(Chosen::Place(end)) => self.scene.position(end.item().0),
             _ => None,
         };
-        if let Some(next) = stepped(now, by, self.map.entries.len()) {
-            self.go(End::whole(ItemId(self.map.entries[next].card.key)));
+        if let Some(next) = stepped(now, by, self.scene.cards.len()) {
+            self.go(End::whole(ItemId(self.scene.cards[next].key)));
         }
     }
 
@@ -644,6 +761,9 @@ impl Screen {
                 self.choose(End::whole(end.item()));
             }
             Some(_) => chosen.set(None),
+            None if *self.searching.peek() || !self.query.peek().is_empty() => {
+                self.search_nothing();
+            }
             None => ModalController::get().close(),
         }
     }
@@ -703,65 +823,111 @@ pub(super) struct Collections {
     pub(super) tabs: MapTabs,
 }
 
+/// Width of the search in the header.
+const SEARCH_WIDTH: f32 = 230.0;
+/// Narrowest window whose header has room for the search and for the
+/// names of its buttons.
+const ROOMY: f32 = 1100.0;
+
 impl Collections {
-    /// Back, what this is, tidying up and making a collection.
-    fn header(&self, screen: &Screen, compact: bool) -> Rect {
+    /// Back, what this is, searching, tidying up and making a collection.
+    fn header(&self, screen: &Screen, compact: bool, field: AccessibilityId) -> Rect {
         let placing = screen.placing.clone();
-        rect()
+        let narrow = Platform::get().current_window().root_size.read().width < ROOMY;
+        let mut searching = screen.searching;
+        let nav = screen.nav.clone();
+        let search = SearchField::new(screen.query, tr!("collections-map-search"))
+            .a11y_id(field)
+            .auto_focus(narrow)
+            .on_change(move |_| nav.fit());
+        let bar = rect()
             .width(Size::fill())
             .height(Size::px(if compact { HEADER_COMPACT } else { HEADER }))
             .padding((0.0, if compact { 8.0 } else { EDGE }))
             .horizontal()
             .cross_align(Alignment::Center)
             .content(Content::Flex)
-            .spacing(8.0)
-            .child(
-                IconButton::new(lucide::arrow_left(), tr!("map-back"))
-                    .on_press(|_| ModalController::get().close()),
-            )
-            .child(
+            .spacing(8.0);
+        if narrow && *searching.read() {
+            let screen = screen.clone();
+            return bar
+                .child(
+                    IconButton::new(lucide::arrow_left(), tr!("map-search-close"))
+                        .on_press(move |_| screen.search_nothing()),
+                )
+                .child(rect().width(Size::flex(1.0)).child(search));
+        }
+        bar.child(
+            IconButton::new(lucide::arrow_left(), tr!("map-back"))
+                .on_press(|_| ModalController::get().close()),
+        )
+        .child(
+            rect()
+                .width(Size::flex(1.0))
+                .child(Text::new(tr!("map-title")).role(TextRole::Title))
+                .child(
+                    Text::new(tr!(
+                        "collections-map-summary",
+                        "collections" => screen.map.entries.len(),
+                        "relations" => screen.map.lines.len(),
+                    ))
+                    .role(TextRole::Meta)
+                    .lines(1),
+                ),
+        )
+        .maybe_child((!compact).then(|| self.tabs.switch()).flatten())
+        .maybe_child((!screen.map.entries.is_empty()).then(|| {
+            if narrow {
+                IconButton::new(lucide::search(), tr!("collections-map-search"))
+                    .on_press(move |_| searching.set(true))
+                    .into_element()
+            } else {
                 rect()
-                    .width(Size::flex(1.0))
-                    .child(Text::new(tr!("map-title")).role(TextRole::Title))
-                    .child(
-                        Text::new(tr!(
-                            "collections-map-summary",
-                            "collections" => screen.map.entries.len(),
-                            "relations" => screen.map.lines.len(),
-                        ))
-                        .role(TextRole::Meta)
-                        .lines(1),
-                    ),
-            )
-            .maybe_child((!compact).then(|| self.tabs.switch()).flatten())
-            .maybe_child((!screen.scene.cards.is_empty()).then(|| {
-                let screen = screen.clone();
-                IconButton::new(lucide::file_down(), tr!("map-export"))
-                    .enabled(!screen.area.is_on())
-                    .on_press(move |_| export::open(&screen.material(), screen.area))
-            }))
-            .child(if compact {
-                IconButton::new(lucide::layout_grid(), tr!("map-tidy"))
-                    .on_press(move |_| placing.tidy())
+                    .width(Size::px(SEARCH_WIDTH))
+                    .child(search)
                     .into_element()
+            }
+        }))
+        .maybe_child((!screen.map.proposals.is_empty()).then(|| {
+            let screen = screen.clone();
+            let (icon, words) = if *screen.quiet.read() {
+                (
+                    lucide::lightbulb_off(),
+                    tr!("collections-map-suggestions-show"),
+                )
             } else {
-                Button::new(tr!("map-tidy"))
-                    .tonal()
-                    .icon(lucide::layout_grid())
-                    .on_press(move |_| placing.tidy())
-                    .into_element()
-            })
-            .child(if compact {
-                IconButton::new(lucide::plus(), tr!("collections-new"))
-                    .on_press(|_| make())
-                    .into_element()
-            } else {
-                Button::new(tr!("collections-new"))
-                    .primary()
-                    .icon(lucide::plus())
-                    .on_press(|_| make())
-                    .into_element()
-            })
+                (lucide::lightbulb(), tr!("collections-map-suggestions-hide"))
+            };
+            IconButton::new(icon, words).on_press(move |_| screen.toggle_suggestions())
+        }))
+        .maybe_child((!screen.scene.cards.is_empty()).then(|| {
+            let screen = screen.clone();
+            IconButton::new(lucide::file_down(), tr!("map-export"))
+                .enabled(!screen.area.is_on())
+                .on_press(move |_| export::open(&screen.material(), screen.area))
+        }))
+        .child(if narrow {
+            IconButton::new(lucide::layout_grid(), tr!("map-tidy"))
+                .on_press(move |_| placing.tidy())
+                .into_element()
+        } else {
+            Button::new(tr!("map-tidy"))
+                .tonal()
+                .icon(lucide::layout_grid())
+                .on_press(move |_| placing.tidy())
+                .into_element()
+        })
+        .child(if compact {
+            IconButton::new(lucide::plus(), tr!("collections-new"))
+                .on_press(|_| make())
+                .into_element()
+        } else {
+            Button::new(tr!("collections-new"))
+                .primary()
+                .icon(lucide::plus())
+                .on_press(|_| make())
+                .into_element()
+        })
     }
 }
 
@@ -783,6 +949,12 @@ impl Component for Collections {
         let choosing = picking.is_some();
         let incoming = use_state(|| None);
         let card_height = use_state(|| 0.0f32);
+        let query = use_state(String::new);
+        let searching = use_state(|| false);
+        // Tests run at once over one scratch folder.
+        let quiet = use_state(|| cfg!(not(test)) && Quiet::load().suggestions);
+        let field = use_a11y();
+        let typing = use_focus(field);
         {
             let nav = nav.clone();
             use_side_effect(move || {
@@ -815,15 +987,26 @@ impl Component for Collections {
                     .unwrap_or_default(),
             )
         });
+        let found = use_memo(move || {
+            map.read();
+            let data = LibraryView::get().data()?;
+            having(&collections::all(&data), &data, &query.read()).map(Rc::new)
+        });
         let map = Rc::clone(&map.read());
+        let mut seen = Seen {
+            open: None,
+            found: found.read().clone(),
+            quiet: *quiet.read(),
+        };
         // What was chosen may have left the map since.
         let selected = match *chosen.read() {
             _ if choosing => None,
-            Some(Chosen::Place(end)) => map.settled(end),
+            Some(Chosen::Place(end)) if seen.has(end.item()) => map.settled(end),
             _ => None,
         };
+        seen.open = selected.map(End::item);
         let scenes = use_hook(|| Rc::new(RefCell::new(Scenes::default())));
-        let scene = scenes.borrow_mut().of(&map, selected.map(End::item));
+        let scene = scenes.borrow_mut().of(&map, &seen);
         let screen = Screen {
             map,
             scene,
@@ -833,11 +1016,17 @@ impl Component for Collections {
             chosen,
             area,
             card_height,
+            query,
+            searching,
+            quiet,
         };
         let scene = &screen.scene;
         let now = *chosen.read();
         let proposal = match now {
-            Some(Chosen::Proposal(key)) if !choosing => screen.map.proposal(key).cloned(),
+            Some(Chosen::Proposal(_)) if !choosing => match screen.held(now) {
+                Some(Chosen::Proposal(key)) => screen.map.proposal(key).cloned(),
+                _ => None,
+            },
             _ => None,
         };
         let lit = proposal.as_ref().map(|proposal| {
@@ -864,7 +1053,7 @@ impl Component for Collections {
                 edge,
             ),
         };
-        let empty = scene.cards.is_empty();
+        let empty = screen.map.entries.is_empty();
         let body: Element = if empty {
             EmptyState::new(lucide::layers(), tr!("collections-none-title"))
                 .body(tr!("collections-none-body"))
@@ -945,6 +1134,7 @@ impl Component for Collections {
                     {
                         keys.area.finish(|| keys.material());
                     }
+                    _ if typing.peek().is_focused() => {}
                     key => {
                         if keys.area.is_on_now() || !keys.key(&e) {
                             keys.nav.key(key);
@@ -952,7 +1142,7 @@ impl Component for Collections {
                     }
                 }
             })
-            .child(self.header(&screen, compact))
+            .child(self.header(&screen, compact, field))
             .maybe_child(compact.then(|| self.tabs.row()).flatten())
             .child(
                 rect()
@@ -960,6 +1150,10 @@ impl Component for Collections {
                     .height(Size::flex(1.0))
                     .overflow(Overflow::Clip)
                     .child(rect().expanded().child(body))
+                    .maybe_child((!empty && scene.cards.is_empty()).then(|| {
+                        nothing_found(window.width, tr!("collections-map-search-nothing"))
+                            .layer(Layer::Relative(10))
+                    }))
                     .maybe_child((!empty && wide).then(|| {
                         over()
                             .position(Position::new_absolute().left(edge).bottom(bottom))
@@ -1432,6 +1626,34 @@ mod tests {
     }
 
     #[test]
+    fn a_search_leaves_what_has_it_where_it_was() {
+        let mut all = many(3, 2);
+        let (from, to) = (end(&all, 0, None), end(&all, 2, None));
+        join(&mut all, from, to);
+        all[1].1.topic_named("Perdón", 0);
+        let map = built(&all, &[true; 3], Vec::new());
+        let held: Vec<_> = all
+            .iter()
+            .map(|(id, held)| (*id, Arc::new(held.clone())))
+            .collect();
+        let found = |query: &str| having(&held, &LibraryData::default(), query);
+        assert!(found("  ").is_none());
+        assert_eq!(found("topic 1").map(|found| found.len()), Some(3));
+        assert_eq!(found("nada").map(|found| found.len()), Some(0));
+
+        let found = found("PERDON").expect("a search");
+        assert_eq!(found, Found::from([(id(1), 0)]));
+        let seen = Seen {
+            found: Some(Rc::new(found)),
+            ..Seen::default()
+        };
+        let (scene, whole) = (seen.of(&map), map.scene(None));
+        assert_eq!(scene.cards.len(), 1);
+        assert_eq!(scene.cards[0], whole.cards[1]);
+        assert!(scene.lines.is_empty());
+    }
+
+    #[test]
     fn what_goes_is_no_longer_chosen() {
         let all = many(2, 2);
         let map = built(&all, &[true; 2], Vec::new());
@@ -1489,8 +1711,14 @@ mod tests {
         );
         let mut scenes = Scenes::default();
         let start = Instant::now();
-        let rest = scenes.of(&map, None);
-        let open = scenes.of(&map, Some(all[3].0));
+        let rest = scenes.of(&map, &Seen::default());
+        let open = scenes.of(
+            &map,
+            &Seen {
+                open: Some(all[3].0),
+                ..Seen::default()
+            },
+        );
         assert!(
             start.elapsed() < Duration::from_millis(500),
             "{:?}",
@@ -1498,7 +1726,16 @@ mod tests {
         );
         assert!(rest.lines.len() <= open.lines.len());
         // Asked again on every render, it is the same one.
-        assert!(Rc::ptr_eq(&open, &scenes.of(&map, Some(all[3].0))));
+        assert!(Rc::ptr_eq(
+            &open,
+            &scenes.of(
+                &map,
+                &Seen {
+                    open: Some(all[3].0),
+                    ..Seen::default()
+                }
+            )
+        ));
     }
 
     #[test]
