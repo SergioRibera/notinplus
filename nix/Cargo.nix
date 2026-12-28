@@ -18074,7 +18074,6 @@ rec {
           {
             name = "istmo-app-actions";
             packageId = "istmo-app-actions";
-            target = { target, features }: (!(("android" == target."os" or null) || ("ios" == target."os" or null) || ("tvos" == target."os" or null) || ("watchos" == target."os" or null) || ("visionos" == target."os" or null)));
           }
           {
             name = "istmo-camera";
