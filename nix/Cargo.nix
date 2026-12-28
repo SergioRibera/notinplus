@@ -12962,8 +12962,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13009,8 +13009,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_android";
         authors = [
@@ -13073,8 +13073,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_app_actions";
         authors = [
@@ -13165,8 +13165,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_build";
         authors = [
@@ -13245,8 +13245,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_bus";
         authors = [
@@ -13300,8 +13300,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_camera";
         authors = [
@@ -13373,8 +13373,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_core";
         authors = [
@@ -13438,8 +13438,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_data_store";
         authors = [
@@ -13494,8 +13494,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_dnd";
         authors = [
@@ -13616,8 +13616,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_file_picker";
         authors = [
@@ -13702,8 +13702,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_ios";
         authors = [
@@ -13749,8 +13749,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         procMacro = true;
         libName = "istmo_macros";
@@ -13786,8 +13786,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_media";
         authors = [
@@ -13826,8 +13826,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_opener";
         authors = [
@@ -13920,8 +13920,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_pen";
         authors = [
@@ -14034,8 +14034,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_plugins";
         authors = [
@@ -14151,8 +14151,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_plugins_schema";
         authors = [
@@ -14175,8 +14175,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_share";
         authors = [
@@ -14288,8 +14288,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/istmo";
-          rev = "4d9fd7662d4b60e11d35fe82551c26d6460c3842";
-          sha256 = "1qpslkzxr65kb3sjj8zzahk78fzd1wa06n8imdrhrvkncdnh359j";
+          rev = "e93d7b2fd09a152e231693fe6253b1ac33c0b774";
+          sha256 = "1mw3217lifc9893iggq704swyvhv2h41j5sjd7dv508dp4g7v3j6";
         };
         libName = "istmo_window";
         authors = [
