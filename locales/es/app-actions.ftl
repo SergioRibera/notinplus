@@ -25,7 +25,7 @@ app-actions-created = { $client } creó «{ $name }»
 app-actions-changed = { $client } cambió «{ $name }»
 app-actions-trashed = { $client } movió «{ $name }» a la papelera
 app-actions-go-back = Volver atrás
-app-actions-went-back = La nota quedó como antes de que otras apps la cambiaran
+app-actions-went-back = Quedó como estaba antes de que otras apps lo cambiaran
 app-actions-cannot-go-back = No se pudo volver atrás
 
 settings-apps-access = Acceso
@@ -37,10 +37,10 @@ settings-apps-command-line-hint = Sin preguntar. Cualquier programa que ejecutes
 settings-apps-forget = Olvidar lo que permitiste
 settings-apps-forget-hint = Cada app vuelve a preguntar. Lo que permitiste en tu escritorio se guarda ahí.
 settings-apps-forgotten = Cada app va a volver a preguntar
-settings-apps-edited = Notas que cambiaron otras apps
-settings-apps-edited-hint = Durante 30 días puedes volver a cómo estaba cada nota. Se pierde lo que se escribió después.
-settings-apps-edited-empty = Ninguna otra app cambió una nota.
+settings-apps-edited = Lo que cambiaron otras apps
+settings-apps-edited-hint = Durante 30 días puedes volver a cómo estaba cada nota y cada colección. Se pierde lo que cambiaste después.
+settings-apps-edited-empty = Ninguna otra app cambió una nota ni una colección.
 # $client: una app; $when: hace cuánto.
 settings-apps-edited-meta = { $client }, { $when }
-settings-apps-keep = Dejarla así
+settings-apps-keep = Dejar así
 settings-apps-save-failed = No se pudo guardar el cambio

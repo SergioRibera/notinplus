@@ -66,7 +66,8 @@ async fn note<'s>(shelf: &'s Shelf<'_>, id: &str, access: Access) -> Result<&'s 
         Ok(item)
     } else {
         Err(ActionError::InvalidArguments(
-            "that document is not a note; view-pages and export work with the others".to_owned(),
+            "that document is not a note; read-map, view-pages and export work with the others"
+                .to_owned(),
         ))
     }
 }
@@ -140,7 +141,7 @@ pub(super) async fn edit(shelf: &Shelf<'_>, input: &EditNote) -> Result<(), Acti
 
 /// Changes the text of `item`, keeping how it was before the first change
 /// of another app.
-fn change(
+pub(super) fn change(
     shelf: &Shelf<'_>,
     item: &Item,
     edit: impl FnOnce(&str) -> Result<String, ActionError>,
@@ -154,7 +155,8 @@ fn change(
         return Ok(());
     }
     let client = &shelf.context().client().name;
-    let first = before::keep(item.id, client, &was).map_err(|err| failed(&err))?;
+    let first =
+        before::keep(item.id, client, before::Was::Note(was)).map_err(|err| failed(&err))?;
     open.write(&now);
     super::window::tell(Edit::Changed {
         item: item.id,
@@ -165,7 +167,7 @@ fn change(
     Ok(())
 }
 
-fn replace_once(text: &str, find: &str, replace: &str) -> Result<String, ActionError> {
+pub(super) fn replace_once(text: &str, find: &str, replace: &str) -> Result<String, ActionError> {
     if find.is_empty() {
         return Err(ActionError::InvalidArguments(
             "the text to replace is empty".to_owned(),

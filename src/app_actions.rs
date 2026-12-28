@@ -13,6 +13,7 @@
 mod access;
 mod before;
 mod documents;
+mod maps;
 mod note;
 mod organize;
 mod pages;
@@ -309,6 +310,176 @@ pub struct ImportFile {
     pub folder: Option<String>,
 }
 
+/// What of the map to read.
+#[derive(ActionValue, Debug)]
+pub struct ReadMap {
+    /// The id of a collection, for all it holds, or of another document, for what it is joined to. Without it, every collection and line, but not the pieces.
+    pub document: Option<String>,
+}
+
+/// One end of a line of the map.
+#[derive(ActionValue, Debug)]
+pub struct MapPlace {
+    /// The id of the document.
+    pub document: String,
+    /// Its name.
+    pub name: String,
+    /// The topic of the collection, when the line is of one.
+    pub topic: Option<String>,
+}
+
+/// Something kept in a collection.
+#[derive(ActionValue, Debug)]
+pub struct MapPiece {
+    /// Its id, for remove-from-collection.
+    pub piece: String,
+    /// The topic it is under.
+    pub topic: Option<String>,
+    /// The start of its text, as it was when it was kept. The name of the document when it is kept whole.
+    pub text: Option<String>,
+    /// Where it is from, unless this client may not read that document.
+    pub source: Option<String>,
+    /// The id of the document it is from, when this client may read it.
+    pub document: Option<String>,
+    /// Why it was kept.
+    pub note: Option<String>,
+}
+
+/// A collection of the map.
+#[derive(ActionValue, Debug)]
+pub struct MapCollection {
+    /// Its id.
+    pub document: String,
+    /// Its name.
+    pub name: String,
+    /// The names of its topics.
+    pub topics: Vec<String>,
+    /// How many pieces it has.
+    pub piece_count: u32,
+    /// Its pieces, or those of the document that was asked for.
+    pub pieces: Vec<MapPiece>,
+}
+
+/// A line between two collections or topics.
+#[derive(ActionValue, Debug)]
+pub struct MapRelation {
+    /// Its id, for change-relation and unrelate.
+    pub relation: String,
+    /// Where it starts.
+    pub from: MapPlace,
+    /// Where it ends.
+    pub to: MapPlace,
+    /// What it says from its start to its end: used-in, basis-of, part-of, or the words of the person.
+    pub phrase: Option<String>,
+    /// Whether it has an arrow at its end.
+    pub arrow: bool,
+}
+
+/// A line between two documents.
+#[derive(ActionValue, Debug)]
+pub struct MapLink {
+    /// Where it starts.
+    pub from: MapPlace,
+    /// Where it ends.
+    pub to: MapPlace,
+    /// related: linked by hand, as link does. notebook: the end is a notebook of the start. mention: the start has a link to the end in its content.
+    pub kind: String,
+}
+
+/// How documents and collections are joined.
+#[derive(ActionValue, Debug)]
+pub struct RelationMap {
+    /// The collections.
+    pub collections: Vec<MapCollection>,
+    /// The lines between collections.
+    pub relations: Vec<MapRelation>,
+    /// The lines between documents.
+    pub links: Vec<MapLink>,
+}
+
+/// A collection to create.
+#[derive(ActionValue, Debug)]
+pub struct CreateCollection {
+    /// Its name.
+    pub name: String,
+    /// The names of its topics.
+    pub topics: Option<Vec<String>>,
+    /// The id of the folder it goes in. Without it, none.
+    pub folder: Option<String>,
+}
+
+/// Topics for a collection.
+#[derive(ActionValue, Debug)]
+pub struct AddTopics {
+    /// The id of the collection.
+    pub collection: String,
+    /// Their names. Those it has stay as they are.
+    pub topics: Vec<String>,
+}
+
+/// Something to keep in a collection.
+#[derive(ActionValue, Debug)]
+pub struct AddToCollection {
+    /// The id of the collection.
+    pub collection: String,
+    /// The id of the document to keep, whole unless the next ones say which part.
+    pub document: String,
+    /// The text of a heading of a note.
+    pub heading: Option<String>,
+    /// A page of a PDF, from 1.
+    pub page: Option<u32>,
+    /// Words to keep, exactly as read-note returns them, or as view-pages does for that page of a PDF. In a note they get highlighted.
+    pub passage: Option<String>,
+    /// The name of the topic it goes under. It is created when there is none.
+    pub topic: Option<String>,
+    /// Why it is worth keeping.
+    pub note: Option<String>,
+}
+
+/// Something to take out of a collection.
+#[derive(ActionValue, Debug)]
+pub struct RemoveFromCollection {
+    /// The id of the collection.
+    pub collection: String,
+    /// The id of the piece, from read-map.
+    pub piece: String,
+}
+
+/// A line to draw.
+#[derive(ActionValue, Debug)]
+pub struct Relate {
+    /// The id of the collection it starts at.
+    pub from: String,
+    /// The name of one of its topics, to start there.
+    pub from_topic: Option<String>,
+    /// The id of the collection it ends at.
+    pub to: String,
+    /// The name of one of its topics, to end there.
+    pub to_topic: Option<String>,
+    /// What it says from start to end: used-in, basis-of, part-of, or a few words that read between the two names. Without it, only that they are related.
+    pub phrase: Option<String>,
+    /// Whether it has an arrow at its end. When it is not given, it does if it has a phrase.
+    pub arrow: Option<bool>,
+}
+
+/// A line to change.
+#[derive(ActionValue, Debug)]
+pub struct ChangeRelation {
+    /// The id of the relation, from read-map.
+    pub relation: String,
+    /// What it says now, as in relate. Empty to say only that they are related.
+    pub phrase: Option<String>,
+    /// Whether it has an arrow at its end.
+    pub arrow: Option<bool>,
+}
+
+/// One relation.
+#[derive(ActionValue, Debug)]
+pub struct OneRelation {
+    /// Its id, from read-map.
+    pub relation: String,
+}
+
 /// Works with the notes, canvases, PDFs and collections of the person.
 #[app_actions]
 pub trait NoteActions {
@@ -478,6 +649,97 @@ pub trait NoteActions {
     )]
     async fn link(&self, input: LinkDocuments, context: ActionContext) -> Result<(), ActionError>;
 
+    /// Returns how things are joined: the collections with their topics and pieces, the relations between them, and the links between documents. What this client may not read is left out.
+    #[action(title = "Read the map", title(es = "Leer el mapa"), effect = "read")]
+    async fn read_map(
+        &self,
+        input: ReadMap,
+        context: ActionContext,
+    ) -> Result<RelationMap, ActionError>;
+
+    /// Creates a collection: a subject, with topics, that keeps documents and passages. This client may read and change it from then on.
+    #[action(
+        title = "Create a collection",
+        title(es = "Crear una colección"),
+        effect = "change"
+    )]
+    async fn create_collection(
+        &self,
+        input: CreateCollection,
+        context: ActionContext,
+    ) -> Result<Created, ActionError>;
+
+    /// Adds topics to a collection.
+    #[action(
+        title = "Add topics to a collection",
+        title(es = "Agregar temas a una colección"),
+        effect = "change"
+    )]
+    async fn add_topics(&self, input: AddTopics, context: ActionContext)
+    -> Result<(), ActionError>;
+
+    /// Keeps a document, or a part of it, in a collection. Returns the id of the piece.
+    #[action(
+        title = "Add to a collection",
+        title(es = "Agregar a una colección"),
+        effect = "change"
+    )]
+    async fn add_to_collection(
+        &self,
+        input: AddToCollection,
+        context: ActionContext,
+    ) -> Result<Created, ActionError>;
+
+    /// Takes a piece out of a collection. The document it is from stays as it is.
+    #[action(
+        title = "Take out of a collection",
+        title(es = "Sacar de una colección"),
+        effect = "change"
+    )]
+    async fn remove_from_collection(
+        &self,
+        input: RemoveFromCollection,
+        context: ActionContext,
+    ) -> Result<(), ActionError>;
+
+    /// Draws a line on the map between two collections, or topics of two of them. Returns the id of the relation. Use link for documents of other kinds.
+    #[action(
+        title = "Relate two collections",
+        title(es = "Relacionar dos colecciones"),
+        effect = "change"
+    )]
+    async fn relate(&self, input: Relate, context: ActionContext) -> Result<Created, ActionError>;
+
+    /// Changes what a relation says or its arrow. What is not given stays.
+    #[action(
+        title = "Change a relation",
+        title(es = "Cambiar una relación"),
+        effect = "change"
+    )]
+    async fn change_relation(
+        &self,
+        input: ChangeRelation,
+        context: ActionContext,
+    ) -> Result<(), ActionError>;
+
+    /// Erases the line between two collections.
+    #[action(
+        title = "Erase a relation",
+        title(es = "Borrar una relación"),
+        effect = "change"
+    )]
+    async fn unrelate(&self, input: OneRelation, context: ActionContext)
+    -> Result<(), ActionError>;
+
+    /// Takes away the link that link made between two documents. Mentions in their text stay.
+    #[action(
+        title = "Unlink two documents",
+        title(es = "Desvincular dos documentos"),
+        effect = "change"
+    )]
+    async fn unlink(&self, input: LinkDocuments, context: ActionContext)
+    -> Result<(), ActionError>;
+
     /// Moves a document to the trash, from which the person can bring it back. A shared document stays where it is.
     #[action(
         title = "Move a document to the trash",
@@ -601,6 +863,74 @@ impl NoteActions for Library {
 
     async fn link(&self, input: LinkDocuments, context: ActionContext) -> Result<(), ActionError> {
         organize::link(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn read_map(
+        &self,
+        input: ReadMap,
+        context: ActionContext,
+    ) -> Result<RelationMap, ActionError> {
+        maps::read(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn create_collection(
+        &self,
+        input: CreateCollection,
+        context: ActionContext,
+    ) -> Result<Created, ActionError> {
+        maps::create(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn add_topics(
+        &self,
+        input: AddTopics,
+        context: ActionContext,
+    ) -> Result<(), ActionError> {
+        maps::add_topics(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn add_to_collection(
+        &self,
+        input: AddToCollection,
+        context: ActionContext,
+    ) -> Result<Created, ActionError> {
+        maps::add(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn remove_from_collection(
+        &self,
+        input: RemoveFromCollection,
+        context: ActionContext,
+    ) -> Result<(), ActionError> {
+        maps::remove(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn relate(&self, input: Relate, context: ActionContext) -> Result<Created, ActionError> {
+        maps::relate(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn change_relation(
+        &self,
+        input: ChangeRelation,
+        context: ActionContext,
+    ) -> Result<(), ActionError> {
+        maps::change_relation(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn unrelate(
+        &self,
+        input: OneRelation,
+        context: ActionContext,
+    ) -> Result<(), ActionError> {
+        maps::unrelate(&Shelf::open(&context).await?, &input.relation).await
+    }
+
+    async fn unlink(
+        &self,
+        input: LinkDocuments,
+        context: ActionContext,
+    ) -> Result<(), ActionError> {
+        maps::unlink(&Shelf::open(&context).await?, &input).await
     }
 
     async fn trash(&self, input: OneDocument, context: ActionContext) -> Result<(), ActionError> {

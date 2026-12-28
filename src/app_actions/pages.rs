@@ -71,7 +71,11 @@ fn canvas_text(item: &Item) -> String {
 }
 
 /// How many pages the PDF has, and the text of `count` from `first`.
-fn pdf_text(item: &Item, first: u32, count: u32) -> Result<(u32, Vec<PageText>), ActionError> {
+pub(super) fn pdf_text(
+    item: &Item,
+    first: u32,
+    count: u32,
+) -> Result<(u32, Vec<PageText>), ActionError> {
     let unreadable = || ActionError::Failed("the PDF of this document cannot be read".to_owned());
     let bytes = bodies::read_pdf(item.id).map_err(|_| unreadable())?;
     let pdf = freya_pdf::PdfDocument::open_bytes(bytes).map_err(|_| unreadable())?;

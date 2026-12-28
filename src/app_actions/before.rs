@@ -1,7 +1,7 @@
-//! How each note was before another app changed it, so the person can go
+//! How each note and collection was before another app changed it, so the person can go
 //! back to it.
 //!
-//! One copy for each note, from before the first change. It lasts
+//! One copy for each, from before the first change. It lasts
 //! [`KEPT_FOR`], and goes when the person goes back to it or says they do
 //! not need it. It stays on this device.
 
@@ -9,12 +9,25 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use notin_plugin::Payload as _;
+
 use super::note::OpenNote;
+use crate::collections::{self, Collection};
 use crate::library::{ItemId, LibraryData, bodies};
 
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// A note before the first change.
+/// What a document held.
+#[istmo::message]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Was {
+    /// The Markdown of a note.
+    Note(String),
+    /// What a collection keeps beside its document.
+    Collection(Vec<u8>),
+}
+
+/// A document before the first change.
 #[istmo::message]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Before {
@@ -22,7 +35,7 @@ pub(crate) struct Before {
     pub(crate) client: String,
     /// When, in Unix milliseconds.
     pub(crate) at: u64,
-    markdown: String,
+    was: Was,
 }
 
 fn path(item: ItemId) -> PathBuf {
@@ -33,26 +46,26 @@ impl Before {
     fn of(item: ItemId) -> Option<Self> {
         let bytes = std::fs::read(path(item)).ok()?;
         let kept: Self = notin_plugin::decode(&bytes)
-            .inspect_err(|err| tracing::warn!("note {item} before other apps: {err}"))
+            .inspect_err(|err| tracing::warn!("{item} before other apps: {err}"))
             .ok()?;
         let age = crate::library::now_millis().saturating_sub(kept.at);
         (u128::from(age) < KEPT_FOR.as_millis()).then_some(kept)
     }
 }
 
-/// Keeps `markdown` when nothing older is kept for `item`. Whether it did.
+/// Keeps `was` when nothing older is kept for `item`. Whether it did.
 ///
 /// # Errors
 ///
-/// When it cannot be written: then the note should stay as it is.
-pub(super) fn keep(item: ItemId, client: &str, markdown: &str) -> io::Result<bool> {
+/// When it cannot be written: then the document should stay as it is.
+pub(super) fn keep(item: ItemId, client: &str, was: Was) -> io::Result<bool> {
     if Before::of(item).is_some() {
         return Ok(false);
     }
     let kept = Before {
         client: client.to_owned(),
         at: crate::library::now_millis(),
-        markdown: markdown.to_owned(),
+        was,
     };
     let bytes = notin_plugin::encode(&kept)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
@@ -60,11 +73,11 @@ pub(super) fn keep(item: ItemId, client: &str, markdown: &str) -> io::Result<boo
     Ok(true)
 }
 
-/// Each note that other apps changed lately, the last one first.
+/// Each document that other apps changed lately, the last one first.
 pub(crate) fn all(data: &LibraryData) -> Vec<(ItemId, String, Before)> {
     let mut found: Vec<_> = data
         .live_items()
-        .filter(|item| item.kind.is(notin_notes::KIND_ID))
+        .filter(|item| item.kind.is(notin_notes::KIND_ID) || item.kind.is(crate::collections::KIND))
         .filter_map(|item| Some((item.id, item.name.clone(), Before::of(item.id)?)))
         .collect();
     found.sort_by_key(|(_, _, before)| std::cmp::Reverse(before.at));
@@ -77,7 +90,15 @@ pub(crate) fn restore(item: ItemId) -> bool {
     let Some(before) = Before::of(item).filter(|_| crate::sync::can_edit(item)) else {
         return false;
     };
-    OpenNote::of(item).write(&before.markdown);
+    match before.was {
+        Was::Note(markdown) => OpenNote::of(item).write(&markdown),
+        Was::Collection(bytes) => {
+            let Ok(was) = Collection::from_bytes(&bytes) else {
+                return false;
+            };
+            collections::edit(item, |held| *held = was);
+        }
+    }
     forget(item);
     true
 }
@@ -87,14 +108,15 @@ pub(crate) fn forget(item: ItemId) {
     if let Err(err) = std::fs::remove_file(path(item))
         && err.kind() != io::ErrorKind::NotFound
     {
-        tracing::warn!("note {item} before other apps: {err}");
+        tracing::warn!("{item} before other apps: {err}");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenNote, keep, restore};
+    use super::{OpenNote, Was, collections, keep, restore};
     use crate::library::ItemId;
+    use notin_plugin::Payload as _;
 
     #[test]
     fn a_note_goes_back_to_before_the_first_change() {
@@ -103,12 +125,33 @@ mod tests {
         OpenNote::of(item).write("mine");
         for text in ["theirs", "theirs again"] {
             let was = OpenNote::of(item).text();
-            keep(item, "agent", &was).unwrap();
+            keep(item, "agent", Was::Note(was)).unwrap();
             OpenNote::of(item).write(text);
         }
         assert_eq!(OpenNote::of(item).text(), "theirs again");
         assert!(restore(item));
         assert_eq!(OpenNote::of(item).text(), "mine");
         assert!(!restore(item), "it goes back once");
+    }
+
+    #[test]
+    fn a_collection_goes_back_to_before_the_first_change() {
+        crate::paths::sandbox();
+        let item = ItemId::new_v4();
+        collections::edit(item, |held| {
+            held.topic_named("mine", 1);
+        });
+        for topic in ["theirs", "theirs again"] {
+            let was = collections::get(item).to_bytes();
+            keep(item, "agent", Was::Collection(was)).unwrap();
+            collections::edit(item, |held| {
+                held.topic_named(topic, 2);
+            });
+        }
+        assert_eq!(collections::get(item).topics.len(), 3);
+        assert!(restore(item));
+        let held = collections::get(item);
+        assert_eq!(held.topics.len(), 1);
+        assert_eq!(held.topics[0].name, "mine");
     }
 }

@@ -25,8 +25,8 @@ app-actions-created = { $client } created “{ $name }”
 app-actions-changed = { $client } changed “{ $name }”
 app-actions-trashed = { $client } moved “{ $name }” to the trash
 app-actions-go-back = Go back
-app-actions-went-back = The note is as it was before other apps changed it
-app-actions-cannot-go-back = The note could not go back
+app-actions-went-back = It is as it was before other apps changed it
+app-actions-cannot-go-back = It could not go back
 
 settings-apps-access = Access
 settings-apps-enabled = Let other apps use the library
@@ -37,9 +37,9 @@ settings-apps-command-line-hint = Without a question. Any program that you run c
 settings-apps-forget = Forget what you allowed
 settings-apps-forget-hint = Each app asks again. Your desktop keeps on its own what you allowed there.
 settings-apps-forgotten = Each app will ask again
-settings-apps-edited = Notes that other apps changed
-settings-apps-edited-hint = You can go back to how each note was before, for 30 days. What was written in it since then is lost.
-settings-apps-edited-empty = No other app changed a note.
+settings-apps-edited = What other apps changed
+settings-apps-edited-hint = You can go back to how each note and collection was before, for 30 days. What you changed in it since then is lost.
+settings-apps-edited-empty = No other app changed a note or a collection.
 # $client: an app; $when: how long ago.
 settings-apps-edited-meta = { $client }, { $when }
 settings-apps-keep = Keep it
