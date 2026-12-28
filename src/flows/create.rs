@@ -1060,7 +1060,7 @@ pub(super) async fn put_in_library(
 /// # Errors
 /// What the person should read: the file is not one the kind takes, or
 /// the library refused it.
-pub(super) async fn import_quietly(
+pub(crate) async fn import_quietly(
     entry: &CatalogEntry,
     folder: FolderId,
     picked: &crate::files::Picked,
@@ -1127,6 +1127,14 @@ pub(super) fn settle(
     }
 }
 
+/// Imported files whose cover and index are not ready.
+static PREPARING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether an imported file is still being drawn and indexed.
+pub(crate) fn is_preparing() -> bool {
+    PREPARING.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
 /// Draw the cover of an attachment and index it in the background,
 /// showing progress while a large one prepares.
 #[sismo::function("flows::prepare_attachment")]
@@ -1158,6 +1166,7 @@ fn prepare_attachment(item: ItemId, kind_id: &str, bytes: Vec<u8>, progress: boo
     let (finished, done_rx) = flume::bounded::<()>(1);
     {
         let kind = std::sync::Arc::clone(&kind);
+        PREPARING.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         std::thread::spawn(move || {
             sismo::scope!("flows::attachment_cover");
             if let Some(cover) = kind.thumbnail(&content, &bytes) {
@@ -1176,6 +1185,7 @@ fn prepare_attachment(item: ItemId, kind_id: &str, bytes: Vec<u8>, progress: boo
                 tracing::warn!("cover of {item}: the kind drew none");
             }
             content::index_blocking(item);
+            PREPARING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             let _ = finished.send(());
         });
     }

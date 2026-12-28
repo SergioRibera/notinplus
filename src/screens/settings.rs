@@ -1,8 +1,16 @@
-//! Settings: seven sections, side by side on wide screens and a list
+//! Settings: its sections, side by side on wide screens and a list
 //! that opens each one on phones.
 
 mod about;
 mod appearance;
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+)))]
+mod apps;
 mod brushes;
 mod devices;
 mod library;
@@ -34,11 +42,20 @@ pub enum Section {
     Devices,
     Sessions,
     Plugins,
+    /// What other programs may do; there are none to do it on phones.
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "visionos",
+    )))]
+    Apps,
     About,
 }
 
 impl Section {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: &[Self] = &[
         Self::Appearance,
         Self::Pen,
         Self::Notes,
@@ -46,6 +63,14 @@ impl Section {
         Self::Devices,
         Self::Sessions,
         Self::Plugins,
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            target_os = "tvos",
+            target_os = "watchos",
+            target_os = "visionos",
+        )))]
+        Self::Apps,
         Self::About,
     ];
 
@@ -59,6 +84,14 @@ impl Section {
             Self::Devices => tr!("settings-section-devices"),
             Self::Sessions => tr!("settings-section-sessions"),
             Self::Plugins => tr!("settings-section-plugins"),
+            #[cfg(not(any(
+                target_os = "android",
+                target_os = "ios",
+                target_os = "tvos",
+                target_os = "watchos",
+                target_os = "visionos",
+            )))]
+            Self::Apps => tr!("settings-section-apps"),
             Self::About => tr!("settings-section-about"),
         }
     }
@@ -73,6 +106,14 @@ impl Section {
             Self::Devices => lucide::monitor_smartphone(),
             Self::Sessions => lucide::users(),
             Self::Plugins => lucide::puzzle(),
+            #[cfg(not(any(
+                target_os = "android",
+                target_os = "ios",
+                target_os = "tvos",
+                target_os = "watchos",
+                target_os = "visionos",
+            )))]
+            Self::Apps => lucide::blocks(),
             Self::About => lucide::info(),
         }
     }
@@ -88,6 +129,14 @@ impl Section {
             Self::Devices => tr!("settings-keywords-devices"),
             Self::Sessions => tr!("settings-keywords-sessions"),
             Self::Plugins => tr!("settings-keywords-plugins"),
+            #[cfg(not(any(
+                target_os = "android",
+                target_os = "ios",
+                target_os = "tvos",
+                target_os = "watchos",
+                target_os = "visionos",
+            )))]
+            Self::Apps => tr!("settings-keywords-apps"),
             Self::About => tr!("settings-keywords-about"),
         }
     }
@@ -112,6 +161,14 @@ impl Section {
             Self::Devices => devices::Devices.into_element(),
             Self::Sessions => sessions::Sessions.into_element(),
             Self::Plugins => plugins::Plugins.into_element(),
+            #[cfg(not(any(
+                target_os = "android",
+                target_os = "ios",
+                target_os = "tvos",
+                target_os = "watchos",
+                target_os = "visionos",
+            )))]
+            Self::Apps => apps::Apps.into_element(),
             Self::About => about::About.into_element(),
         }
     }
@@ -169,7 +226,8 @@ fn section_list(
     let text = query.read().clone();
     let current = *open.read();
     let nav: Vec<Element> = Section::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|s| s.matches(&text))
         .map(|section| {
             let row = ListRow::new(section.label())

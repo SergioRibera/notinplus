@@ -1,0 +1,681 @@
+{
+  "actions": [
+    {
+      "description": "Finds documents by their name, their tags and their text, or lists the ones changed last. It only looks at what the person lets this client read, and says nothing about the rest: request-access asks them for more.",
+      "effect": "read",
+      "id": "search",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Most documents to return: 20 when it is not given, 100 at most.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Words to find. Without them, the documents changed last.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "documents": {
+            "description": "The documents, best first.",
+            "items": {
+              "properties": {
+                "changed": {
+                  "description": "When it last changed, in seconds since 1970.",
+                  "minimum": -9223372036854775808,
+                  "type": "integer"
+                },
+                "document": {
+                  "description": "Its id, for the other actions.",
+                  "type": "string"
+                },
+                "folder": {
+                  "description": "The folders it is in, from the outside in.",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "What it is: note, canvas, pdf, collection, or the id of the plugin it belongs to.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name.",
+                  "type": "string"
+                },
+                "places": {
+                  "description": "Where the words were found in it.",
+                  "items": {
+                    "properties": {
+                      "text": {
+                        "description": "The text around it.",
+                        "type": "string"
+                      },
+                      "title": {
+                        "description": "Where it is: a heading, a page.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "document",
+                "name",
+                "kind",
+                "changed",
+                "places"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "documents"
+        ],
+        "type": "object"
+      },
+      "title": "Search the library",
+      "title[es]": "Buscar en la biblioteca"
+    },
+    {
+      "description": "Lists the folders that this client may read.",
+      "effect": "read",
+      "id": "list-folders",
+      "output": {
+        "properties": {
+          "folders": {
+            "description": "Those the client may see.",
+            "items": {
+              "properties": {
+                "folder": {
+                  "description": "Its id, for the other actions.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name.",
+                  "type": "string"
+                },
+                "parent": {
+                  "description": "The id of the folder it is in, unless it is in none.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "folder",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "folders"
+        ],
+        "type": "object"
+      },
+      "title": "List the folders",
+      "title[es]": "Ver las carpetas"
+    },
+    {
+      "description": "Asks the person which documents and folders this client may use. They choose, and their choice may be other than what was looked for. If they refuse, do not ask again.",
+      "effect": "read",
+      "id": "request-access",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "description": "To read, when it is not given, or to change.",
+            "enum": [
+              "read",
+              "change"
+            ],
+            "type": "string"
+          },
+          "query": {
+            "description": "Words that the person's documents and folders may have, to offer those first.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "given": {
+            "description": "Each thing they chose.",
+            "items": {
+              "properties": {
+                "id": {
+                  "description": "The id of the document or of the folder.",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "document, folder or library.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "given"
+        ],
+        "type": "object"
+      },
+      "title": "Ask for documents",
+      "title[es]": "Pedir documentos"
+    },
+    {
+      "description": "Returns the text of a note, as Markdown. Links that start with notein:// point to other documents. Use view-pages for a canvas or a PDF.",
+      "effect": "read",
+      "id": "read-note",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id that search returns.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "document": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "markdown": {
+            "description": "Its text, as Markdown.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Its tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "document",
+          "name",
+          "markdown",
+          "tags"
+        ],
+        "type": "object"
+      },
+      "title": "Read a note",
+      "title[es]": "Leer una nota"
+    },
+    {
+      "description": "Creates a note. This client may read and change it from then on.",
+      "effect": "change",
+      "id": "create-note",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "description": "The id of the folder it goes in. Without it, none.",
+            "type": "string"
+          },
+          "markdown": {
+            "description": "Its text, as Markdown.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "markdown"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "id": {
+            "description": "Its id, for the other actions.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "title": "Create a note",
+      "title[es]": "Crear una nota"
+    },
+    {
+      "description": "Adds text at the end of a note.",
+      "effect": "change",
+      "id": "append-to-note",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id of the note.",
+            "type": "string"
+          },
+          "markdown": {
+            "description": "What to add, as Markdown. It goes in a paragraph of its own.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "markdown"
+        ],
+        "type": "object"
+      },
+      "title": "Add to a note",
+      "title[es]": "Agregar a una nota"
+    },
+    {
+      "description": "Replaces one passage of a note. Read the note first. The person can go back to how it was.",
+      "effect": "change",
+      "id": "edit-note",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id of the note.",
+            "type": "string"
+          },
+          "find": {
+            "description": "The Markdown to replace, exactly as read-note returns it. It has to be in the note once.",
+            "type": "string"
+          },
+          "replace": {
+            "description": "The Markdown that takes its place. Empty to remove it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "find",
+          "replace"
+        ],
+        "type": "object"
+      },
+      "title": "Edit a note",
+      "title[es]": "Editar una nota"
+    },
+    {
+      "description": "Opens a document in the app, for the person to see.",
+      "effect": "read",
+      "id": "open",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id that search returns.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "title": "Open a document",
+      "title[es]": "Abrir un documento"
+    },
+    {
+      "description": "Returns pages of a canvas or a PDF: the text typed in them and, when asked, pictures. Handwriting is not turned into text, so look at the pictures to read it.",
+      "effect": "read",
+      "id": "view-pages",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "How many pages: 1 when it is not given, 10 at most.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "document": {
+            "description": "The id of a canvas or a PDF.",
+            "type": "string"
+          },
+          "page": {
+            "description": "The first page, from 1. A canvas has only one.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pictures": {
+            "description": "Whether to return pictures of them. Handwriting and drawings are only there.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "name": {
+            "description": "The name of the document.",
+            "type": "string"
+          },
+          "page_count": {
+            "description": "How many pages it has.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pages": {
+            "description": "The ones that were asked for.",
+            "items": {
+              "properties": {
+                "page": {
+                  "description": "Its number, from 1.",
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "text": {
+                  "description": "What is typed in it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "page",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "page_count",
+          "pages"
+        ],
+        "type": "object"
+      },
+      "title": "Look at a canvas or a PDF",
+      "title[es]": "Ver un lienzo o un PDF"
+    },
+    {
+      "description": "Returns a document as a file that other apps open.",
+      "effect": "read",
+      "id": "export",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id of the document.",
+            "type": "string"
+          },
+          "format": {
+            "description": "The usual one of its kind, when it is not given.",
+            "enum": [
+              "pdf",
+              "png",
+              "markdown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "files": {
+            "description": "The names of the files that come with this.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
+      "title": "Export a document",
+      "title[es]": "Exportar un documento"
+    },
+    {
+      "description": "Brings a file into the library as a new document. This client may read and change it from then on.",
+      "effect": "change",
+      "id": "import",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "A PDF, a Markdown file or a text file, with a name such as report.pdf.",
+            "format": "file",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The id of the folder it goes in. Without it, none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "id": {
+            "description": "Its id, for the other actions.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "title": "Import a file",
+      "title[es]": "Importar un archivo"
+    },
+    {
+      "description": "Creates a folder. The person is asked before anything goes in it.",
+      "effect": "change",
+      "id": "create-folder",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "parent": {
+            "description": "The id of the folder it goes in. Without it, none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "id": {
+            "description": "Its id, for the other actions.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "title": "Create a folder",
+      "title[es]": "Crear una carpeta"
+    },
+    {
+      "description": "Changes the name of a document.",
+      "effect": "change",
+      "id": "rename",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id of the document.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its new name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "name"
+        ],
+        "type": "object"
+      },
+      "title": "Rename a document",
+      "title[es]": "Cambiar el nombre de un documento"
+    },
+    {
+      "description": "Moves a document to another folder. It does not move into or out of a shared folder.",
+      "effect": "change",
+      "id": "move",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id of the document.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The id of the folder it goes in. Without it, none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "title": "Move a document",
+      "title[es]": "Mover un documento"
+    },
+    {
+      "description": "Puts tags on a document and takes others off.",
+      "effect": "change",
+      "id": "tag",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "description": "Names of the tags to put. Those that do not exist are created.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "document": {
+            "description": "The id of the document.",
+            "type": "string"
+          },
+          "remove": {
+            "description": "Names of the tags to take off.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "title": "Tag a document",
+      "title[es]": "Etiquetar un documento"
+    },
+    {
+      "description": "Links two documents, so that each shows the other as related.",
+      "effect": "change",
+      "id": "link",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id of one.",
+            "type": "string"
+          },
+          "other": {
+            "description": "The id of the other.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "other"
+        ],
+        "type": "object"
+      },
+      "title": "Link two documents",
+      "title[es]": "Vincular dos documentos"
+    },
+    {
+      "description": "Moves a document to the trash, from which the person can bring it back. A shared document stays where it is.",
+      "effect": "change",
+      "id": "trash",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id that search returns.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "title": "Move a document to the trash",
+      "title[es]": "Mover un documento a la papelera"
+    }
+  ],
+  "version": 0
+}

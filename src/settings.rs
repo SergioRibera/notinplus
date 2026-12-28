@@ -466,6 +466,12 @@ impl Settings {
         stored::load()
     }
 
+    /// Uses the stored settings, the language among them, in a process
+    /// without the interface.
+    pub(crate) fn use_without_interface() {
+        Self::load().publish(device_lang());
+    }
+
     /// The pen shortcut action, readable off the UI thread (the pen
     /// pump runs on its own).
     #[must_use]

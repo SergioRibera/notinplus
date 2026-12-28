@@ -380,6 +380,65 @@ pub fn can_edit(item: ItemId) -> bool {
         .all(|share| share.can_edit)
 }
 
+/// What the shares that hold something allow, and with whom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Sharing {
+    /// This device may change it.
+    pub(crate) can_edit: bool,
+    /// Devices of other people that have it.
+    pub(crate) others: usize,
+}
+
+impl Sharing {
+    fn among<'a>(
+        shares: impl Iterator<Item = &'a Share>,
+        me: Option<DeviceId>,
+        may: impl Fn(&Share, DeviceId) -> bool,
+    ) -> Self {
+        let mut can_edit = true;
+        let mut others = std::collections::HashSet::new();
+        for share in shares {
+            can_edit &= me.is_some_and(|me| may(share, me));
+            others.extend(
+                share
+                    .members
+                    .iter()
+                    .chain([&share.owner])
+                    .map(|member| member.device)
+                    .filter(|device| Some(*device) != me),
+            );
+        }
+        Self {
+            can_edit,
+            others: others.len(),
+        }
+    }
+}
+
+/// How `item` is shared, also while sync does not run.
+#[must_use]
+#[sismo::function("sync::sharing_of")]
+pub(crate) fn sharing_of(item: ItemId) -> Sharing {
+    let book = load_shares(&bodies::root_dir().join(SHARES_FILE));
+    let shares = book
+        .shares
+        .iter()
+        .filter(|share| share.docs.contains(&DocId(item.0)));
+    Sharing::among(shares, known_device(), Share::can_edit)
+}
+
+/// How `folder` itself is shared, also while sync does not run. Editing it
+/// is putting documents in it.
+#[must_use]
+#[sismo::function("sync::sharing_of_folder")]
+pub(crate) fn sharing_of_folder(folder: FolderId) -> Sharing {
+    let book = load_shares(&bodies::root_dir().join(SHARES_FILE));
+    let shares = book.shares.iter().filter(|share| {
+        share.folder == Some(folder.0) || share.folders().any(|carried| carried == folder.0)
+    });
+    Sharing::among(shares, known_device(), Share::can_add_docs)
+}
+
 /// A receiver that fires whenever the snapshot changes.
 #[must_use]
 pub fn changes() -> flume::Receiver<()> {

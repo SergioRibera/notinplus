@@ -307,20 +307,23 @@ pub fn index_blocking(item: ItemId) {
 pub fn index_library() {
     std::thread::Builder::new()
         .name("notein-index".to_owned())
-        .spawn(|| {
-            sismo::scope!("plugins::index_library_run");
-            let Ok(handle) = crate::library::shared_blocking() else {
-                return;
-            };
-            let items: Vec<Item> = pollster::block_on(handle.lock())
-                .live_items()
-                .cloned()
-                .collect();
-            for item in &items {
-                index(item);
-            }
-        })
+        .spawn(index_library_now)
         .map_or_else(|err| tracing::error!("index thread: {err}"), drop);
+}
+
+/// [`index_library`], on this thread.
+#[sismo::function("plugins::index_library_run")]
+pub fn index_library_now() {
+    let Ok(handle) = crate::library::shared_blocking() else {
+        return;
+    };
+    let items: Vec<Item> = pollster::block_on(handle.lock())
+        .live_items()
+        .cloned()
+        .collect();
+    for item in &items {
+        index(item);
+    }
 }
 
 /// Drop `item` from its kind's index (it left the library).

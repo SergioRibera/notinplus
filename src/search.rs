@@ -91,6 +91,11 @@ fn folder_name(data: &LibraryData, folder: crate::library::FolderId) -> String {
 #[must_use]
 #[sismo::function("search::run")]
 pub fn run(query: &str, data: &LibraryData) -> Results {
+    run_up_to(query, data, HITS_PER_KIND)
+}
+
+/// [`run`] with up to `hits` places of each kind.
+pub(crate) fn run_up_to(query: &str, data: &LibraryData, hits: usize) -> Results {
     let text = query.trim();
     let mut results = Results {
         query: text.to_owned(),
@@ -130,7 +135,7 @@ pub fn run(query: &str, data: &LibraryData) -> Results {
     let catalog = crate::plugins::catalog();
     let found_by_kind = {
         sismo::scope!("search::kinds");
-        catalog.search(&SearchQuery::new(text, HITS_PER_KIND))
+        catalog.search(&SearchQuery::new(text, hits))
     };
     for found in found_by_kind {
         let Some(kind) = catalog.kind(&found.kind) else {

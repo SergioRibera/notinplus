@@ -337,6 +337,9 @@ fn dir_size(path: &std::path::Path) -> u64 {
         .sum()
 }
 
+/// How a note was before other apps changed it, next to its body.
+pub(crate) const BEFORE_APPS: &str = "before-apps.bin";
+
 /// Copy every on-disk blob of `from` to a fresh item `to`.
 ///
 /// # Errors
@@ -347,6 +350,10 @@ pub fn copy_item(from: ItemId, to: ItemId) -> io::Result<()> {
         fs::create_dir_all(dst)?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
+            // The way back of a note is about that note, not its copy.
+            if entry.file_name() == BEFORE_APPS {
+                continue;
+            }
             let target = dst.join(entry.file_name());
             if entry.file_type()?.is_dir() {
                 copy_dir(&entry.path(), &target)?;

@@ -1,0 +1,114 @@
+//! How each note was before another app changed it, so the person can go
+//! back to it.
+//!
+//! One copy for each note, from before the first change. It lasts
+//! [`KEPT_FOR`], and goes when the person goes back to it or says they do
+//! not need it. It stays on this device.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::note::OpenNote;
+use crate::library::{ItemId, LibraryData, bodies};
+
+const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// A note before the first change.
+#[istmo::message]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Before {
+    /// The app that made it, by the name it gives itself.
+    pub(crate) client: String,
+    /// When, in Unix milliseconds.
+    pub(crate) at: u64,
+    markdown: String,
+}
+
+fn path(item: ItemId) -> PathBuf {
+    bodies::item_root(item).join(bodies::BEFORE_APPS)
+}
+
+impl Before {
+    fn of(item: ItemId) -> Option<Self> {
+        let bytes = std::fs::read(path(item)).ok()?;
+        let kept: Self = notin_plugin::decode(&bytes)
+            .inspect_err(|err| tracing::warn!("note {item} before other apps: {err}"))
+            .ok()?;
+        let age = crate::library::now_millis().saturating_sub(kept.at);
+        (u128::from(age) < KEPT_FOR.as_millis()).then_some(kept)
+    }
+}
+
+/// Keeps `markdown` when nothing older is kept for `item`. Whether it did.
+///
+/// # Errors
+///
+/// When it cannot be written: then the note should stay as it is.
+pub(super) fn keep(item: ItemId, client: &str, markdown: &str) -> io::Result<bool> {
+    if Before::of(item).is_some() {
+        return Ok(false);
+    }
+    let kept = Before {
+        client: client.to_owned(),
+        at: crate::library::now_millis(),
+        markdown: markdown.to_owned(),
+    };
+    let bytes = notin_plugin::encode(&kept)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    crate::persist::write_atomic(&path(item), &bytes)?;
+    Ok(true)
+}
+
+/// Each note that other apps changed lately, the last one first.
+pub(crate) fn all(data: &LibraryData) -> Vec<(ItemId, String, Before)> {
+    let mut found: Vec<_> = data
+        .live_items()
+        .filter(|item| item.kind.is(notin_notes::KIND_ID))
+        .filter_map(|item| Some((item.id, item.name.clone(), Before::of(item.id)?)))
+        .collect();
+    found.sort_by_key(|(_, _, before)| std::cmp::Reverse(before.at));
+    found
+}
+
+/// Puts `item` back as it was. `false` when nothing is kept or this person
+/// may only look at it.
+pub(crate) fn restore(item: ItemId) -> bool {
+    let Some(before) = Before::of(item).filter(|_| crate::sync::can_edit(item)) else {
+        return false;
+    };
+    OpenNote::of(item).write(&before.markdown);
+    forget(item);
+    true
+}
+
+/// The person keeps `item` as it is.
+pub(crate) fn forget(item: ItemId) {
+    if let Err(err) = std::fs::remove_file(path(item))
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!("note {item} before other apps: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OpenNote, keep, restore};
+    use crate::library::ItemId;
+
+    #[test]
+    fn a_note_goes_back_to_before_the_first_change() {
+        crate::paths::sandbox();
+        let item = ItemId::new_v4();
+        OpenNote::of(item).write("mine");
+        for text in ["theirs", "theirs again"] {
+            let was = OpenNote::of(item).text();
+            keep(item, "agent", &was).unwrap();
+            OpenNote::of(item).write(text);
+        }
+        assert_eq!(OpenNote::of(item).text(), "theirs again");
+        assert!(restore(item));
+        assert_eq!(OpenNote::of(item).text(), "mine");
+        assert!(!restore(item), "it goes back once");
+    }
+}

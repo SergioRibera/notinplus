@@ -429,6 +429,14 @@ impl Component for AppShell {
         use_hook(crate::deep_link::listen);
         use_hook(crate::external_files::listen);
         use_hook(crate::opened_files::listen);
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            target_os = "tvos",
+            target_os = "watchos",
+            target_os = "visionos",
+        )))]
+        use_hook(crate::app_actions::window::listen);
         crate::deep_link::use_launcher_shortcuts();
         use_hook(|| {
             sismo::scope!("app::session_end_listen");

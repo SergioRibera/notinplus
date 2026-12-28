@@ -31,6 +31,14 @@ pub mod active_boards;
 pub mod android_clipboard;
 pub mod annotation;
 pub mod app;
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+)))]
+pub mod app_actions;
 pub mod bookmark;
 pub mod broken;
 pub mod brush;

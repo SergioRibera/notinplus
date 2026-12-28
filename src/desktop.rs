@@ -99,21 +99,44 @@ pub fn install() -> Result<Option<DocumentsPublisher>, Box<dyn std::error::Error
         Err(err) => tracing::warn!("share backend unavailable: {err}"),
     }
 
-    // One sample before the settings load, so the interface language
-    // can follow the desktop locale on the first frame.
-    match istmo_plugins::system_info::SystemInfoPublisher::install(&runtime) {
-        Ok(mut system_info) => system_info.tick(),
-        Err(err) => tracing::warn!("system info unavailable: {err}"),
-    }
+    sample_system_info(&runtime);
 
     log_storage_paths();
 
-    // Local-hosted plugin calls short-circuit into dispatch_inbound, so
-    // outbound only carries fire-and-forget frames the app doesn't emit
-    // today. Drain defensively so a full channel never stalls dispatch.
-    std::thread::spawn(move || while outbound.recv().is_ok() {});
+    drain(outbound);
 
     Ok(Some(documents))
+}
+
+/// The runtime of a process that only runs actions, without a window: the
+/// library and the language, and nothing that belongs to a screen.
+///
+/// # Errors
+///
+/// When the runtime does not start.
+#[sismo::function("desktop::install_without_window")]
+pub(crate) fn install_without_window() -> Result<(), istmo::IstmoError> {
+    let RuntimeInit { runtime, outbound } = Runtime::init(RuntimeConfig::inline())?;
+    runtime.register_host(crate::desktop_data_store::host());
+    sample_system_info(&runtime);
+    drain(outbound);
+    Ok(())
+}
+
+/// One sample before the settings load, so the interface language can
+/// follow the desktop locale from the start.
+fn sample_system_info(runtime: &Arc<Runtime>) {
+    match istmo_plugins::system_info::SystemInfoPublisher::install(runtime) {
+        Ok(mut system_info) => system_info.tick(),
+        Err(err) => tracing::warn!("system info unavailable: {err}"),
+    }
+}
+
+/// Local-hosted plugin calls short-circuit into `dispatch_inbound`, so
+/// outbound only carries fire-and-forget frames the app doesn't emit
+/// today. Drain defensively so a full channel never stalls dispatch.
+fn drain<T: Send + 'static>(outbound: flume::Receiver<T>) {
+    std::thread::spawn(move || while outbound.recv().is_ok() {});
 }
 
 /// Dump the resolved on-disk locations to stdout + tracing so we can

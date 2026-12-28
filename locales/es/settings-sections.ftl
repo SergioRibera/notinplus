@@ -22,3 +22,5 @@ settings-search-placeholder = Buscar un ajuste
 settings-search-empty = Ningún ajuste coincide con «{ $query }»
 settings-section-sessions = Sesiones
 settings-keywords-sessions = sesión, compartir, invitación, carpeta compartida, rol, aprobar, nombre, personas, colaborar
+settings-section-apps = Otras apps
+settings-keywords-apps = apps, acciones, asistente, claude, agente, ia, permiso, acceso, línea de comandos, terminal, scripts, lanzador

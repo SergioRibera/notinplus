@@ -160,7 +160,7 @@ impl From<std::io::Error> for ReadableError {
     }
 }
 
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     let clean: String = name
         .trim()
         .chars()

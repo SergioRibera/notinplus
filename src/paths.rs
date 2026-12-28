@@ -36,6 +36,7 @@ pub(crate) fn sandbox() {
         let dir = |name: &str| root.join(name);
         istmo::path::install(istmo::path::PlatformPaths {
             data_dir: dir("data"),
+            download_dir: dir("downloads"),
             data_local_dir: dir("data-local"),
             config_dir: dir("config"),
             config_local_dir: dir("config-local"),

@@ -2084,6 +2084,11 @@ impl LibraryData {
             .collect()
     }
 
+    /// Leave only the items that `keep` wants, with everything else as is.
+    pub(crate) fn keep_items(&mut self, keep: impl FnMut(&Item) -> bool) {
+        self.index.items.retain(keep);
+    }
+
     /// Every item outside the trash.
     pub fn live_items(&self) -> impl Iterator<Item = &Item> {
         self.index.items.iter().filter(|i| i.trashed.is_none())
