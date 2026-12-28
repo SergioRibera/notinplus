@@ -14,6 +14,8 @@ use notin_sync::Removal;
 use crate::library::ItemId;
 
 const FILE: &str = "session_ends.bin";
+/// Permanent shares that stopped, until the person hears about them.
+const UNSHARED_FILE: &str = "unshared.bin";
 
 /// One session that ended for a guest.
 #[derive(wincode::SchemaWrite, wincode::SchemaRead, Clone, PartialEq, Eq, Debug)]
@@ -27,8 +29,9 @@ pub struct SessionEnd {
 static PENDING: Mutex<Vec<SessionEnd>> = Mutex::new(Vec::new());
 /// Ends announced and not resolved yet, as on disk; `None` until read.
 static UNRESOLVED: Mutex<Option<Vec<SessionEnd>>> = Mutex::new(None);
-/// Permanent shares that stopped being shared with us, by title.
-static UNSHARED: Mutex<Vec<(String, Removal)>> = Mutex::new(Vec::new());
+/// Held while [`UNSHARED_FILE`] changes. Those shares are only on disk: they
+/// may stop while no window is there to say it.
+static UNSHARED: Mutex<()> = Mutex::new(());
 static WAKERS: Mutex<Vec<flume::Sender<()>>> = Mutex::new(Vec::new());
 
 fn locked<T>(slot: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
@@ -41,7 +44,7 @@ fn locked<T>(slot: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
 fn with_unresolved<T>(f: impl FnOnce(&mut Vec<SessionEnd>) -> T) -> T {
     let mut slot = locked(&UNRESOLVED);
     let ends = slot.get_or_insert_with(|| {
-        let earlier = load();
+        let earlier: Vec<SessionEnd> = load(FILE);
         locked(&PENDING).extend(earlier.iter().cloned());
         earlier
     });
@@ -50,21 +53,27 @@ fn with_unresolved<T>(f: impl FnOnce(&mut Vec<SessionEnd>) -> T) -> T {
     out
 }
 
-fn path() -> PathBuf {
-    crate::library::bodies::root_dir().join(FILE)
+fn path(file: &str) -> PathBuf {
+    crate::library::bodies::root_dir().join(file)
 }
 
 #[sismo::function("session_end::load")]
-fn load() -> Vec<SessionEnd> {
-    std::fs::read(path())
+fn load<T>(file: &str) -> Vec<T>
+where
+    Vec<T>: istmo::codec::Decode,
+{
+    std::fs::read(path(file))
         .ok()
         .and_then(|bytes| notin_plugin::decode(&bytes).ok())
         .unwrap_or_default()
 }
 
 #[sismo::function("session_end::store")]
-fn store(ends: &[SessionEnd]) {
-    let path = path();
+fn store<T>(file: &str, ends: &[T])
+where
+    [T]: istmo::codec::Encode,
+{
+    let path = path(file);
     let written = if ends.is_empty() {
         match std::fs::remove_file(&path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -72,7 +81,7 @@ fn store(ends: &[SessionEnd]) {
         }
     } else {
         match notin_plugin::encode(ends) {
-            Ok(bytes) => std::fs::write(&path, bytes),
+            Ok(bytes) => crate::persist::write_atomic(&path, &bytes),
             Err(err) => {
                 tracing::warn!("session end: encode: {err}");
                 return;
@@ -89,7 +98,7 @@ fn store(ends: &[SessionEnd]) {
 pub(crate) fn announce(end: SessionEnd) {
     with_unresolved(|ends| {
         ends.push(end.clone());
-        store(ends);
+        store(FILE, ends);
     });
     locked(&PENDING).push(end);
     wake();
@@ -99,8 +108,24 @@ pub(crate) fn announce(end: SessionEnd) {
 /// copy stays. Callable from any thread.
 #[sismo::function("session_end::announce_unshared")]
 pub(crate) fn announce_unshared(title: String, reason: Removal) {
-    locked(&UNSHARED).push((title, reason));
+    let turn = locked(&UNSHARED);
+    let mut stored = load(UNSHARED_FILE);
+    stored.push((title, reason));
+    store(UNSHARED_FILE, &stored);
+    drop(turn);
     wake();
+}
+
+/// Those the person has not heard about, from earlier runs too. They are
+/// told once.
+fn take_unshared() -> Vec<(String, Removal)> {
+    let turn = locked(&UNSHARED);
+    let stored = load(UNSHARED_FILE);
+    if !stored.is_empty() {
+        store::<(String, Removal)>(UNSHARED_FILE, &[]);
+    }
+    drop(turn);
+    stored
 }
 
 fn wake() {
@@ -127,7 +152,7 @@ pub fn listen() {
                         }
                     }
                 }
-                let unshared: Vec<(String, Removal)> = locked(&UNSHARED).drain(..).collect();
+                let unshared = take_unshared();
                 for (title, reason) in unshared {
                     crate::screens::collab::share_stopped(&title, reason);
                 }
@@ -145,7 +170,7 @@ pub fn resolve(end: SessionEnd) {
     with_unresolved(|ends| {
         if let Some(at) = ends.iter().position(|e| *e == end) {
             ends.remove(at);
-            store(ends);
+            store(FILE, ends);
         }
     });
     freya::prelude::spawn_in_window(async move {
@@ -167,4 +192,19 @@ pub fn resolve(end: SessionEnd) {
         crate::space::notify_changed();
         let _ = crate::app::global_router().push(crate::route::Route::Home);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Removal, UNSHARED_FILE, announce_unshared, load, take_unshared};
+
+    #[test]
+    fn a_share_that_stopped_is_told_once_and_survives_a_restart() {
+        crate::paths::sandbox();
+        announce_unshared("Curso".to_owned(), Removal::Ended);
+        let stored: Vec<(String, Removal)> = load(UNSHARED_FILE);
+        assert_eq!(stored, [("Curso".to_owned(), Removal::Ended)]);
+        assert_eq!(take_unshared(), stored);
+        assert_eq!(take_unshared(), []);
+    }
 }
