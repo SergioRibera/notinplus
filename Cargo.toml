@@ -5,7 +5,7 @@ members = ["crates/*", "tools/*"]
 name = "notinplus"
 version = "0.1.0-alpha.7"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 authors = ["Sergio Ribera <contact@sergioribera.rs>"]
 description = "Crossplatform Note App"
@@ -39,17 +39,17 @@ path = "src/main.rs"
 # The istmo facade's default feature enables `native-activity`; the pen
 # plugin needs Kotlin-side `MotionEvent` interception, which only fires
 # under `GameActivity`. Switch the activity flavor at the facade level.
-istmo = { version = "0.1.1-alpha.10", default-features = false, features = [
+istmo = { version = "0.1.1-alpha.14", default-features = false, features = [
     "game-activity",
 ] }
-istmo-pen = "0.1.1-alpha.10"
-istmo-file-picker = "0.1.1-alpha.10"
-istmo-data-store = "0.1.1-alpha.10"
-istmo-share = "0.1.1-alpha.10"
-istmo-camera = "0.1.1-alpha.10"
+istmo-pen = "0.1.1-alpha.14"
+istmo-file-picker = "0.1.1-alpha.14"
+istmo-data-store = "0.1.1-alpha.14"
+istmo-share = "0.1.1-alpha.14"
+istmo-camera = "0.1.1-alpha.14"
 rqrr = "0.10"
-istmo-opener = "0.1.1-alpha.10"
-istmo-dnd = "0.1.1-alpha.10"
+istmo-opener = "0.1.1-alpha.14"
+istmo-dnd = "0.1.1-alpha.14"
 freya = { version = "=0.5.0-rc.13", features = ["router", "icons", "icons-lucide"] }
 freya-engine = "=0.5.0-rc.13"
 freya-components = "=0.5.0-rc.13"
@@ -116,9 +116,11 @@ winit = { version = "0.30", features = ["android-game-activity"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos", target_os = "watchos", target_os = "visionos")))'.dependencies]
 # Samples the desktop locale for the interface language.
-istmo-plugins = "0.1.1-alpha.10"
-istmo-window = "0.1.1-alpha.10"
-istmo-camera = { version = "0.1.1-alpha.10", features = ["desktop"] }
+istmo-plugins = "0.1.1-alpha.14"
+istmo-window = "0.1.1-alpha.14"
+# What the app offers to scripts, assistants and agents.
+istmo-app-actions = "0.1.1-alpha.14"
+istmo-camera = { version = "0.1.1-alpha.14", features = ["desktop"] }
 
 [target."cfg(unix)".dependencies]
 # `O_NONBLOCK` / `O_NOCTTY` for opening files the system hands over.
@@ -130,7 +132,7 @@ log = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 
 [build-dependencies]
-istmo-build = "0.1.1-alpha.10"
+istmo-build = "0.1.1-alpha.14"
 notin-i18n = { version = "0.1.0-alpha.7", path = "crates/notin-i18n", features = ["build"] }
 
 [patch.crates-io]
@@ -138,6 +140,24 @@ winit ={ git = "https://github.com/SergioRibera/winit", branch = "notein-native-
 # Touch editing and soft keyboard work, on top of freya 0.5.0-rc.13 (main).
 freya = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
 freya-android = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
+# App Actions and zbus 6, until istmo publishes them.
+istmo = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-pen = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-file-picker = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-data-store = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-share = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-camera = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-opener = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-dnd = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-plugins = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-window = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-build = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-core = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-macros = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-android = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-ios = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-media = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo-app-actions = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
 freya-animation = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
 freya-clipboard = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
 freya-components = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }

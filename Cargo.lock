@@ -94,7 +94,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus",
+ "zbus 5.13.2",
 ]
 
 [[package]]
@@ -536,7 +536,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus",
+ "zbus 5.13.2",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -551,7 +551,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus",
+ "zbus 5.13.2",
 ]
 
 [[package]]
@@ -1093,7 +1093,7 @@ dependencies = [
  "js-sys",
  "num-traits",
  "wasm-bindgen",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3053,7 +3053,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
 ]
 
@@ -3088,7 +3088,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
  "rustix 1.1.6",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4090,9 +4090,8 @@ dependencies = [
 
 [[package]]
 name = "istmo"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62dcf26bfc5802b21e46fc2e2c872e4941ae8bd153ea912fb941ce44fcebb1b1"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "istmo-android",
  "istmo-core",
@@ -4103,9 +4102,8 @@ dependencies = [
 
 [[package]]
 name = "istmo-android"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98274c37094a525f2ce75bf3a47018d588aa9b13fb3759fe8c82a52bbf280002"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "android-activity",
  "flume",
@@ -4117,10 +4115,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "istmo-app-actions"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
+dependencies = [
+ "flume",
+ "futures-lite",
+ "istmo-build",
+ "istmo-bus",
+ "istmo-core",
+ "istmo-macros",
+ "istmo-plugins",
+ "pollster",
+ "serde_json",
+ "tracing",
+ "windows-sys 0.60.2",
+ "zbus 6.9.0",
+]
+
+[[package]]
 name = "istmo-build"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55901cef8059f2c78e1ed5ef485a75e05dc2497ac4d157a24814e1fb2e2ac79a"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "embed-resource",
  "globset",
@@ -4136,10 +4152,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "istmo-bus"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
+dependencies = [
+ "flume",
+ "futures-lite",
+ "pollster",
+ "zbus 6.9.0",
+]
+
+[[package]]
 name = "istmo-camera"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a9911936f24863c9b07f4fc331fcb78f6d19c4a52530599bcd8f44ef08e93fc"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "flume",
  "istmo-build",
@@ -4153,9 +4179,8 @@ dependencies = [
 
 [[package]]
 name = "istmo-core"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3303057949dfe2e71d811671e8c256de8d7eb2413250652fd58068622041ce63"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "flume",
  "futures-core",
@@ -4169,9 +4194,8 @@ dependencies = [
 
 [[package]]
 name = "istmo-data-store"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a132b3959df7465f658824e50040aa5d5722750a4ae88c87c520e65d357f9abf"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "istmo-build",
  "istmo-core",
@@ -4183,13 +4207,13 @@ dependencies = [
 
 [[package]]
 name = "istmo-dnd"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16b960e37468c03907ea6045fd0cbe7aa470082b802eb669b931716922df1a59"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "dispatch2",
  "flume",
  "istmo-build",
+ "istmo-bus",
  "istmo-core",
  "istmo-macros",
  "istmo-window",
@@ -4201,14 +4225,13 @@ dependencies = [
  "wayland-client",
  "windows",
  "x11rb",
- "zbus",
+ "zbus 6.9.0",
 ]
 
 [[package]]
 name = "istmo-file-picker"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "127f434c08910b449533ecd986c4edfb97267161af45cdf21c671235371565bb"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "istmo-build",
  "istmo-core",
@@ -4228,9 +4251,8 @@ dependencies = [
 
 [[package]]
 name = "istmo-ios"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31f7e197069a916d172c3b96a53b2a8cdfe0c64cfe2f1f7b6373c4a9346e1a11"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "flume",
  "istmo-core",
@@ -4241,9 +4263,8 @@ dependencies = [
 
 [[package]]
 name = "istmo-macros"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09645b3c3aa6bc514e7fa815312cb294f3891f850a91cdb102e93496ec2a92a7"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4252,9 +4273,8 @@ dependencies = [
 
 [[package]]
 name = "istmo-media"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "834db346ebca62084949770402e58d33b7f046bb7a6dd0ce5a1d1faf55d2422e"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "istmo-build",
  "istmo-core",
@@ -4263,21 +4283,27 @@ dependencies = [
 
 [[package]]
 name = "istmo-opener"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37ae343e45c25a30e937eb86df5d94e521a717aa91c64e0863b2ce4747abb431"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
+ "async-io",
  "flume",
+ "futures-lite",
  "istmo-build",
  "istmo-core",
  "istmo-macros",
+ "raw-window-handle",
+ "tracing",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus 6.9.0",
 ]
 
 [[package]]
 name = "istmo-pen"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4358b0f5137a6c5f9b99c63df0c80a7e13f5376817cf49676494da96ca6dbf7e"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "block2 0.6.2",
  "flume",
@@ -4298,13 +4324,13 @@ dependencies = [
 
 [[package]]
 name = "istmo-plugins"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "106a0a52ac64c1f914bfa2700bd9435a8153cba530983ecff1ba45e661cf19d8"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "block2 0.6.2",
  "flume",
  "istmo-build",
+ "istmo-bus",
  "istmo-core",
  "istmo-macros",
  "istmo-plugins-schema",
@@ -4312,26 +4338,25 @@ dependencies = [
  "libc",
  "objc2 0.6.5",
  "pollster",
+ "signal-hook",
  "tracing",
  "wincode",
  "windows-sys 0.60.2",
- "zbus",
+ "zbus 6.9.0",
 ]
 
 [[package]]
 name = "istmo-plugins-schema"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7afefe67c5792731e23ce20048f344674f9c457d6f1cd28daff79d917b6daba4"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "istmo-build",
 ]
 
 [[package]]
 name = "istmo-share"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65194e9a09861ec829eea9eeeabe8ff39d539c0da701b491a1a54378424a1d6c"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "dispatch2",
  "flume",
@@ -4350,9 +4375,8 @@ dependencies = [
 
 [[package]]
 name = "istmo-window"
-version = "0.1.1-alpha.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "311a0e91921e5a956c97292f70125a5c544bd4e6847911cee35580d9c32cd059"
+version = "0.1.1-alpha.14"
+source = "git+https://github.com/SergioRibera/istmo?rev=f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be#f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be"
 dependencies = [
  "raw-window-handle",
 ]
@@ -4429,7 +4453,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror 2.0.21",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4640,7 +4664,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
 dependencies = [
  "cfg-if 1.0.5",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5221,7 +5245,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows",
- "zbus",
+ "zbus 5.13.2",
 ]
 
 [[package]]
@@ -5556,6 +5580,7 @@ dependencies = [
  "fs4",
  "image",
  "istmo",
+ "istmo-app-actions",
  "istmo-build",
  "istmo-camera",
  "istmo-data-store",
@@ -6264,7 +6289,7 @@ dependencies = [
  "libc",
  "redox_syscall 0.5.18",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -7846,6 +7871,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e172ce136889b21a5488cfe8601c0a2c97cff11816705e9ab91943b4778efb07"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"
@@ -10030,7 +10065,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -10042,7 +10077,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-threading",
 ]
 
@@ -10075,13 +10110,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10090,7 +10131,7 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10099,7 +10140,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10153,7 +10194,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -10208,7 +10258,7 @@ version = "0.53.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows_aarch64_gnullvm 0.53.1",
  "windows_aarch64_msvc 0.53.1",
  "windows_i686_gnu 0.53.1",
@@ -10225,7 +10275,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10702,9 +10752,35 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 0.7.15",
- "zbus_macros",
+ "zbus_macros 5.13.2",
  "zbus_names",
  "zvariant",
+]
+
+[[package]]
+name = "zbus"
+version = "6.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
+dependencies = [
+ "async-trait",
+ "bitflags 2.13.2",
+ "endi",
+ "futures-core",
+ "hex",
+ "libc",
+ "ordered-stream",
+ "serde",
+ "serde_repr",
+ "uds_windows",
+ "uuid",
+ "windows-sys 0.101.0",
+ "winnow 1.0.4",
+ "zbus_macros 6.9.0",
+ "zbus_utils",
+ "zcheapstr",
+ "zocket",
+ "zruntime",
 ]
 
 [[package]]
@@ -10747,6 +10823,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zbus_macros"
+version = "6.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+ "zbus_utils",
+]
+
+[[package]]
 name = "zbus_names"
 version = "4.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10755,6 +10843,19 @@ dependencies = [
  "serde",
  "winnow 0.7.15",
  "zvariant",
+]
+
+[[package]]
+name = "zbus_utils"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.9",
+ "winnow 1.0.4",
 ]
 
 [[package]]
@@ -10767,6 +10868,15 @@ dependencies = [
  "serde",
  "zbus_names",
  "zvariant",
+]
+
+[[package]]
+name = "zcheapstr"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -10881,6 +10991,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
+name = "zocket"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "zopfli"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10890,6 +11010,19 @@ dependencies = [
  "crc32fast",
  "log",
  "simd-adler32",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "libc",
+ "windows-sys 0.61.2",
+ "zocket",
 ]
 
 [[package]]

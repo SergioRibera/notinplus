@@ -501,7 +501,7 @@ rec {
           }
           {
             name = "zbus";
-            packageId = "zbus";
+            packageId = "zbus 5.13.2";
             usesDefaultFeatures = false;
             features = [ "async-io" ];
           }
@@ -1812,7 +1812,7 @@ rec {
           }
           {
             name = "zbus";
-            packageId = "zbus";
+            packageId = "zbus 5.13.2";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "async-io" ];
@@ -1842,7 +1842,7 @@ rec {
           }
           {
             name = "zbus";
-            packageId = "zbus";
+            packageId = "zbus 5.13.2";
             usesDefaultFeatures = false;
             features = [ "async-io" ];
           }
@@ -1872,7 +1872,7 @@ rec {
           }
           {
             name = "zbus";
-            packageId = "zbus";
+            packageId = "zbus 5.13.2";
             usesDefaultFeatures = false;
             features = [ "async-io" ];
           }
@@ -3418,7 +3418,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             optional = true;
             target = { target, features }: (target."windows" or false);
           }
@@ -9449,7 +9449,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             target = { target, features }: (target."windows" or false);
           }
           {
@@ -9555,7 +9555,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             target = { target, features }: (target."windows" or false);
           }
         ];
@@ -12957,9 +12957,14 @@ rec {
       };
       "istmo" = rec {
         crateName = "istmo";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "1cdixgy49kj1p4pr3sjks65swha95s3jqbpw8qgb40jqzimz5p32";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
           "istmo contributors"
@@ -12999,9 +13004,14 @@ rec {
       };
       "istmo-android" = rec {
         crateName = "istmo-android";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "00h052zjp9c2ikz5jdzv2fdsm26m31qa9wsvwwn5ylja14vlq9wq";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_android";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13055,12 +13065,109 @@ rec {
         };
         resolvedDefaultFeatures = [ "game-activity" ];
       };
+      "istmo-app-actions" = rec {
+        crateName = "istmo-app-actions";
+        version = "0.1.1-alpha.14";
+        edition = "2024";
+        links = "istmo_app_actions";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
+        libName = "istmo_app_actions";
+        authors = [
+          "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
+          "istmo contributors"
+        ];
+        dependencies = [
+          {
+            name = "flume";
+            packageId = "flume";
+            usesDefaultFeatures = false;
+            features = [ "async" "select" ];
+          }
+          {
+            name = "futures-lite";
+            packageId = "futures-lite";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "istmo-bus";
+            packageId = "istmo-bus";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "istmo-core";
+            packageId = "istmo-core";
+          }
+          {
+            name = "istmo-macros";
+            packageId = "istmo-macros";
+          }
+          {
+            name = "istmo-plugins";
+            packageId = "istmo-plugins";
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
+          }
+          {
+            name = "pollster";
+            packageId = "pollster";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.60.2";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Win32_Foundation" "Win32_System_Console" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus 6.9.0";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "default-rt" "proxy" "service" ];
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "istmo-build";
+            packageId = "istmo-build";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "istmo-build";
+            packageId = "istmo-build";
+          }
+        ];
+
+      };
       "istmo-build" = rec {
         crateName = "istmo-build";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         crateBin = [];
-        sha256 = "16n758pgpq8l92i5glf4g94w4pg0fmd4ivym3s7cgwjrh3pir42m";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_build";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13131,12 +13238,71 @@ rec {
         ];
 
       };
+      "istmo-bus" = rec {
+        crateName = "istmo-bus";
+        version = "0.1.1-alpha.14";
+        edition = "2024";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
+        libName = "istmo_bus";
+        authors = [
+          "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
+          "istmo contributors"
+        ];
+        dependencies = [
+          {
+            name = "flume";
+            packageId = "flume";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "async" "select" ];
+          }
+          {
+            name = "futures-lite";
+            packageId = "futures-lite";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "pollster";
+            packageId = "pollster";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "zbus";
+            packageId = "zbus 6.9.0";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "default-rt" "proxy" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "zbus";
+            packageId = "zbus 6.9.0";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "default-rt" "proxy" "p2p" ];
+          }
+        ];
+
+      };
       "istmo-camera" = rec {
         crateName = "istmo-camera";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_camera";
-        sha256 = "1z4kivq4xx6qpjchalsj9afd3xkqrcgk7z7l0ydkr1i4dy9i36cs";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_camera";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13202,9 +13368,14 @@ rec {
       };
       "istmo-core" = rec {
         crateName = "istmo-core";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "0qyf84h64s40slpnal1j86r7x3fyav1fhw8nh4fygqnz95wha0rk";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_core";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13261,10 +13432,15 @@ rec {
       };
       "istmo-data-store" = rec {
         crateName = "istmo-data-store";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_data_store";
-        sha256 = "1gwsgwsmvri0qn3qrs2a19sj4msxm9001r94i1jmyippknav6cm1";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_data_store";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13312,10 +13488,15 @@ rec {
       };
       "istmo-dnd" = rec {
         crateName = "istmo-dnd";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_dnd";
-        sha256 = "0n8svwi6jw9ip5lvcbl05c47193spq6gsib0x83kkh38fkin1f8n";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_dnd";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13334,6 +13515,11 @@ rec {
             packageId = "flume";
             usesDefaultFeatures = false;
             features = [ "async" "select" ];
+          }
+          {
+            name = "istmo-bus";
+            packageId = "istmo-bus";
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "istmo-core";
@@ -13397,10 +13583,10 @@ rec {
           }
           {
             name = "zbus";
-            packageId = "zbus";
+            packageId = "zbus 6.9.0";
             usesDefaultFeatures = false;
             target = { target, features }: ("linux" == target."os" or null);
-            features = [ "blocking-api" "async-io" ];
+            features = [ "default-rt" "proxy" ];
           }
         ];
         buildDependencies = [
@@ -13424,10 +13610,15 @@ rec {
       };
       "istmo-file-picker" = rec {
         crateName = "istmo-file-picker";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_file_picker";
-        sha256 = "1fv52lvka4k73krcsidgc5qjd5zvxp28dngc6fal82wi11646zqj";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_file_picker";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13457,6 +13648,12 @@ rec {
           }
         ];
         buildDependencies = [
+          {
+            name = "istmo-build";
+            packageId = "istmo-build";
+          }
+        ];
+        devDependencies = [
           {
             name = "istmo-build";
             packageId = "istmo-build";
@@ -13500,9 +13697,14 @@ rec {
       };
       "istmo-ios" = rec {
         crateName = "istmo-ios";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "048sdqsaki3kcdxiybzy9k3f1pwc58xsb5iv5hbnv4cs0sby3xri";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_ios";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13542,9 +13744,14 @@ rec {
       };
       "istmo-macros" = rec {
         crateName = "istmo-macros";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "19wj5bn9cd790aqwv48ahlgqkwwln8n325d8gx753g5678y5nr09";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         procMacro = true;
         libName = "istmo_macros";
         authors = [
@@ -13573,10 +13780,15 @@ rec {
       };
       "istmo-media" = rec {
         crateName = "istmo-media";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_media";
-        sha256 = "0bj2s9asy7qxbb7d0vbspd3g1drkipjh413p954hhqnaxd3b6kc3";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_media";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13608,10 +13820,15 @@ rec {
       };
       "istmo-opener" = rec {
         crateName = "istmo-opener";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_opener";
-        sha256 = "0cdlmd3lgkmjcc44xilim8bsf8g5jifxz1pb6zlk0nn28lz39bip";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_opener";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13619,10 +13836,21 @@ rec {
         ];
         dependencies = [
           {
+            name = "async-io";
+            packageId = "async-io";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "flume";
             packageId = "flume";
             usesDefaultFeatures = false;
             features = [ "async" "select" ];
+          }
+          {
+            name = "futures-lite";
+            packageId = "futures-lite";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "istmo-core";
@@ -13632,8 +13860,51 @@ rec {
             name = "istmo-macros";
             packageId = "istmo-macros";
           }
+          {
+            name = "raw-window-handle";
+            packageId = "raw-window-handle";
+            usesDefaultFeatures = false;
+            target = { target, features }: (!(("android" == target."os" or null) || ("ios" == target."os" or null)));
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "wayland-backend";
+            packageId = "wayland-backend";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "client_system" "dlopen" ];
+          }
+          {
+            name = "wayland-client";
+            packageId = "wayland-client";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "wayland-protocols";
+            packageId = "wayland-protocols";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "client" "staging" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus 6.9.0";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "default-rt" "proxy" ];
+          }
         ];
         buildDependencies = [
+          {
+            name = "istmo-build";
+            packageId = "istmo-build";
+          }
+        ];
+        devDependencies = [
           {
             name = "istmo-build";
             packageId = "istmo-build";
@@ -13643,10 +13914,15 @@ rec {
       };
       "istmo-pen" = rec {
         crateName = "istmo-pen";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_pen";
-        sha256 = "0zmzdp59dnllciklkkqpd0vza4vy1b4g0gf6k6dmyv3s2gsv0n23";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_pen";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13753,9 +14029,14 @@ rec {
       };
       "istmo-plugins" = rec {
         crateName = "istmo-plugins";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "1n0rrxhycidsy77kx61hlp5m70as8gchnw52pwagkhb4mi90lshh";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_plugins";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13772,6 +14053,11 @@ rec {
             packageId = "flume";
             usesDefaultFeatures = false;
             features = [ "async" "select" ];
+          }
+          {
+            name = "istmo-bus";
+            packageId = "istmo-bus";
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "istmo-core";
@@ -13801,6 +14087,13 @@ rec {
             packageId = "pollster";
           }
           {
+            name = "signal-hook";
+            packageId = "signal-hook";
+            usesDefaultFeatures = false;
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null));
+            features = [ "iterator" ];
+          }
+          {
             name = "tracing";
             packageId = "tracing";
             usesDefaultFeatures = false;
@@ -13817,14 +14110,14 @@ rec {
             packageId = "windows-sys 0.60.2";
             usesDefaultFeatures = false;
             target = { target, features }: ("windows" == target."os" or null);
-            features = [ "Wdk_System_SystemServices" "Win32_Devices_DeviceAndDriverInstallation" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authorization" "Win32_Storage_FileSystem" "Win32_System_IO" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Time" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" ];
+            features = [ "Wdk_System_SystemServices" "Win32_Devices_DeviceAndDriverInstallation" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authorization" "Win32_Storage_FileSystem" "Win32_System_Console" "Win32_System_IO" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Services" "Win32_System_Time" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" ];
           }
           {
             name = "zbus";
-            packageId = "zbus";
+            packageId = "zbus 6.9.0";
             usesDefaultFeatures = false;
             target = { target, features }: ("linux" == target."os" or null);
-            features = [ "blocking-api" "async-io" ];
+            features = [ "default-rt" "proxy" ];
           }
         ];
         buildDependencies = [
@@ -13853,9 +14146,14 @@ rec {
       };
       "istmo-plugins-schema" = rec {
         crateName = "istmo-plugins-schema";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "195bdmxr37gpmy6x473ggm2rqkv78krlh0727ki329vrqmkzxzks";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_plugins_schema";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13871,10 +14169,15 @@ rec {
       };
       "istmo-share" = rec {
         crateName = "istmo-share";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
         links = "istmo_share";
-        sha256 = "0v0x9917hhx5l68v80d71nf577gkiyzfmvm9xqlwh7l616d4w6b5";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_share";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -13980,9 +14283,14 @@ rec {
       };
       "istmo-window" = rec {
         crateName = "istmo-window";
-        version = "0.1.1-alpha.10";
+        version = "0.1.1-alpha.14";
         edition = "2024";
-        sha256 = "0nfh5k1xk02mwg712yc4wva4nm2wb8970br9jxn9anhyja8hw6ii";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/SergioRibera/istmo";
+          rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be";
+          sha256 = "0ahrnpnlmlix043cpqzn7h81fn8cib0xrzkg0na057m6f71qp32m";
+        };
         libName = "istmo_window";
         authors = [
           "Sergio Ribera <sergioalejandroriberacosta@gmail.com>"
@@ -14185,7 +14493,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             target = { target, features }: (target."windows" or false);
           }
         ];
@@ -14776,7 +15084,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             target = { target, features }: (target."windows" or false);
           }
         ];
@@ -16536,7 +16844,7 @@ rec {
           }
           {
             name = "zbus";
-            packageId = "zbus";
+            packageId = "zbus 5.13.2";
             usesDefaultFeatures = false;
             target = { target, features }: ("linux" == target."os" or null);
           }
@@ -17758,6 +18066,11 @@ rec {
             packageId = "istmo";
             usesDefaultFeatures = false;
             features = [ "game-activity" ];
+          }
+          {
+            name = "istmo-app-actions";
+            packageId = "istmo-app-actions";
+            target = { target, features }: (!(("android" == target."os" or null) || ("ios" == target."os" or null) || ("tvos" == target."os" or null) || ("watchos" == target."os" or null) || ("visionos" == target."os" or null)));
           }
           {
             name = "istmo-camera";
@@ -21869,7 +22182,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             target = { target, features }: (target."windows" or false);
           }
         ];
@@ -27078,6 +27391,35 @@ rec {
           "default" = [ "std" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "signal-hook" = rec {
+        crateName = "signal-hook";
+        version = "0.4.7";
+        edition = "2018";
+        sha256 = "01zvirvv8hqrp6d5ww0n33qwz5rc18f61s6gi1a1mcl9d09wwwp1";
+        libName = "signal_hook";
+        authors = [
+          "Michal 'vorner' Vaner <vorner@vorner.cz>"
+          "Thomas Himmelstoss <thimm@posteo.de>"
+        ];
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "signal-hook-registry";
+            packageId = "signal-hook-registry";
+          }
+        ];
+        features = {
+          "cc" = [ "dep:cc" ];
+          "default" = [ "channel" "iterator" ];
+          "extended-siginfo" = [ "channel" "iterator" "extended-siginfo-raw" ];
+          "extended-siginfo-raw" = [ "cc" ];
+          "iterator" = [ "channel" ];
+        };
+        resolvedDefaultFeatures = [ "channel" "iterator" ];
       };
       "signal-hook-registry" = rec {
         crateName = "signal-hook-registry";
@@ -35120,7 +35462,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
           }
           {
@@ -35154,7 +35496,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
           }
           {
@@ -35223,7 +35565,15 @@ rec {
         ];
 
       };
-      "windows-link" = rec {
+      "windows-link 0.101.0" = rec {
+        crateName = "windows-link";
+        version = "0.101.0";
+        edition = "2024";
+        sha256 = "1r5w8y4aj42j1ikqw3axgxsgmmgqx9irl1k55g3418jkmqm7prgl";
+        libName = "windows_link";
+
+      };
+      "windows-link 0.2.1" = rec {
         crateName = "windows-link";
         version = "0.2.1";
         edition = "2021";
@@ -35245,7 +35595,7 @@ rec {
           }
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
           }
         ];
@@ -35264,7 +35614,7 @@ rec {
         dependencies = [
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
           }
         ];
@@ -35282,7 +35632,7 @@ rec {
         dependencies = [
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
           }
         ];
@@ -35290,6 +35640,268 @@ rec {
           "default" = [ "std" ];
         };
         resolvedDefaultFeatures = [ "std" ];
+      };
+      "windows-sys 0.101.0" = rec {
+        crateName = "windows-sys";
+        version = "0.101.0";
+        edition = "2024";
+        sha256 = "0b01sbrijg62hhmnpxiv8c35n24k1n7pbxipfk4691j5bygxzlpf";
+        libName = "windows_sys";
+        dependencies = [
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.101.0";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "Wdk" = [ "Win32_Foundation" ];
+          "Wdk_Devices" = [ "Wdk" ];
+          "Wdk_Devices_Bluetooth" = [ "Wdk_Devices" ];
+          "Wdk_Devices_HumanInterfaceDevice" = [ "Wdk_Devices" ];
+          "Wdk_Foundation" = [ "Wdk" ];
+          "Wdk_Graphics" = [ "Wdk" ];
+          "Wdk_Graphics_Direct3D" = [ "Wdk_Graphics" ];
+          "Wdk_NetworkManagement" = [ "Wdk" ];
+          "Wdk_NetworkManagement_Ndis" = [ "Wdk_NetworkManagement" ];
+          "Wdk_NetworkManagement_WindowsFilteringPlatform" = [ "Wdk_NetworkManagement" ];
+          "Wdk_Storage" = [ "Wdk" ];
+          "Wdk_Storage_FileSystem" = [ "Wdk_Storage" ];
+          "Wdk_Storage_FileSystem_Minifilters" = [ "Wdk_Storage_FileSystem" ];
+          "Wdk_System" = [ "Wdk" ];
+          "Wdk_System_IO" = [ "Wdk_System" ];
+          "Wdk_System_Memory" = [ "Wdk_System" ];
+          "Wdk_System_OfflineRegistry" = [ "Wdk_System" ];
+          "Wdk_System_Registry" = [ "Wdk_System" ];
+          "Wdk_System_SystemInformation" = [ "Wdk_System" ];
+          "Wdk_System_SystemServices" = [ "Wdk_System" ];
+          "Wdk_System_Threading" = [ "Wdk_System" ];
+          "Win32" = [ "Win32_Foundation" ];
+          "Win32_Data" = [ "Win32" ];
+          "Win32_Data_HtmlHelp" = [ "Win32_Data" ];
+          "Win32_Data_RightsManagement" = [ "Win32_Data" ];
+          "Win32_Devices" = [ "Win32" ];
+          "Win32_Devices_AllJoyn" = [ "Win32_Devices" ];
+          "Win32_Devices_Beep" = [ "Win32_Devices" ];
+          "Win32_Devices_BiometricFramework" = [ "Win32_Devices" ];
+          "Win32_Devices_Bluetooth" = [ "Win32_Devices" ];
+          "Win32_Devices_Cdrom" = [ "Win32_Devices" ];
+          "Win32_Devices_Communication" = [ "Win32_Devices" ];
+          "Win32_Devices_DeviceAndDriverInstallation" = [ "Win32_Devices" ];
+          "Win32_Devices_DeviceQuery" = [ "Win32_Devices" ];
+          "Win32_Devices_Display" = [ "Win32_Devices" ];
+          "Win32_Devices_Dvd" = [ "Win32_Devices" ];
+          "Win32_Devices_Enumeration" = [ "Win32_Devices" ];
+          "Win32_Devices_Enumeration_Pnp" = [ "Win32_Devices_Enumeration" ];
+          "Win32_Devices_Fax" = [ "Win32_Devices" ];
+          "Win32_Devices_HumanInterfaceDevice" = [ "Win32_Devices" ];
+          "Win32_Devices_Nfc" = [ "Win32_Devices" ];
+          "Win32_Devices_Nfp" = [ "Win32_Devices" ];
+          "Win32_Devices_PortableDevices" = [ "Win32_Devices" ];
+          "Win32_Devices_Properties" = [ "Win32_Devices" ];
+          "Win32_Devices_Pwm" = [ "Win32_Devices" ];
+          "Win32_Devices_Sensors" = [ "Win32_Devices" ];
+          "Win32_Devices_SerialCommunication" = [ "Win32_Devices" ];
+          "Win32_Devices_Tapi" = [ "Win32_Devices" ];
+          "Win32_Devices_Usb" = [ "Win32_Devices" ];
+          "Win32_Devices_WebServicesOnDevices" = [ "Win32_Devices" ];
+          "Win32_Foundation" = [ "Win32" ];
+          "Win32_Gaming" = [ "Win32" ];
+          "Win32_Globalization" = [ "Win32" ];
+          "Win32_Graphics" = [ "Win32" ];
+          "Win32_Graphics_Dwm" = [ "Win32_Graphics" ];
+          "Win32_Graphics_Gdi" = [ "Win32_Graphics" ];
+          "Win32_Graphics_GdiPlus" = [ "Win32_Graphics" ];
+          "Win32_Graphics_Hlsl" = [ "Win32_Graphics" ];
+          "Win32_Graphics_OpenGL" = [ "Win32_Graphics" ];
+          "Win32_Graphics_Printing" = [ "Win32_Graphics" ];
+          "Win32_Graphics_Printing_PrintTicket" = [ "Win32_Graphics_Printing" ];
+          "Win32_Management" = [ "Win32" ];
+          "Win32_Management_MobileDeviceManagementRegistration" = [ "Win32_Management" ];
+          "Win32_Media" = [ "Win32" ];
+          "Win32_Media_Audio" = [ "Win32_Media" ];
+          "Win32_Media_DxMediaObjects" = [ "Win32_Media" ];
+          "Win32_Media_KernelStreaming" = [ "Win32_Media" ];
+          "Win32_Media_Multimedia" = [ "Win32_Media" ];
+          "Win32_Media_Streaming" = [ "Win32_Media" ];
+          "Win32_Media_WindowsMediaFormat" = [ "Win32_Media" ];
+          "Win32_NetworkManagement" = [ "Win32" ];
+          "Win32_NetworkManagement_Dhcp" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_Dns" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_InternetConnectionWizard" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_IpHelper" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_Multicast" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_Ndis" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_NetBios" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_NetManagement" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_NetShell" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_NetworkDiagnosticsFramework" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_P2P" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_QoS" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_Rras" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_Snmp" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_WNet" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_WebDav" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_WiFi" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_WindowsConnectionManager" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_WindowsFilteringPlatform" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_WindowsFirewall" = [ "Win32_NetworkManagement" ];
+          "Win32_NetworkManagement_WindowsNetworkVirtualization" = [ "Win32_NetworkManagement" ];
+          "Win32_Networking" = [ "Win32" ];
+          "Win32_Networking_ActiveDirectory" = [ "Win32_Networking" ];
+          "Win32_Networking_Clustering" = [ "Win32_Networking" ];
+          "Win32_Networking_HttpServer" = [ "Win32_Networking" ];
+          "Win32_Networking_Ldap" = [ "Win32_Networking" ];
+          "Win32_Networking_WebSocket" = [ "Win32_Networking" ];
+          "Win32_Networking_WinHttp" = [ "Win32_Networking" ];
+          "Win32_Networking_WinInet" = [ "Win32_Networking" ];
+          "Win32_Networking_WinSock" = [ "Win32_Networking" ];
+          "Win32_Networking_WindowsWebServices" = [ "Win32_Networking" ];
+          "Win32_Security" = [ "Win32" ];
+          "Win32_Security_AppLocker" = [ "Win32_Security" ];
+          "Win32_Security_Authentication" = [ "Win32_Security" ];
+          "Win32_Security_Authentication_Identity" = [ "Win32_Security_Authentication" ];
+          "Win32_Security_Authorization" = [ "Win32_Security" ];
+          "Win32_Security_Credentials" = [ "Win32_Security" ];
+          "Win32_Security_Cryptography" = [ "Win32_Security" ];
+          "Win32_Security_Cryptography_Catalog" = [ "Win32_Security_Cryptography" ];
+          "Win32_Security_Cryptography_Certificates" = [ "Win32_Security_Cryptography" ];
+          "Win32_Security_Cryptography_Sip" = [ "Win32_Security_Cryptography" ];
+          "Win32_Security_Cryptography_UI" = [ "Win32_Security_Cryptography" ];
+          "Win32_Security_DiagnosticDataQuery" = [ "Win32_Security" ];
+          "Win32_Security_DirectoryServices" = [ "Win32_Security" ];
+          "Win32_Security_EnterpriseData" = [ "Win32_Security" ];
+          "Win32_Security_ExtensibleAuthenticationProtocol" = [ "Win32_Security" ];
+          "Win32_Security_Isolation" = [ "Win32_Security" ];
+          "Win32_Security_LicenseProtection" = [ "Win32_Security" ];
+          "Win32_Security_NetworkAccessProtection" = [ "Win32_Security" ];
+          "Win32_Security_WinTrust" = [ "Win32_Security" ];
+          "Win32_Security_WinWlx" = [ "Win32_Security" ];
+          "Win32_Storage" = [ "Win32" ];
+          "Win32_Storage_Cabinets" = [ "Win32_Storage" ];
+          "Win32_Storage_CloudFilters" = [ "Win32_Storage" ];
+          "Win32_Storage_Compression" = [ "Win32_Storage" ];
+          "Win32_Storage_DistributedFileSystem" = [ "Win32_Storage" ];
+          "Win32_Storage_FileHistory" = [ "Win32_Storage" ];
+          "Win32_Storage_FileSystem" = [ "Win32_Storage" ];
+          "Win32_Storage_Imapi" = [ "Win32_Storage" ];
+          "Win32_Storage_IndexServer" = [ "Win32_Storage" ];
+          "Win32_Storage_InstallableFileSystems" = [ "Win32_Storage" ];
+          "Win32_Storage_IscsiDisc" = [ "Win32_Storage" ];
+          "Win32_Storage_Jet" = [ "Win32_Storage" ];
+          "Win32_Storage_Nvme" = [ "Win32_Storage" ];
+          "Win32_Storage_OfflineFiles" = [ "Win32_Storage" ];
+          "Win32_Storage_OperationRecorder" = [ "Win32_Storage" ];
+          "Win32_Storage_Packaging" = [ "Win32_Storage" ];
+          "Win32_Storage_Packaging_Appx" = [ "Win32_Storage_Packaging" ];
+          "Win32_Storage_ProjectedFileSystem" = [ "Win32_Storage" ];
+          "Win32_Storage_StructuredStorage" = [ "Win32_Storage" ];
+          "Win32_Storage_Vhd" = [ "Win32_Storage" ];
+          "Win32_Storage_Xps" = [ "Win32_Storage" ];
+          "Win32_System" = [ "Win32" ];
+          "Win32_System_AddressBook" = [ "Win32_System" ];
+          "Win32_System_Antimalware" = [ "Win32_System" ];
+          "Win32_System_ApplicationInstallationAndServicing" = [ "Win32_System" ];
+          "Win32_System_ApplicationVerifier" = [ "Win32_System" ];
+          "Win32_System_ClrHosting" = [ "Win32_System" ];
+          "Win32_System_Com" = [ "Win32_System" ];
+          "Win32_System_Com_Marshal" = [ "Win32_System_Com" ];
+          "Win32_System_Com_StructuredStorage" = [ "Win32_System_Com" ];
+          "Win32_System_Com_Urlmon" = [ "Win32_System_Com" ];
+          "Win32_System_ComponentServices" = [ "Win32_System" ];
+          "Win32_System_Console" = [ "Win32_System" ];
+          "Win32_System_CorrelationVector" = [ "Win32_System" ];
+          "Win32_System_DataExchange" = [ "Win32_System" ];
+          "Win32_System_DeploymentServices" = [ "Win32_System" ];
+          "Win32_System_DeveloperLicensing" = [ "Win32_System" ];
+          "Win32_System_Diagnostics" = [ "Win32_System" ];
+          "Win32_System_Diagnostics_Ceip" = [ "Win32_System_Diagnostics" ];
+          "Win32_System_Diagnostics_Debug" = [ "Win32_System_Diagnostics" ];
+          "Win32_System_Diagnostics_Debug_Extensions" = [ "Win32_System_Diagnostics_Debug" ];
+          "Win32_System_Diagnostics_Etw" = [ "Win32_System_Diagnostics" ];
+          "Win32_System_Diagnostics_ProcessSnapshotting" = [ "Win32_System_Diagnostics" ];
+          "Win32_System_Diagnostics_ToolHelp" = [ "Win32_System_Diagnostics" ];
+          "Win32_System_Diagnostics_TraceLogging" = [ "Win32_System_Diagnostics" ];
+          "Win32_System_DistributedTransactionCoordinator" = [ "Win32_System" ];
+          "Win32_System_Environment" = [ "Win32_System" ];
+          "Win32_System_ErrorReporting" = [ "Win32_System" ];
+          "Win32_System_EventCollector" = [ "Win32_System" ];
+          "Win32_System_EventLog" = [ "Win32_System" ];
+          "Win32_System_EventNotificationService" = [ "Win32_System" ];
+          "Win32_System_GroupPolicy" = [ "Win32_System" ];
+          "Win32_System_HostCompute" = [ "Win32_System" ];
+          "Win32_System_HostComputeNetwork" = [ "Win32_System" ];
+          "Win32_System_HostComputeSystem" = [ "Win32_System" ];
+          "Win32_System_Hypervisor" = [ "Win32_System" ];
+          "Win32_System_IO" = [ "Win32_System" ];
+          "Win32_System_Iis" = [ "Win32_System" ];
+          "Win32_System_Ioctl" = [ "Win32_System" ];
+          "Win32_System_JobObjects" = [ "Win32_System" ];
+          "Win32_System_Js" = [ "Win32_System" ];
+          "Win32_System_Kernel" = [ "Win32_System" ];
+          "Win32_System_LibraryLoader" = [ "Win32_System" ];
+          "Win32_System_Mailslots" = [ "Win32_System" ];
+          "Win32_System_Mapi" = [ "Win32_System" ];
+          "Win32_System_Memory" = [ "Win32_System" ];
+          "Win32_System_Memory_NonVolatile" = [ "Win32_System_Memory" ];
+          "Win32_System_MessageQueuing" = [ "Win32_System" ];
+          "Win32_System_MixedReality" = [ "Win32_System" ];
+          "Win32_System_Ole" = [ "Win32_System" ];
+          "Win32_System_PasswordManagement" = [ "Win32_System" ];
+          "Win32_System_Performance" = [ "Win32_System" ];
+          "Win32_System_Performance_HardwareCounterProfiling" = [ "Win32_System_Performance" ];
+          "Win32_System_Pipes" = [ "Win32_System" ];
+          "Win32_System_Power" = [ "Win32_System" ];
+          "Win32_System_ProcessStatus" = [ "Win32_System" ];
+          "Win32_System_Recovery" = [ "Win32_System" ];
+          "Win32_System_Registry" = [ "Win32_System" ];
+          "Win32_System_RemoteDesktop" = [ "Win32_System" ];
+          "Win32_System_RemoteManagement" = [ "Win32_System" ];
+          "Win32_System_RestartManager" = [ "Win32_System" ];
+          "Win32_System_Restore" = [ "Win32_System" ];
+          "Win32_System_Rpc" = [ "Win32_System" ];
+          "Win32_System_Search" = [ "Win32_System" ];
+          "Win32_System_Search_Common" = [ "Win32_System_Search" ];
+          "Win32_System_SecurityCenter" = [ "Win32_System" ];
+          "Win32_System_Services" = [ "Win32_System" ];
+          "Win32_System_SetupAndMigration" = [ "Win32_System" ];
+          "Win32_System_Shutdown" = [ "Win32_System" ];
+          "Win32_System_StationsAndDesktops" = [ "Win32_System" ];
+          "Win32_System_SubsystemForLinux" = [ "Win32_System" ];
+          "Win32_System_SystemInformation" = [ "Win32_System" ];
+          "Win32_System_SystemServices" = [ "Win32_System" ];
+          "Win32_System_Threading" = [ "Win32_System" ];
+          "Win32_System_Time" = [ "Win32_System" ];
+          "Win32_System_TpmBaseServices" = [ "Win32_System" ];
+          "Win32_System_UserAccessLogging" = [ "Win32_System" ];
+          "Win32_System_Variant" = [ "Win32_System" ];
+          "Win32_System_VirtualDosMachines" = [ "Win32_System" ];
+          "Win32_System_WindowsProgramming" = [ "Win32_System" ];
+          "Win32_System_Wmi" = [ "Win32_System" ];
+          "Win32_UI" = [ "Win32" ];
+          "Win32_UI_Accessibility" = [ "Win32_UI" ];
+          "Win32_UI_ColorSystem" = [ "Win32_UI" ];
+          "Win32_UI_Controls" = [ "Win32_UI" ];
+          "Win32_UI_Controls_Dialogs" = [ "Win32_UI_Controls" ];
+          "Win32_UI_HiDpi" = [ "Win32_UI" ];
+          "Win32_UI_Input" = [ "Win32_UI" ];
+          "Win32_UI_Input_Ime" = [ "Win32_UI_Input" ];
+          "Win32_UI_Input_KeyboardAndMouse" = [ "Win32_UI_Input" ];
+          "Win32_UI_Input_Pointer" = [ "Win32_UI_Input" ];
+          "Win32_UI_Input_Touch" = [ "Win32_UI_Input" ];
+          "Win32_UI_Input_XboxController" = [ "Win32_UI_Input" ];
+          "Win32_UI_InteractionContext" = [ "Win32_UI" ];
+          "Win32_UI_Magnification" = [ "Win32_UI" ];
+          "Win32_UI_Shell" = [ "Win32_UI" ];
+          "Win32_UI_Shell_Common" = [ "Win32_UI_Shell" ];
+          "Win32_UI_Shell_PropertiesSystem" = [ "Win32_UI_Shell" ];
+          "Win32_UI_TabletPC" = [ "Win32_UI" ];
+          "Win32_UI_TextServices" = [ "Win32_UI" ];
+          "Win32_UI_WindowsAndMessaging" = [ "Win32_UI" ];
+          "Win32_Web" = [ "Win32" ];
+          "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
+        };
+        resolvedDefaultFeatures = [ "Win32" "Win32_Foundation" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authorization" "Win32_System" "Win32_System_IO" "Win32_System_Memory" "Win32_System_Threading" "Win32_System_WindowsProgramming" "default" ];
       };
       "windows-sys 0.45.0" = rec {
         crateName = "windows-sys";
@@ -36642,7 +37254,7 @@ rec {
           "Win32_Web" = [ "Win32" ];
           "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
         };
-        resolvedDefaultFeatures = [ "Wdk" "Wdk_System" "Wdk_System_SystemServices" "Win32" "Win32_Devices" "Win32_Devices_DeviceAndDriverInstallation" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authorization" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_IO" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "default" ];
+        resolvedDefaultFeatures = [ "Wdk" "Wdk_System" "Wdk_System_SystemServices" "Win32" "Win32_Devices" "Win32_Devices_DeviceAndDriverInstallation" "Win32_Devices_Properties" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authorization" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Console" "Win32_System_IO" "Win32_System_Pipes" "Win32_System_Power" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Services" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "default" ];
       };
       "windows-sys 0.61.2" = rec {
         crateName = "windows-sys";
@@ -36653,7 +37265,7 @@ rec {
         dependencies = [
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
           }
         ];
@@ -37089,7 +37701,7 @@ rec {
         dependencies = [
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
             target = { target, features }: (target."windows_raw_dylib" or false);
           }
@@ -37145,7 +37757,7 @@ rec {
         dependencies = [
           {
             name = "windows-link";
-            packageId = "windows-link";
+            packageId = "windows-link 0.2.1";
             usesDefaultFeatures = false;
           }
         ];
@@ -38338,7 +38950,7 @@ rec {
         ];
 
       };
-      "zbus" = rec {
+      "zbus 5.13.2" = rec {
         crateName = "zbus";
         version = "5.13.2";
         edition = "2024";
@@ -38465,7 +39077,7 @@ rec {
           }
           {
             name = "zbus_macros";
-            packageId = "zbus_macros";
+            packageId = "zbus_macros 5.13.2";
           }
           {
             name = "zbus_names";
@@ -38500,7 +39112,157 @@ rec {
           "uuid" = [ "zvariant/uuid" ];
           "vsock" = [ "dep:vsock" "dep:async-io" ];
         };
-        resolvedDefaultFeatures = [ "async-executor" "async-fs" "async-io" "async-lock" "async-process" "async-task" "blocking" "blocking-api" ];
+        resolvedDefaultFeatures = [ "async-executor" "async-fs" "async-io" "async-lock" "async-process" "async-task" "blocking" ];
+      };
+      "zbus 6.9.0" = rec {
+        crateName = "zbus";
+        version = "6.9.0";
+        edition = "2024";
+        sha256 = "0hiih3q63dmr0i11acqgj40c7w3hihs6pxfk47z2as1j3hpwgbg4";
+        authors = [
+          "Zeeshan Ali Khan <zeenix@z-gala.xyz>"
+        ];
+        dependencies = [
+          {
+            name = "async-trait";
+            packageId = "async-trait";
+            optional = true;
+          }
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+            optional = true;
+          }
+          {
+            name = "endi";
+            packageId = "endi";
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+            optional = true;
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+            optional = true;
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            optional = true;
+            usesDefaultFeatures = false;
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "ordered-stream";
+            packageId = "ordered-stream";
+            optional = true;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_repr";
+            packageId = "serde_repr";
+            optional = true;
+          }
+          {
+            name = "uds_windows";
+            packageId = "uds_windows";
+            optional = true;
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            optional = true;
+            features = [ "serde" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.101.0";
+            optional = true;
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Security_Authorization" "Win32_System_Memory" "Win32_System_WindowsProgramming" "Win32_Networking" "Win32_Networking_WinSock" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_System_IO" "Win32_System_Threading" ];
+          }
+          {
+            name = "winnow";
+            packageId = "winnow 1.0.4";
+          }
+          {
+            name = "zbus_macros";
+            packageId = "zbus_macros 6.9.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zbus_utils";
+            packageId = "zbus_utils";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zcheapstr";
+            packageId = "zcheapstr";
+            features = [ "serde" ];
+          }
+          {
+            name = "zocket";
+            packageId = "zocket";
+            optional = true;
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "zruntime";
+            packageId = "zruntime";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_repr";
+            packageId = "serde_repr";
+          }
+        ];
+        features = {
+          "arrayvec" = [ "dep:arrayvec" ];
+          "bus-impl" = [ "p2p" ];
+          "camino" = [ "dep:camino" ];
+          "chrono" = [ "dep:chrono" ];
+          "comms" = [ "core" "dep:futures-core" "dep:ordered-stream" "dep:zruntime" "zruntime/broadcast" "zruntime/lock" "zruntime/unblock" "dep:async-trait" "dep:libc" "dep:zocket" "dep:windows-sys" "dep:uds_windows" ];
+          "core" = [ "dep:bitflags" "zbus_macros/comms" "dep:serde_repr" "dep:uuid" "dep:windows-sys" "dep:hex" ];
+          "core-p2p" = [ "core" "uuid?/v4" "dep:zocket" ];
+          "default" = [ "default-rt" "proxy" "service" "object-manager" "tracing" ];
+          "default-rt" = [ "comms" "zruntime/runtime" "zruntime/helper" "zruntime/tcp" "zruntime/unix" "zruntime/process" ];
+          "handover" = [ "service" "dep:zoter" ];
+          "heapless" = [ "dep:heapless" ];
+          "ibus" = [ "comms" "tokio?/process" ];
+          "jiff" = [ "dep:jiff" ];
+          "object-manager" = [ "service" ];
+          "p2p" = [ "comms" "core-p2p" ];
+          "proxy" = [ "comms" "zbus_macros/proxy" ];
+          "serde_bytes" = [ "dep:serde_bytes" ];
+          "service" = [ "comms" "zbus_macros/service" ];
+          "time" = [ "dep:time" ];
+          "tokio" = [ "comms" "dep:tokio" ];
+          "tokio-multithread" = [ "tokio" "tokio/rt-multi-thread" ];
+          "tracing" = [ "dep:tracing" "tokio?/tracing" "zruntime?/tracing" "zoter?/tracing" ];
+          "unixexec" = [ "comms" "tokio?/process" ];
+          "url" = [ "dep:url" ];
+          "uuid" = [ "dep:uuid" ];
+        };
+        resolvedDefaultFeatures = [ "comms" "core" "default-rt" "proxy" "service" ];
       };
       "zbus-lockstep" = rec {
         crateName = "zbus-lockstep";
@@ -38562,7 +39324,7 @@ rec {
         ];
 
       };
-      "zbus_macros" = rec {
+      "zbus_macros 5.13.2" = rec {
         crateName = "zbus_macros";
         version = "5.13.2";
         edition = "2024";
@@ -38606,7 +39368,44 @@ rec {
         features = {
           "gvariant" = [ "zvariant/gvariant" "zvariant_utils/gvariant" ];
         };
-        resolvedDefaultFeatures = [ "blocking-api" "default" ];
+        resolvedDefaultFeatures = [ "default" ];
+      };
+      "zbus_macros 6.9.0" = rec {
+        crateName = "zbus_macros";
+        version = "6.9.0";
+        edition = "2024";
+        sha256 = "0xg3crriqbi0f798aa27h1ks4c652p0js4sc732ckl82a13xk890";
+        procMacro = true;
+        authors = [
+          "Marc-André Lureau <marcandre.lureau@redhat.com>"
+          "Zeeshan Ali Khan <zeenix@z-gala.xyz>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 3.0.9";
+            features = [ "extra-traits" "full" "extra-traits" "full" ];
+          }
+          {
+            name = "zbus_utils";
+            packageId = "zbus_utils";
+          }
+        ];
+        features = {
+          "comms" = [ "syn/fold" ];
+          "default" = [ "comms" "proxy" "service" ];
+          "proxy" = [ "comms" ];
+          "service" = [ "comms" ];
+        };
+        resolvedDefaultFeatures = [ "comms" "proxy" "service" ];
       };
       "zbus_names" = rec {
         crateName = "zbus_names";
@@ -38633,6 +39432,48 @@ rec {
           }
         ];
 
+      };
+      "zbus_utils" = rec {
+        crateName = "zbus_utils";
+        version = "6.2.0";
+        edition = "2024";
+        sha256 = "1ikgv1jkjgkx03h7nbznrvxb87n9m85hvgsxd7k3m7asg1s0f63v";
+        authors = [
+          "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+          "turbocooler <turbocooler@cocaine.ninja>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+            optional = true;
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+            optional = true;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "syn";
+            packageId = "syn 3.0.9";
+            optional = true;
+            features = [ "extra-traits" "full" ];
+          }
+          {
+            name = "winnow";
+            packageId = "winnow 1.0.4";
+          }
+        ];
+        features = {
+          "codegen" = [ "dep:proc-macro2" "dep:syn" "dep:quote" ];
+          "default" = [ "codegen" ];
+        };
+        resolvedDefaultFeatures = [ "codegen" "default" ];
       };
       "zbus_xml" = rec {
         crateName = "zbus_xml";
@@ -38663,6 +39504,28 @@ rec {
           }
         ];
 
+      };
+      "zcheapstr" = rec {
+        crateName = "zcheapstr";
+        version = "1.4.0";
+        edition = "2024";
+        sha256 = "01q9pmgvra3m4l4cawnlzc3431qvyrn6xf4p64y80pdpciqlx8rd";
+        authors = [
+          "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+        ];
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
+          }
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+        };
+        resolvedDefaultFeatures = [ "default" "serde" ];
       };
       "zerocopy" = rec {
         crateName = "zerocopy";
@@ -39051,6 +39914,29 @@ rec {
           "no-panic" = [ "dep:no-panic" ];
         };
       };
+      "zocket" = rec {
+        crateName = "zocket";
+        version = "0.2.2";
+        edition = "2024";
+        sha256 = "0v76djx6hjs9iidy5mzafbph0p56cgn6l476npxj7109m4jkby8p";
+        authors = [
+          "Zeeshan Ali Khan <zeenix@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: ((target."unix" or false) || (("wasi" == target."os" or null) && (!("p1" == target."env" or null))));
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Networking_WinSock" ];
+          }
+        ];
+
+      };
       "zopfli" = rec {
         crateName = "zopfli";
         version = "0.8.3";
@@ -39088,6 +39974,64 @@ rec {
           "zlib" = [ "dep:simd-adler32" ];
         };
         resolvedDefaultFeatures = [ "default" "gzip" "std" "zlib" ];
+      };
+      "zruntime" = rec {
+        crateName = "zruntime";
+        version = "0.2.5";
+        edition = "2024";
+        sha256 = "08zb934fpy3vyhk80rmi79jm2cvl2mr5d6l39dgjknz1v1yndh28";
+        authors = [
+          "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+        ];
+        dependencies = [
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-io";
+            packageId = "futures-io";
+            optional = true;
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            optional = true;
+            target = { target, features }: ((target."unix" or false) || ("wasi" == target."os" or null));
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            optional = true;
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Networking_WinSock" ];
+          }
+          {
+            name = "zocket";
+            packageId = "zocket";
+            optional = true;
+            target = { target, features }: (!(("wasi" == target."os" or null) && ("p1" == target."env" or null)));
+          }
+        ];
+        features = {
+          "broadcast" = [ "event" "dep:futures-core" ];
+          "default" = [ "runtime" "event" "tracing" ];
+          "fs" = [ "dep:futures-io" "dep:futures-core" ];
+          "helper" = [ "runtime" ];
+          "lock" = [ "event" ];
+          "mpmc" = [ "event" "dep:futures-core" ];
+          "process" = [ "runtime" "unblock" "windows-sys?/Win32_Foundation" "windows-sys?/Win32_System_Threading" ];
+          "runtime" = [ "dep:libc" "dep:windows-sys" "dep:futures-core" "dep:futures-io" ];
+          "signal" = [ "runtime" "dep:errno" "windows-sys?/Win32_Foundation" "windows-sys?/Win32_System_Console" ];
+          "tcp" = [ "runtime" "dep:zocket" ];
+          "tracing" = [ "dep:tracing" ];
+          "udp" = [ "runtime" ];
+          "unblock" = [ "dep:futures-io" "dep:futures-core" ];
+          "unix" = [ "runtime" "dep:zocket" ];
+        };
+        resolvedDefaultFeatures = [ "broadcast" "event" "helper" "lock" "process" "runtime" "tcp" "unblock" "unix" ];
       };
       "zstd" = rec {
         crateName = "zstd";
