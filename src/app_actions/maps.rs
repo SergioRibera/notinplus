@@ -590,20 +590,29 @@ pub(super) async fn add_marks(shelf: &Shelf<'_>, input: &AddMarks) -> Result<(),
     let item = collection(shelf, &input.collection, Access::Change).await?;
     let document = shelf.document(&input.document, Access::Read).await?;
     content::index_blocking(document.id);
-    let there: HashMap<String, pick::Place> = marks_of(document)
+    let there: HashMap<String, (pick::Place, Mark<Vec<u8>>)> = marks_of(document)
         .into_iter()
-        .map(|(place, _)| (place.source.to_url(), place))
+        .map(|(place, mark)| (place.source.to_url(), (place, mark)))
         .collect();
-    // Each keeps the place it was given.
-    let pieces = (crate::format::now()..)
-        .zip(&input.marks)
-        .map(|(added_at, mark)| {
-            let place = there.get(mark).ok_or_else(|| {
-                ActionError::NotFound(format!("the document has no mark “{mark}”"))
-            })?;
+    // A collection shows its newest pieces first, so the first mark is the
+    // newest of them.
+    let now = crate::format::now();
+    let pieces = (now..)
+        .zip(input.marks.iter().rev())
+        .map(|(added_at, id)| {
+            let (place, mark) = there
+                .get(id)
+                .ok_or_else(|| ActionError::NotFound(format!("the document has no mark “{id}”")))?;
+            let saved = live::capture(&place.source, place.text.as_deref(), Some(shelf.data()));
+            let note = if note.is_empty() {
+                let told = live::capture(&place.source, None, Some(shelf.data()));
+                own_note(mark, &told.text)
+            } else {
+                note
+            };
             Ok(Piece {
                 id: PieceId::fresh(),
-                saved: live::capture(&place.source, place.text.as_deref(), Some(shelf.data())),
+                saved,
                 source: place.source.clone(),
                 topic: None,
                 color: place.color,
@@ -614,13 +623,30 @@ pub(super) async fn add_marks(shelf: &Shelf<'_>, input: &AddMarks) -> Result<(),
         .collect::<Result<Vec<_>, ActionError>>()?;
     changing(shelf, item, || {
         collections::edit(item.id, |held| {
-            let topic = topic.map(|name| held.topic_named(name, crate::format::now()));
+            let topic = topic.map(|name| held.topic_named(name, now));
             for piece in pieces {
-                held.keep(Piece { topic, ..piece });
+                keep_noted(held, Piece { topic, ..piece });
             }
         })
     })?;
     Ok(())
+}
+
+/// What the person wrote about `mark`, which is on `text`: some documents
+/// have nothing to say about a mark but the text it is on.
+fn own_note<'m>(mark: &'m Mark<Vec<u8>>, text: &str) -> &'m str {
+    let note = mark.snippet.trim();
+    let words = |text: &str| live::plain(text).split_whitespace().collect::<String>();
+    if words(note) == words(text) { "" } else { note }
+}
+
+/// Keep `piece`; one that was there without a note gets its note.
+fn keep_noted(held: &mut Collection, piece: Piece) {
+    let note = piece.note.clone();
+    let id = held.keep(piece);
+    if let Some(piece) = held.piece_mut(id).filter(|piece| piece.note.is_empty()) {
+        piece.note = note;
+    }
 }
 
 fn parse(what: &str, id: &str) -> Result<[u8; 16], ActionError> {
@@ -836,6 +862,40 @@ mod tests {
             assert_eq!(SourceRef::from_link(url), place.source);
             assert_eq!(live::document_of(&place.source), Some(bible.id));
             assert_eq!(mark.color, Some([0x11, 0x22, 0x33]));
+        }
+    }
+
+    #[test]
+    fn a_piece_gets_the_note_of_its_mark_unless_it_has_one() {
+        let mark = Mark {
+            anchor: vec![1],
+            title: "Juan 3:3".into(),
+            snippet: " nacer *de nuevo* ".into(),
+            color: None,
+            updated_at: 1,
+        };
+        assert_eq!(own_note(&mark, "De cierto te digo"), "nacer *de nuevo*");
+        assert_eq!(own_note(&mark, "nacer de\nnuevo"), "");
+
+        let piece = |note: &str| Piece {
+            id: PieceId::fresh(),
+            source: SourceRef::Plugin {
+                plugin_id: notin_bible::kind::KIND.into(),
+                item: [7; 16],
+                anchor: vec![1],
+                selection: None,
+            },
+            topic: None,
+            saved: crate::collections::Saved::default(),
+            color: None,
+            note: note.into(),
+            added_at: 1,
+        };
+        let mut held = Collection::default();
+        for (note, kept) in [("", ""), ("suya", "suya"), ("otra", "suya")] {
+            keep_noted(&mut held, piece(note));
+            assert_eq!(held.pieces.len(), 1);
+            assert_eq!(held.pieces[0].note, kept);
         }
     }
 
