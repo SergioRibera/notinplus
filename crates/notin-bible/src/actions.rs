@@ -60,7 +60,7 @@ impl BibleActions {
         })?;
         self.0
             .passage_quote(&[anchor])
-            .map(|quote| format!("{}\n\n({})", quote.body, quote.source))
+            .map(|quote| format!("{}\n\n{}", quote.body, quote.source))
             .ok_or_else(|| ActionFailure::NotFound(format!("“{reference}” has no text")))
     }
 
