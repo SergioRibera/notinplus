@@ -171,7 +171,7 @@ impl BibleKind {
 
     /// Text of every verse `anchor` covers, `(verse, text)` in order.
     #[cfg_attr(feature = "sismo", sismo::function("bible::kind_verses"))]
-    fn verses(&self, anchor: &BibleAnchor) -> Vec<(u16, String)> {
+    pub(crate) fn verses(&self, anchor: &BibleAnchor) -> Vec<(u16, String)> {
         (anchor.start_chapter..=anchor.end_chapter)
             .filter_map(|chapter| {
                 let row = self
@@ -212,7 +212,7 @@ impl BibleKind {
 
     /// The verses `anchors` cover and where they come from.
     #[cfg_attr(feature = "sismo", sismo::function("bible::kind_passage_quote"))]
-    fn passage_quote(&self, anchors: &[BibleAnchor]) -> Option<Quote> {
+    pub(crate) fn passage_quote(&self, anchors: &[BibleAnchor]) -> Option<Quote> {
         let first = anchors.first()?;
         let verses: Vec<(u16, String)> = anchors.iter().flat_map(|a| self.verses(a)).collect();
         let numbered = verses.len() > 1;

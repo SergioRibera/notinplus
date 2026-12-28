@@ -63,6 +63,8 @@ impl Plugin for BiblePlugin {
     #[cfg_attr(feature = "sismo", sismo::function("bible::plugin_install"))]
     fn install(&self, host: &Host) {
         crate::announce::start(Arc::clone(host), &self.kind);
+        let actions = crate::actions::BibleActions(Arc::clone(&self.kind));
+        host.offer_actions(crate::kind::KIND, Arc::new(actions));
     }
 
     #[cfg_attr(feature = "sismo", sismo::function("bible::plugin_fonts"))]

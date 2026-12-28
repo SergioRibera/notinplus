@@ -14,3 +14,5 @@ config-cross-refs-level-medium = Equilibradas
 config-cross-refs-level-large = Completas
 config-originals = Idiomas originales
 config-originals-help = Hebreo y griego palabra por palabra. Descarga 13 MB.
+plugin-action-read = Leer un pasaje de la Biblia
+plugin-action-search = Buscar en la Biblia

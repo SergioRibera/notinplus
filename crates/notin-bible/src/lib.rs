@@ -7,6 +7,7 @@
 
 notin_i18n::catalog!();
 
+pub mod actions;
 pub mod anchor;
 #[cfg(feature = "importer")]
 pub mod announce;

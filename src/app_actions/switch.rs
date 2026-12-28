@@ -33,7 +33,7 @@ impl Switches {
     /// Keeps them and lets whoever lists the actions know.
     pub(crate) fn apply(self) -> io::Result<()> {
         self.save()?;
-        super::start::switched();
+        super::start::refresh();
         Ok(())
     }
 

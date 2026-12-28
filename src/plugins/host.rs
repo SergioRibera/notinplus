@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 use notin_i18n::tr;
+use notin_plugin::actions::PluginActions;
 use notin_plugin::bookmark::SourceRef;
 use notin_plugin::doc::DocId;
 use notin_plugin::face::{PaneKey, RawStore};
@@ -46,6 +47,9 @@ type FindTarget = (DocId, Option<PaneKey>, flume::Sender<FindRequest>);
 /// A document on screen that may show the find bar, and what opens it.
 type FindBarHost = (DocId, Option<PaneKey>, flume::Sender<()>);
 
+/// The id of a plugin and its actions for other programs.
+pub(crate) type OfferedBy = (String, Arc<dyn PluginActions>);
+
 /// The shell's [`HostServices`].
 pub struct ShellHost {
     events: flume::Sender<HostEvent>,
@@ -59,6 +63,8 @@ pub struct ShellHost {
     /// Faces that can be searched ([`HostServices::finds`]).
     find_targets: Mutex<Vec<FindTarget>>,
     find_bars: Mutex<Vec<FindBarHost>>,
+    /// What plugins let other programs do, by plugin id.
+    actions: Mutex<Vec<OfferedBy>>,
 }
 
 impl std::fmt::Debug for ShellHost {
@@ -82,6 +88,7 @@ fn shell_host() -> &'static Arc<ShellHost> {
             drop_targets: Mutex::default(),
             find_targets: Mutex::default(),
             find_bars: Mutex::default(),
+            actions: Mutex::default(),
         })
     })
 }
@@ -168,6 +175,16 @@ pub(crate) fn takes_drops(doc: DocId) -> bool {
     targets.iter().any(|(target, _, _)| *target == doc)
 }
 
+/// What plugins let other programs do, those turned off too.
+#[must_use]
+pub(crate) fn offered_actions() -> Vec<OfferedBy> {
+    shell_host()
+        .actions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
 /// Hand `dropped` to the first face of `doc` that takes drops. `false`
 /// when none does any more.
 pub(crate) fn deliver_drop(doc: DocId, dropped: &Dropped) -> bool {
@@ -212,6 +229,13 @@ pub(crate) fn find_openings(doc: DocId, pane: Option<PaneKey>) -> flume::Receive
 }
 
 impl HostServices for ShellHost {
+    #[sismo::function("plugins::host_offer_actions")]
+    fn offer_actions(&self, plugin: &str, actions: Arc<dyn PluginActions>) {
+        let mut offered = self.actions.lock().unwrap_or_else(PoisonError::into_inner);
+        offered.retain(|(id, _)| id != plugin);
+        offered.push((plugin.to_owned(), actions));
+    }
+
     #[sismo::function("plugins::host_toast")]
     fn toast(&self, toast: HostToast) {
         self.send(HostEvent::Toast(toast));

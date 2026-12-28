@@ -48,6 +48,7 @@ macro_rules! traced {
     };
 }
 
+pub mod actions;
 pub mod bookmark;
 pub mod catalog;
 pub mod config;
@@ -76,6 +77,10 @@ pub use notin_i18n::tr;
 
 notin_i18n::catalog!();
 
+pub use actions::{
+    ActionFailure, ActionField, ActionValues, DocumentAccess, FieldType, FieldValue, OfferedAction,
+    OfferedEffect, PluginActions,
+};
 pub use bookmark::{Bookmark, Rgba, SourceRef, StrokeAnchor, TimestampMs, WorldPoint};
 pub use catalog::{CatalogEntry, CatalogError, PluginCatalog};
 pub use config::{

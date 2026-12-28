@@ -39,6 +39,7 @@ fn actions(asker: Option<impl Asker>) -> Result<AppActions, ManifestError> {
         istmo_app_actions::manifest!(),
         NoteActionsSet(Library),
     )
+    .with_dynamic(super::plugins::Plugins)
     .with_grants(grants_file())
     .enabled(|| !CLOSING.load(Ordering::Acquire) && Switches::load().enabled)
     .open_command_line(|| Switches::load().command_line_is_open);
@@ -82,8 +83,8 @@ pub fn serve() -> Serving {
     Serving(())
 }
 
-/// Tells who lists the actions that the person turned them on or off.
-pub(super) fn switched() {
+/// Tells who lists the actions that they changed, or were turned on or off.
+pub(crate) fn refresh() {
     if let Some(serving) = &*serving()
         && let Err(err) = serving.refresh()
     {

@@ -15,6 +15,7 @@ mod documents;
 mod note;
 mod organize;
 mod pages;
+mod plugins;
 mod search;
 mod start;
 mod switch;
@@ -25,8 +26,8 @@ use notin_plugin::UserMessage;
 
 use self::access::Shelf;
 pub(crate) use self::before::{all as edited_by_apps, forget};
-pub(crate) use self::start::forget_permissions;
 pub use self::start::{Serving, command, serve, serve_without_window};
+pub(crate) use self::start::{forget_permissions, refresh};
 pub(crate) use self::switch::Switches;
 
 /// What to look for.

@@ -24,6 +24,8 @@ android_package = "dev.istmo.runtime"
 [app.actions]
 trait  = "NoteActions"
 source = "src/app_actions.rs"
+# Those of plugins are known only while the app runs.
+dynamic = true
 
 # Launcher icon: the iOS app icon and the legacy Android mipmaps come from
 # `image`; Android 8+ uses the adaptive layers (paper + margin rule behind,

@@ -14,3 +14,5 @@ config-cross-refs-level-medium = Balanced
 config-cross-refs-level-large = Complete
 config-originals = Original languages
 config-originals-help = Hebrew and Greek word by word. Downloads 13 MB.
+plugin-action-read = Read a passage of the Bible
+plugin-action-search = Search the Bible

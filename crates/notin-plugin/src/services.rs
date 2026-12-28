@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use crate::actions::PluginActions;
 use crate::bookmark::SourceRef;
 use crate::doc::DocId;
 use crate::face::{PaneKey, RawStore};
@@ -270,6 +271,13 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     /// with a button of its own for it.
     fn open_find(&self, doc: DocId, pane: Option<PaneKey>) {
         let _ = (doc, pane);
+    }
+
+    /// Let other programs that the person allowed run `actions` of the
+    /// plugin with id `plugin`, while it is on. Call it once, from
+    /// [`Plugin::install`](crate::plugin::Plugin::install).
+    fn offer_actions(&self, plugin: &str, actions: Arc<dyn PluginActions>) {
+        let _ = (plugin, actions);
     }
 }
 

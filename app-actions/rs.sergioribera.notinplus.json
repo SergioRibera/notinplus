@@ -677,5 +677,6 @@
       "title[es]": "Mover un documento a la papelera"
     }
   ],
+  "dynamic": true,
   "version": 0
 }
