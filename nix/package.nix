@@ -18,6 +18,7 @@ let
       ../Cargo.lock
       ../build.rs
       ../istmo.toml
+      ../app-actions
       ../assets
       ../locales
       ../crates

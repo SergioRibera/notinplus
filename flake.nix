@@ -55,6 +55,8 @@
         targets = import ./nix/targets.nix;
         bundler = pkgs.nixBundleApp;
 
+        bundleId = "rs.sergioribera.notinplus";
+
         info = {
           name = pname;
           displayName = "NotIn Plus";
@@ -65,7 +67,7 @@
           description = "Crossplatform Note App";
           summary = "Crossplatform note-taking app with handwriting and PDF annotation";
           homepage = "https://github.com/SergioRibera/notinplus";
-          bundleId = "rs.sergioribera.notinplus";
+          inherit bundleId;
           macos.minimumSystemVersion = "11.0";
           # Pinned so every future MSI upgrades the previous install.
           windows.upgradeCode = "19BFE419-C3D3-4DB6-BE04-BD4324279A4A";
@@ -90,15 +92,26 @@
               name = "NotIn Plus";
               # Named after the bundle id: Wayland matches the window's app id
               # against it, and flatpak requires it.
-              fileName = "rs.sergioribera.notinplus";
+              fileName = bundleId;
               # `%U`: links arrive as URLs, local files as paths or `file:` URLs.
               exec = "/opt/${pname}/bin/${pname} %U";
               categories = [
                 "Office"
                 "Utility"
               ];
+              # Other programs may run what the manifest below lists.
+              extra.Implements = [ "io.github.app_actions.Provider1" ];
             }
           ];
+          extraFiles = {
+            "/usr/share/app-actions/${bundleId}.json" = ./app-actions/${bundleId}.json;
+            # Starts the app without a window when one of its actions runs.
+            "/usr/share/dbus-1/services/${bundleId}.service" = ''
+              [D-BUS Service]
+              Name=${bundleId}
+              Exec=/opt/${pname}/bin/${pname} --actions
+            '';
+          };
           flatpak = {
             runtimeVersion = "24.08";
             finishArgs = [
@@ -107,6 +120,7 @@
               "--socket=wayland"
               "--socket=fallback-x11"
               "--device=dri"
+              "--talk-name=io.github.app_actions.Broker"
             ];
           };
         };
