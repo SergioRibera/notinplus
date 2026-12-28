@@ -78,6 +78,7 @@ let
   keepNativeSources =
     lib.genAttrs
       [
+        "istmo-app-actions"
         "istmo-camera"
         "istmo-data-store"
         "istmo-dnd"
