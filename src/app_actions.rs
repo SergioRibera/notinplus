@@ -3,7 +3,8 @@
 //!
 //! [`NoteActions`] is the list. Its texts are what those programs read, in
 //! the manifest made from this file. They arrive through
-//! `istmo-app-actions`: over D-Bus, and on the command line of the app.
+//! `istmo-app-actions`: over D-Bus, on the command line of the app, and from
+//! the system of a phone.
 //!
 //! Nothing here belongs to the interface. The process that runs an action
 //! has a window or not, and either way it goes through the same documents
@@ -26,6 +27,14 @@ use notin_plugin::UserMessage;
 
 use self::access::Shelf;
 pub(crate) use self::before::{all as edited_by_apps, forget};
+pub use self::start::Phone;
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+)))]
 pub use self::start::{Serving, command, serve, serve_without_window};
 pub(crate) use self::start::{forget_permissions, refresh};
 pub(crate) use self::switch::Switches;
@@ -379,7 +388,8 @@ pub trait NoteActions {
     #[action(
         title = "Open a document",
         title(es = "Abrir un documento"),
-        effect = "read"
+        effect = "read",
+        opens_app
     )]
     async fn open(&self, input: OneDocument, context: ActionContext) -> Result<(), ActionError>;
 
@@ -399,7 +409,8 @@ pub trait NoteActions {
     #[action(
         title = "Export a document",
         title(es = "Exportar un documento"),
-        effect = "read"
+        effect = "read",
+        files
     )]
     async fn export(
         &self,

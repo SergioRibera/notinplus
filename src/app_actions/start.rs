@@ -1,33 +1,63 @@
-//! The processes that run the actions: the window, one without it that
-//! ends when nobody needs it, and one for each command.
+//! The processes that run the actions. On the desktop: the window, one
+//! without it that ends when nobody needs it, and one for each command. On a
+//! phone: the one of the app, which the system may start without its window.
+
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+)))]
+mod desktop;
+mod phone;
+
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+)))]
+pub(crate) use self::desktop::refresh;
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+)))]
+pub use self::desktop::{Serving, command, serve, serve_without_window};
+pub use self::phone::Phone;
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+))]
+pub(crate) use self::phone::refresh;
 
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use istmo_app_actions::{AppActions, Asker, Command, ManifestError, ServeError};
+use istmo_app_actions::{AppActions, Asker, ManifestError};
 use notin_plugin::UserMessage as _;
 use notin_sync::DocStatus;
 
 use super::switch::Switches;
-use super::window::Window;
 use super::{Library, NoteActionsSet};
 use crate::library::{ItemId, bodies};
 
 const APP_ID: &str = env!("ISTMO_APP_BUNDLE_ID");
-/// How long a process without a window waits for one more action.
-const IDLE: Duration = Duration::from_secs(60);
 /// How long it waits for other devices to take what changed.
 const LONGEST_SYNC: Duration = Duration::from_secs(120);
-/// The same, for a command somebody waits for.
-const LONGEST_SYNC_OF_COMMAND: Duration = Duration::from_secs(10);
 /// Time for the other devices to show up.
 const GREETING: Duration = Duration::from_secs(3);
 
 static CLOSING: AtomicBool = AtomicBool::new(false);
-static SERVING: Mutex<Option<istmo_app_actions::Serving>> = Mutex::new(None);
 
 fn grants_file() -> PathBuf {
     bodies::root_dir().join("app-grants.json")
@@ -42,54 +72,13 @@ fn actions(asker: Option<impl Asker>) -> Result<AppActions, ManifestError> {
     .with_dynamic(super::plugins::Plugins)
     .with_grants(grants_file())
     .enabled(|| !CLOSING.load(Ordering::Acquire) && Switches::load().enabled)
-    .open_command_line(|| Switches::load().command_line_is_open);
+    .open_command_line(|| Switches::load().command_line_is_open)
+    .with_question_text(super::window::question_text);
     match asker {
         Some(asker) => builder.with_asker(asker),
         None => builder,
     }
     .build()
-}
-
-fn serving() -> MutexGuard<'static, Option<istmo_app_actions::Serving>> {
-    SERVING.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The window serving the actions. Dropping it ends that.
-#[derive(Debug)]
-pub struct Serving(());
-
-impl Drop for Serving {
-    fn drop(&mut self) {
-        // What an action left goes to disk before another process may read
-        // it.
-        CLOSING.store(true, Ordering::Release);
-        save();
-        serving().take();
-    }
-}
-
-/// Serves the actions from the window. Call it before anything reads the
-/// library: a process that has it without a window leaves first.
-#[must_use]
-#[sismo::function("app_actions::serve")]
-pub fn serve() -> Serving {
-    match actions(Some(Window)) {
-        Ok(actions) => match actions.serve() {
-            Ok(started) => *serving() = Some(started),
-            Err(err) => tracing::warn!("other apps cannot run actions: {err}"),
-        },
-        Err(err) => tracing::error!("actions: {err}"),
-    }
-    Serving(())
-}
-
-/// Tells who lists the actions that they changed, or were turned on or off.
-pub(crate) fn refresh() {
-    if let Some(serving) = &*serving()
-        && let Err(err) = serving.refresh()
-    {
-        tracing::warn!("actions: {err}");
-    }
 }
 
 /// Forgets what each client was given while the app asked by itself.
@@ -107,68 +96,34 @@ pub(crate) fn forget_permissions() -> std::io::Result<()> {
 /// Why a process without a window does not run actions.
 #[derive(Debug)]
 enum NotReady {
-    Runtime(istmo::IstmoError),
     Library(crate::library::LibraryError),
     /// Only a window lets the person decide about it.
     OldLibrary,
     Manifest(ManifestError),
-    Serve(ServeError),
 }
 
 impl std::fmt::Display for NotReady {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Runtime(err) => write!(f, "the runtime: {err}"),
             Self::Library(err) => f.write_str(&err.user_message()),
             Self::OldLibrary => f.write_str("open the app: the library needs a decision first"),
             Self::Manifest(err) => err.fmt(f),
-            Self::Serve(err) => err.fmt(f),
         }
     }
 }
 
 impl std::error::Error for NotReady {}
 
-fn without_window() -> Result<AppActions, NotReady> {
-    crate::desktop::install_without_window().map_err(NotReady::Runtime)?;
-    let found =
-        pollster::block_on(crate::library::formats::on_this_device()).map_err(NotReady::Library)?;
+/// Gets a process without a window ready, once its runtime is there.
+async fn ready() -> Result<(), NotReady> {
+    let found = crate::library::formats::on_this_device()
+        .await
+        .map_err(NotReady::Library)?;
     if found.is_some() {
         return Err(NotReady::OldLibrary);
     }
     crate::settings::Settings::use_without_interface();
-    actions(None::<Window>).map_err(NotReady::Manifest)
-}
-
-/// Serves the actions without a window, until a window opens or nobody
-/// needs it.
-#[sismo::function("app_actions::serve_without_window")]
-pub fn serve_without_window() -> ExitCode {
-    let started = without_window()
-        .and_then(|actions| actions.serve_without_window().map_err(NotReady::Serve));
-    let serving = match started {
-        Ok(serving) => serving,
-        // Whoever asked for this one finds the other.
-        Err(NotReady::Serve(ServeError::AlreadyRunning)) => return ExitCode::SUCCESS,
-        Err(err) => {
-            tracing::error!("actions: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    serving.wait(IDLE, || is_busy(LONGEST_SYNC));
-    leave();
-    drop(serving);
-    ExitCode::SUCCESS
-}
-
-/// Runs a command about the actions.
-pub fn command(command: Command) -> ExitCode {
-    command.run(APP_ID, without_window, || {
-        while is_busy(LONGEST_SYNC_OF_COMMAND) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        leave();
-    })
+    Ok(())
 }
 
 /// What changed in this process without a window, for the other devices.

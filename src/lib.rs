@@ -152,6 +152,7 @@ use istmo_share::ShareClient;
 
 istmo::runtime!(
     plugins: [PenClient, SafeArea, DeepLinks, Documents, SystemInfoClient, FilePickerClient, DataStoreClient, ShareClient, CameraClient, OpenerClient, InstallerClient, DragAndDropClient],
+    hosts: [istmo_app_actions::SystemActions => app_actions::Phone],
 );
 
 #[cfg(any(

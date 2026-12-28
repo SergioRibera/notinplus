@@ -32,6 +32,8 @@ android/app/src/main/java/dev/istmo/runtime/*Types.kt
 android/app/src/main/java/dev/istmo/runtime/*Dispatcher.kt
 android/app/src/main/java/dev/istmo/runtime/IstmoPluginRegistry.kt
 android/app/src/main/java/dev/istmo/generated/
+android/app/src/main/assets/istmo_app_functions.xml
+android/app/src/main/assets/app_functions_schema.xsd
 android/.istmo/
 ios/**/Generated/
 ios/.istmo/

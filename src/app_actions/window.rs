@@ -79,6 +79,9 @@ pub(super) struct Window;
 impl Asker for Window {
     fn ask(&self, question: Question) -> BoxFuture<'_, Answer> {
         Box::pin(async move {
+            if !is_open() {
+                return Answer::No;
+            }
             let (answer, answered) = flume::bounded(1);
             let (_waiting, gone) = flume::bounded(0);
             let asked = Asked {
@@ -94,10 +97,51 @@ impl Asker for Window {
     }
 }
 
+/// The window, until the tasks that listen end with it. A phone may keep the
+/// process.
+struct Open;
+
+impl Open {
+    fn new() -> Self {
+        IS_OPEN.store(true, Ordering::Release);
+        Self
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        IS_OPEN.store(false, Ordering::Release);
+    }
+}
+
+/// A question in one text, for a system that shows it by itself.
+pub(super) fn question_text(question: &Question) -> String {
+    let client = short(&question.client);
+    let (title, what) = match &question.about {
+        About::Run { title, .. } => (
+            tr!("app-actions-ask-run", "client" => client),
+            title.as_str(),
+        ),
+        About::Access { offers, .. } => {
+            let first = offers.first();
+            let what = first.map_or("", |offer| offer.title.as_str());
+            let title = if first.is_some_and(|offer| offer.access == Access::Change) {
+                tr!("app-actions-ask-change", "client" => client)
+            } else {
+                tr!("app-actions-ask-read", "client" => client)
+            };
+            (title, what)
+        }
+        _ => return client,
+    };
+    format!("{title}: {what}")
+}
+
 /// Asks and tells from now on, for as long as the window is open.
 pub(crate) fn listen() {
-    IS_OPEN.store(true, Ordering::Release);
+    let open = Open::new();
     spawn_in_window(traced!("task::app_actions::edits", async move {
+        let _open = open;
         while let Ok(edit) = EDITS.1.recv_async().await {
             show(edit);
         }

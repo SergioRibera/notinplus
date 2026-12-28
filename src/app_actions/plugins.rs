@@ -122,11 +122,11 @@ impl Documents<'_> {
         // The action has a thread that it may block.
         pollster::block_on(async {
             let shelf = Shelf::open(self.0).await?;
-            let item = shelf.document(&ItemId(doc.0).to_string(), access).await?;
+            let found = shelf.document(&ItemId(doc.0).to_string(), access).await?;
             if access == Access::Change {
                 super::window::tell(Edit::Changed {
-                    item: item.id,
-                    name: item.name.clone(),
+                    item: found.id,
+                    name: found.name.clone(),
                     client: self.0.client().name.clone(),
                     first: false,
                 });

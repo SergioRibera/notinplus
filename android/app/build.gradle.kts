@@ -30,7 +30,7 @@ istmo {
 
 android {
     namespace  = "rs.sergioribera.notinplus"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         // `applicationId`, `versionCode`, `versionName` and `minSdk`

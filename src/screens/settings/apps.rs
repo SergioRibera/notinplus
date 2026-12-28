@@ -14,6 +14,15 @@ use crate::state::LibraryView;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Apps;
 
+/// No command line there.
+const IS_PHONE: bool = cfg!(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+));
+
 /// How the person runs this program from a terminal.
 fn command() -> String {
     let program = std::env::current_exe()
@@ -102,7 +111,7 @@ impl Component for Apps {
                     .subtitle(tr!("settings-apps-enabled-hint"))
                     .trailing(switch(switches, now.enabled, |s, on| s.enabled = on)),
             )
-            .maybe_child(now.enabled.then(|| {
+            .maybe_child((now.enabled && !IS_PHONE).then(|| {
                 ListRow::new(tr!("settings-apps-command-line"))
                     .subtitle(tr!("settings-apps-command-line-hint", "command" => command()))
                     .trailing(switch(switches, now.command_line_is_open, |s, on| {
