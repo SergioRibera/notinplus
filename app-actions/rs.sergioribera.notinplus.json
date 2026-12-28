@@ -1081,7 +1081,7 @@
       "title[es]": "Ver los marcadores de un documento"
     },
     {
-      "description": "Keeps highlights and bookmarks of a document in a collection. Those it has under that topic stay as they are.",
+      "description": "Keeps highlights and bookmarks of a document in a collection. Those it has under that topic stay, and get the note the person wrote on the mark when they have none.",
       "effect": "change",
       "id": "add-marks-to-collection",
       "input": {

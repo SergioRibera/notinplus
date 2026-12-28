@@ -739,7 +739,7 @@ pub trait NoteActions {
         context: ActionContext,
     ) -> Result<Marks, ActionError>;
 
-    /// Keeps highlights and bookmarks of a document in a collection. Those it has under that topic stay as they are.
+    /// Keeps highlights and bookmarks of a document in a collection. Those it has under that topic stay, and get the note the person wrote on the mark when they have none.
     #[action(
         title = "Add marks to a collection",
         title(es = "Agregar marcadores a una colección"),
