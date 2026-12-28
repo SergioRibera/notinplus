@@ -1020,6 +1020,108 @@
       "title[es]": "Agregar a una colección"
     },
     {
+      "description": "Lists the highlights and bookmarks of a document, such as those of a Bible, with what the person wrote about each.",
+      "effect": "read",
+      "id": "list-marks",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The id that search returns.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "marks": {
+            "description": "The highlights and bookmarks, in the order of the document.",
+            "items": {
+              "properties": {
+                "color": {
+                  "description": "Its colour, as #rrggbb.",
+                  "type": "string"
+                },
+                "mark": {
+                  "description": "Its id, for add-marks-to-collection.",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "What the person wrote about it, or its own text in documents that have no other.",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The text it is on, when its document tells it.",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "Where it is, such as the reference of a passage of the Bible.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mark",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "marks"
+        ],
+        "type": "object"
+      },
+      "title": "List the marks of a document",
+      "title[es]": "Ver los marcadores de un documento"
+    },
+    {
+      "description": "Keeps highlights and bookmarks of a document in a collection. Those it has under that topic stay as they are.",
+      "effect": "change",
+      "id": "add-marks-to-collection",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "The id of the collection.",
+            "type": "string"
+          },
+          "document": {
+            "description": "The id of the document the marks are in.",
+            "type": "string"
+          },
+          "marks": {
+            "description": "The ids of the marks, from list-marks. At most 200.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "note": {
+            "description": "Why they are worth keeping: the same for all of them.",
+            "type": "string"
+          },
+          "topic": {
+            "description": "The name of the topic they go under. It is created when there is none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection",
+          "document",
+          "marks"
+        ],
+        "type": "object"
+      },
+      "title": "Add marks to a collection",
+      "title[es]": "Agregar marcadores a una colección"
+    },
+    {
       "description": "Takes a piece out of a collection. The document it is from stays as it is.",
       "effect": "change",
       "id": "remove-from-collection",

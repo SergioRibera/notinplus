@@ -436,6 +436,43 @@ pub struct AddToCollection {
     pub note: Option<String>,
 }
 
+/// A highlight or bookmark in a document.
+#[derive(ActionValue, Debug)]
+pub struct MarkOfDocument {
+    /// Its id, for add-marks-to-collection.
+    pub mark: String,
+    /// Where it is, such as the reference of a passage of the Bible.
+    pub title: String,
+    /// The text it is on, when its document tells it.
+    pub text: Option<String>,
+    /// What the person wrote about it, or its own text in documents that have no other.
+    pub note: Option<String>,
+    /// Its colour, as #rrggbb.
+    pub color: Option<String>,
+}
+
+/// The marks of a document.
+#[derive(ActionValue, Debug)]
+pub struct Marks {
+    /// The highlights and bookmarks, in the order of the document.
+    pub marks: Vec<MarkOfDocument>,
+}
+
+/// Marks to keep in a collection.
+#[derive(ActionValue, Debug)]
+pub struct AddMarks {
+    /// The id of the collection.
+    pub collection: String,
+    /// The id of the document the marks are in.
+    pub document: String,
+    /// The ids of the marks, from list-marks. At most 200.
+    pub marks: Vec<String>,
+    /// The name of the topic they go under. It is created when there is none.
+    pub topic: Option<String>,
+    /// Why they are worth keeping: the same for all of them.
+    pub note: Option<String>,
+}
+
 /// Something to take out of a collection.
 #[derive(ActionValue, Debug)]
 pub struct RemoveFromCollection {
@@ -690,6 +727,30 @@ pub trait NoteActions {
         context: ActionContext,
     ) -> Result<Created, ActionError>;
 
+    /// Lists the highlights and bookmarks of a document, such as those of a Bible, with what the person wrote about each.
+    #[action(
+        title = "List the marks of a document",
+        title(es = "Ver los marcadores de un documento"),
+        effect = "read"
+    )]
+    async fn list_marks(
+        &self,
+        input: OneDocument,
+        context: ActionContext,
+    ) -> Result<Marks, ActionError>;
+
+    /// Keeps highlights and bookmarks of a document in a collection. Those it has under that topic stay as they are.
+    #[action(
+        title = "Add marks to a collection",
+        title(es = "Agregar marcadores a una colección"),
+        effect = "change"
+    )]
+    async fn add_marks_to_collection(
+        &self,
+        input: AddMarks,
+        context: ActionContext,
+    ) -> Result<(), ActionError>;
+
     /// Takes a piece out of a collection. The document it is from stays as it is.
     #[action(
         title = "Take out of a collection",
@@ -895,6 +956,22 @@ impl NoteActions for Library {
         context: ActionContext,
     ) -> Result<Created, ActionError> {
         maps::add(&Shelf::open(&context).await?, &input).await
+    }
+
+    async fn list_marks(
+        &self,
+        input: OneDocument,
+        context: ActionContext,
+    ) -> Result<Marks, ActionError> {
+        maps::marks(&Shelf::open(&context).await?, &input.document).await
+    }
+
+    async fn add_marks_to_collection(
+        &self,
+        input: AddMarks,
+        context: ActionContext,
+    ) -> Result<(), ActionError> {
+        maps::add_marks(&Shelf::open(&context).await?, &input).await
     }
 
     async fn remove_from_collection(

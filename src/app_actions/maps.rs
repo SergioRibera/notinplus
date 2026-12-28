@@ -1,5 +1,6 @@
 //! Collections and the map: what they hold, and the lines between them.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use freya_markdown_editor::markdown::Dialect;
@@ -7,14 +8,15 @@ use istmo_app_actions::{Access, ActionError};
 use notin_notes::anchor::NoteAnchor;
 use notin_plugin::Payload as _;
 use notin_plugin::bookmark::SourceRef;
+use notin_plugin::kind::Mark;
 
 use super::access::{Part, Shelf};
 use super::note::{self, OpenNote, named};
 use super::window::Edit;
 use super::{
-    AddToCollection, AddTopics, ChangeRelation, CreateCollection, Created, LinkDocuments,
-    MapCollection, MapLink, MapPiece, MapPlace, MapRelation, ReadMap, Relate, RelationMap,
-    RemoveFromCollection, before, failed,
+    AddMarks, AddToCollection, AddTopics, ChangeRelation, CreateCollection, Created, LinkDocuments,
+    MapCollection, MapLink, MapPiece, MapPlace, MapRelation, MarkOfDocument, Marks, ReadMap,
+    Relate, RelationMap, RemoveFromCollection, before, failed,
 };
 use crate::collections::relations::{self, Line};
 use crate::collections::{
@@ -23,6 +25,7 @@ use crate::collections::{
 use crate::library::{BackgroundStyle, DocKind, Item, ItemId, LinkKind, refs};
 use crate::plugins::builtin::pdf::{self, PdfAnchor};
 use crate::plugins::content;
+use crate::screens::collections::pick;
 
 /// Longest text of a piece that a map returns, in characters. The rest is
 /// in the document it is from.
@@ -31,6 +34,8 @@ const EXCERPT: usize = 600;
 const LONGEST: usize = 400;
 /// Most topics one run makes.
 const MOST_TOPICS: usize = 64;
+/// Most marks one run keeps.
+const MOST_MARKS: usize = 200;
 
 type Held = (ItemId, Arc<Collection>);
 
@@ -383,7 +388,7 @@ impl Place {
             (None, None, Some(passage)) if is_note => Self::highlight(shelf, item, passage).await,
             (None, Some(page), passage) if is_pdf => Self::page(item, page, passage.as_deref()),
             _ => Err(ActionError::InvalidArguments(
-                "a note takes a heading or a passage, a PDF a page with or without a passage, and other documents go whole"
+                "a note takes a heading or a passage, a PDF a page with or without a passage, and other documents go whole; their marks go with add-marks-to-collection"
                     .to_owned(),
             )),
         }
@@ -539,6 +544,83 @@ pub(super) async fn add(
     Ok(Created {
         id: uuid::Uuid::from_bytes(kept.0).to_string(),
     })
+}
+
+/// The marks of `item`, each with the place it is at.
+fn marks_of(item: &Item) -> Vec<(pick::Place, Mark<Vec<u8>>)> {
+    let kind_id = &item.kind.plugin_id;
+    let Some(kind) = crate::plugins::kind(kind_id) else {
+        return Vec::new();
+    };
+    let content = content::read(item.id, kind_id).unwrap_or_else(|| kind.empty_content());
+    let marks = kind.marks(&content).into_iter();
+    marks
+        .map(|mark| (pick::Place::mark(kind_id, item.id, &mark), mark))
+        .collect()
+}
+
+pub(super) async fn marks(shelf: &Shelf<'_>, id: &str) -> Result<Marks, ActionError> {
+    let item = shelf.document(id, Access::Read).await?;
+    content::index_blocking(item.id);
+    let some = |text: String| (!text.trim().is_empty()).then_some(text);
+    let marks = marks_of(item)
+        .into_iter()
+        .map(|(place, mark)| MarkOfDocument {
+            text: some(live::capture(&place.source, None, Some(shelf.data())).text),
+            mark: place.source.to_url(),
+            title: mark.title,
+            note: some(mark.snippet),
+            color: mark
+                .color
+                .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
+        });
+    Ok(Marks {
+        marks: marks.collect(),
+    })
+}
+
+pub(super) async fn add_marks(shelf: &Shelf<'_>, input: &AddMarks) -> Result<(), ActionError> {
+    let topic = input.topic.as_deref().map(named).transpose()?;
+    let note = short("note", input.note.as_deref().unwrap_or_default())?;
+    if input.marks.len() > MOST_MARKS {
+        return Err(ActionError::InvalidArguments(format!(
+            "more than {MOST_MARKS} marks"
+        )));
+    }
+    let item = collection(shelf, &input.collection, Access::Change).await?;
+    let document = shelf.document(&input.document, Access::Read).await?;
+    content::index_blocking(document.id);
+    let there: HashMap<String, pick::Place> = marks_of(document)
+        .into_iter()
+        .map(|(place, _)| (place.source.to_url(), place))
+        .collect();
+    // Each keeps the place it was given.
+    let pieces = (crate::format::now()..)
+        .zip(&input.marks)
+        .map(|(added_at, mark)| {
+            let place = there.get(mark).ok_or_else(|| {
+                ActionError::NotFound(format!("the document has no mark “{mark}”"))
+            })?;
+            Ok(Piece {
+                id: PieceId::fresh(),
+                saved: live::capture(&place.source, place.text.as_deref(), Some(shelf.data())),
+                source: place.source.clone(),
+                topic: None,
+                color: place.color,
+                note: note.to_owned(),
+                added_at,
+            })
+        })
+        .collect::<Result<Vec<_>, ActionError>>()?;
+    changing(shelf, item, || {
+        collections::edit(item.id, |held| {
+            let topic = topic.map(|name| held.topic_named(name, crate::format::now()));
+            for piece in pieces {
+                held.keep(Piece { topic, ..piece });
+            }
+        })
+    })?;
+    Ok(())
 }
 
 fn parse(what: &str, id: &str) -> Result<[u8; 16], ActionError> {
@@ -711,6 +793,50 @@ mod tests {
         assert_eq!((range, text.as_str()), ((8, 21), "energía\nno se"));
         assert_eq!(fragment("la energía", "energía no"), None);
         assert_eq!(fragment("la energía", " "), None);
+    }
+
+    #[test]
+    fn the_marks_of_a_bible_are_named_by_their_passage() {
+        crate::paths::sandbox();
+        let highlight = |start_verse, end_verse, note: &str| notin_bible::state::BibleBookmark {
+            id: notin_plugin::BookmarkId::new_v4(),
+            book_id: "JHN".into(),
+            chapter: 3,
+            start_verse,
+            end_verse,
+            color: Some(0x1122_33ff),
+            note: note.to_owned(),
+        };
+        let bible = Item {
+            id: ItemId::new_v4(),
+            folder: crate::library::ROOT_FOLDER,
+            kind: DocKind::plugin(notin_bible::kind::KIND),
+            name: "Estudio".into(),
+            color: None,
+            background: BackgroundStyle::default(),
+            created_at: 1,
+            updated_at: 1,
+            thumbnail: None,
+            trashed: None,
+        };
+        let content = notin_bible::BibleContent {
+            highlights: vec![highlight(3, 3, "nacer"), highlight(16, 17, "")],
+            ..notin_bible::BibleContent::default()
+        };
+        content::write(bible.id, notin_bible::kind::KIND, &content.to_bytes());
+        let marks = marks_of(&bible);
+        let notes: Vec<&str> = marks.iter().map(|(_, mark)| &*mark.snippet).collect();
+        assert_eq!(notes, ["nacer", ""]);
+        let urls: Vec<String> = marks
+            .iter()
+            .map(|(place, _)| place.source.to_url())
+            .collect();
+        assert_ne!(urls[0], urls[1]);
+        for ((place, mark), url) in marks.iter().zip(&urls) {
+            assert_eq!(SourceRef::from_link(url), place.source);
+            assert_eq!(live::document_of(&place.source), Some(bible.id));
+            assert_eq!(mark.color, Some([0x11, 0x22, 0x33]));
+        }
     }
 
     #[test]
