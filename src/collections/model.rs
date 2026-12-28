@@ -136,6 +136,18 @@ pub struct Relation {
     pub created_at: u64,
 }
 
+impl Relation {
+    /// Say `phrase`. One that only reads one way gets its arrow.
+    pub fn say(&mut self, phrase: Phrase) {
+        if self.phrase == Phrase::Plain {
+            self.arrow = phrase != Phrase::Plain;
+        } else if phrase == Phrase::Plain {
+            self.arrow = false;
+        }
+        self.phrase = phrase;
+    }
+}
+
 /// Everything a collection holds. Also what is stored beside the document
 /// for search, export and devices that have no records of it yet.
 #[derive(Clone, PartialEq, Eq, Debug, Default, SchemaWrite, SchemaRead)]
@@ -250,6 +262,27 @@ impl Collection {
         self.pieces.push(piece);
         self.sort();
         true
+    }
+
+    /// Keep `piece` and say which one has its place: one that was there
+    /// stays, and one under no topic goes under the topic of `piece`.
+    pub fn keep(&mut self, piece: Piece) -> PieceId {
+        let mut there = self
+            .pieces
+            .iter()
+            .filter(|held| same_place(&held.source, &piece.source));
+        let found = there
+            .clone()
+            .find(|held| self.topic_of(held) == piece.topic)
+            .or_else(|| there.find(|held| self.topic_of(held).is_none()))
+            .map(|held| held.id);
+        let id = found.unwrap_or(piece.id);
+        if let Some(held) = found.and_then(|id| self.piece_mut(id)) {
+            held.topic = piece.topic;
+        } else {
+            self.add(piece);
+        }
+        id
     }
 
     /// Let go of `source` under `topic`.

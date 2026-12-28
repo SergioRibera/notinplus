@@ -97,6 +97,33 @@ pub fn forget(item: ItemId) {
     }
 }
 
+/// Read `item` unless it was. A window reads every collection as it opens;
+/// without one, whoever needs them does. `false` when what it holds cannot
+/// be read, and so must not be written over.
+pub fn ensure(item: ItemId) -> bool {
+    let known = INDEX
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(&item);
+    if known {
+        return true;
+    }
+    let stored = crate::plugins::content::read(item, KIND).map_or_else(
+        || Ok(Collection::default()),
+        |bytes| Collection::from_bytes(&bytes),
+    );
+    match stored {
+        Ok(stored) => {
+            refresh(item, &stored);
+            true
+        }
+        Err(err) => {
+            tracing::warn!("collection {item}: {err}");
+            false
+        }
+    }
+}
+
 /// Read `item` again from its document, or from `stored` (the copy kept
 /// beside it) when the document holds nothing yet.
 #[sismo::function("collections::refresh")]

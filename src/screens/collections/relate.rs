@@ -308,16 +308,8 @@ struct LineSheet {
 }
 
 impl LineSheet {
-    /// Say `phrase`. One that only reads one way gets its arrow.
     fn say(self, phrase: Phrase) {
-        relations::change(self.keeper, self.id, |relation| {
-            if relation.phrase == Phrase::Plain {
-                relation.arrow = phrase != Phrase::Plain;
-            } else if phrase == Phrase::Plain {
-                relation.arrow = false;
-            }
-            relation.phrase = phrase;
-        });
+        relations::change(self.keeper, self.id, |relation| relation.say(phrase));
     }
 
     fn ask(self, now: &Phrase) {
