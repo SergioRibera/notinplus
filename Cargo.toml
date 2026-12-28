@@ -94,6 +94,8 @@ serde_json = "1"
 sha2 = "0.10"
 semver = "1"
 istmo-installer = { version = "0.1.0-alpha.7", path = "crates/istmo-installer" }
+# What the app offers to scripts, assistants and agents.
+istmo-app-actions = "0.1.1-alpha.14"
 # Remote diagnostics, streamed to the sismo viewer on the LAN.
 sismo = { version = "0.1.1", default-features = false, features = ["tracing", "net"] }
 sismo-freya = "0.1.1"
@@ -119,8 +121,6 @@ winit = { version = "0.30", features = ["android-game-activity"] }
 # Samples the desktop locale for the interface language.
 istmo-plugins = "0.1.1-alpha.14"
 istmo-window = "0.1.1-alpha.14"
-# What the app offers to scripts, assistants and agents.
-istmo-app-actions = "0.1.1-alpha.14"
 istmo-camera = { version = "0.1.1-alpha.14", features = ["desktop"] }
 
 [target."cfg(unix)".dependencies]

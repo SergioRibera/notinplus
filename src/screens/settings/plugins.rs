@@ -32,13 +32,6 @@ fn status(plugin: &Installed) -> String {
 #[sismo::function("settings::plugins_set_enabled")]
 fn set_enabled(id: &str, on: bool) {
     crate::plugins::catalog::catalog_mut().set_enabled(id, on);
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "ios",
-        target_os = "tvos",
-        target_os = "watchos",
-        target_os = "visionos",
-    )))]
     crate::app_actions::refresh();
     let mut store = SettingsStore::get();
     store.update(|s| {
@@ -453,13 +446,6 @@ fn review_sheet(staged: Arc<Staged>, manifest: &PluginManifest) {
                     match dynamic::install(staged.folder()) {
                         Ok(installed) => {
                             crate::plugins::content::index_library();
-                            #[cfg(not(any(
-                                target_os = "android",
-                                target_os = "ios",
-                                target_os = "tvos",
-                                target_os = "watchos",
-                                target_os = "visionos",
-                            )))]
                             crate::app_actions::refresh();
                             Toasts::get().show(Toast::new(
                                 tr!("settings-plugins-installed-toast", "name" => installed),
