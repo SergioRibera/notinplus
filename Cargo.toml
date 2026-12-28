@@ -99,6 +99,7 @@ sismo = { version = "0.1.1", default-features = false, features = ["tracing", "n
 sismo-freya = "0.1.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+futures-lite = "2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 freya-clipboard = "=0.5.0-rc.13"
@@ -141,23 +142,23 @@ winit ={ git = "https://github.com/SergioRibera/winit", branch = "notein-native-
 freya = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
 freya-android = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
 # App Actions and zbus 6, until istmo publishes them.
-istmo = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-pen = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-file-picker = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-data-store = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-share = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-camera = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-opener = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-dnd = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-plugins = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-window = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-build = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-core = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-macros = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-android = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-ios = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-media = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
-istmo-app-actions = { git = "https://github.com/SergioRibera/istmo", rev = "f3b8de9df85aa51a0a98194dcca42dd2c6a4b7be" }
+istmo = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-pen = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-file-picker = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-data-store = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-share = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-camera = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-opener = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-dnd = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-plugins = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-window = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-build = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-core = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-macros = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-android = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-ios = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-media = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
+istmo-app-actions = { git = "https://github.com/SergioRibera/istmo", rev = "610632096bc9aceb5d9b0e6b557ad5cc0d5ef243" }
 freya-animation = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
 freya-clipboard = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
 freya-components = { git = "https://github.com/SergioRibera/freya", branch = "native-input-test" }
