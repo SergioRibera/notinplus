@@ -121,8 +121,10 @@ impl Documents<'_> {
     fn allow(&self, doc: DocId, access: Access) -> Result<(), ActionFailure> {
         // The action has a thread that it may block.
         pollster::block_on(async {
-            let shelf = Shelf::open(self.0).await?;
-            let found = shelf.document(&ItemId(doc.0).to_string(), access).await?;
+            let open_docs = Shelf::open(self.0).await?;
+            let found = open_docs
+                .document(&ItemId(doc.0).to_string(), access)
+                .await?;
             if access == Access::Change {
                 super::window::tell(Edit::Changed {
                     item: found.id,
