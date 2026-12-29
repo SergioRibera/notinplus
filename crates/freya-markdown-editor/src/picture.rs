@@ -10,12 +10,14 @@ use std::ops::Range;
 
 use freya::prelude::Color;
 use freya_engine::prelude::{
-    Canvas, Color as SkColor, FontCollection, FontStyle, Paint, Paragraph, ParagraphBuilder,
-    ParagraphStyle, Rect, Slant, TextDecoration, TextStyle, Weight, Width,
+    Canvas, Color as SkColor, FontCollection, FontStyle, Paint, PaintStyle, Paragraph,
+    ParagraphBuilder, ParagraphStyle, Rect, Slant, TextAlign, TextDecoration, TextStyle, Weight,
+    Width,
 };
 
 use crate::document::{
-    Atom, BlockKind, Document, Inline, ListKind, MarkKind, OBJECT_REPLACEMENT, byte_index,
+    Atom, BlockKind, ColumnAlign, Document, Inline, ListKind, MarkKind, OBJECT_REPLACEMENT, Table,
+    byte_index,
 };
 use crate::theme::EditorTheme;
 
@@ -51,6 +53,18 @@ enum Item {
         rect: Rect,
         color: Color,
     },
+    /// A check box, ticked when `tick` has a colour.
+    Check {
+        rect: Rect,
+        color: Color,
+        tick: Option<Color>,
+    },
+}
+
+/// What a table cell stacks from its top.
+enum CellPart {
+    Text(Inline, Base, TextAlign),
+    Check(bool),
 }
 
 /// Text style of a run, before marks.
@@ -111,6 +125,9 @@ impl MarkdownPicture {
                     paint.set_anti_alias(true);
                     paint.set_color(SkColor::from(*color));
                     canvas.draw_rect(rect.with_offset(origin), &paint);
+                }
+                Item::Check { rect, color, tick } => {
+                    paint_check(canvas, rect.with_offset(origin), *color, *tick);
                 }
             }
         }
@@ -221,22 +238,7 @@ impl Layout<'_> {
                     });
                     self.y = y + thickness + self.px(6.0) + self.theme.block_spacing;
                 }
-                BlockKind::Table(table) => {
-                    for (index, row) in table.rows().iter().enumerate() {
-                        let mut line = Inline::default();
-                        for (column, cell) in row.iter().enumerate() {
-                            if column > 0 {
-                                line.append(Inline::from("  │  "));
-                            }
-                            line.append(cell.clone());
-                        }
-                        let base = Base {
-                            bold: index == 0,
-                            ..self.body()
-                        };
-                        self.text(&line, &base, indent, "");
-                    }
-                }
+                BlockKind::Table(table) => self.table(table, indent),
                 BlockKind::Footnote { label, content } => {
                     let base = Base {
                         size: self.theme.body_size * 0.85,
@@ -335,10 +337,167 @@ impl Layout<'_> {
         self.y = bottom + self.theme.block_spacing;
     }
 
+    /// `table` with its computed columns and totals, in columns of the
+    /// same width like the editor.
+    fn table(&mut self, table: &Table, indent: f32) {
+        let evaluated = table.evaluate();
+        let data = table.columns().len();
+        let columns = data + table.computed().len();
+        #[allow(clippy::cast_precision_loss, reason = "a handful of columns")]
+        let width = (self.width - indent) / columns.max(1) as f32;
+        let align_of = |column: usize| match table.columns().get(column) {
+            Some(ColumnAlign::Center) => TextAlign::Center,
+            Some(ColumnAlign::None | ColumnAlign::Left) => TextAlign::Left,
+            Some(ColumnAlign::Right) | None => TextAlign::Right,
+        };
+        for (index, row) in table.rows().iter().enumerate() {
+            let base = Base {
+                bold: index == 0,
+                ..self.body()
+            };
+            let muted = Base {
+                color: self.theme.colors.muted,
+                ..self.body()
+            };
+            let cells = (0..columns).map(|column| {
+                let align = align_of(column);
+                if table.is_check_cell(index, column) {
+                    return vec![CellPart::Check(table.is_checked(index))];
+                }
+                let (content, base) = match row.get(column) {
+                    Some(cell) => (cell.clone(), base.clone()),
+                    None if index == 0 => {
+                        let header = table.computed()[column - data].header.as_str();
+                        (Inline::from(header), base.clone())
+                    }
+                    None => {
+                        let value = evaluated.computed_text(column - data, index - 1);
+                        (Inline::from(value.unwrap_or_default()), muted.clone())
+                    }
+                };
+                vec![CellPart::Text(content, base, align)]
+            });
+            let cells = cells.collect();
+            self.table_row(cells, width, indent, index == 0);
+        }
+        if evaluated.has_totals() {
+            let labels = &self.theme.labels;
+            let caption = Base {
+                size: self.theme.body_size * 0.75,
+                color: self.theme.colors.muted,
+                ..self.body()
+            };
+            let value = Base {
+                bold: true,
+                ..self.body()
+            };
+            let cells = evaluated.totals.iter().enumerate().map(|(column, total)| {
+                total.as_ref().map_or_else(Vec::new, |total| {
+                    let align = align_of(column);
+                    vec![
+                        CellPart::Text(
+                            Inline::from(labels.total_caption(total)),
+                            caption.clone(),
+                            align,
+                        ),
+                        CellPart::Text(Inline::from(total.text.as_str()), value.clone(), align),
+                    ]
+                })
+            });
+            let cells = cells.collect();
+            self.table_row(cells, width, indent, false);
+        }
+        self.y += self.theme.block_spacing;
+    }
+
+    /// One row of cells `width` wide, each a stack of paragraphs, framed.
+    fn table_row(&mut self, cells: Vec<Vec<CellPart>>, width: f32, indent: f32, header: bool) {
+        let (pad_x, pad_y) = (self.px(8.0), self.px(6.0));
+        let top = self.y;
+        let first = self.items.len();
+        let count = cells.len();
+        let mut bottom = top + pad_y;
+        let mut left = indent;
+        for cell in cells {
+            let mut y = top + pad_y;
+            for part in cell {
+                let (content, base, align) = match part {
+                    CellPart::Text(content, base, align) => (content, base, align),
+                    CellPart::Check(checked) => {
+                        let colors = &self.theme.colors;
+                        let line = self.theme.body_size * self.theme.line_height;
+                        let side = self.theme.body_size;
+                        self.items.push(Item::Check {
+                            rect: Rect::from_xywh(
+                                (width - side).mul_add(0.5, left),
+                                (line - side).mul_add(0.5, y),
+                                side,
+                                side,
+                            ),
+                            color: if checked { colors.accent } else { colors.muted },
+                            tick: checked.then_some(colors.surface),
+                        });
+                        y += line;
+                        continue;
+                    }
+                };
+                let mut paragraph = self.paragraph(&content, &base, "", align);
+                paragraph.layout(pad_x.mul_add(-2.0, width).max(1.0));
+                let height = paragraph.height();
+                self.items.push(Item::Text {
+                    paragraph,
+                    at: (left + pad_x, y),
+                });
+                y += height;
+            }
+            bottom = bottom.max(y);
+            left += width;
+        }
+        bottom += pad_y;
+        let row = Rect::from_ltrb(indent, top, left, bottom);
+        if header {
+            let color = self.theme.colors.code_background;
+            self.items.insert(first, Item::Fill { rect: row, color });
+        }
+        let line = self.px(1.0);
+        let color = self.theme.colors.border;
+        let mut rule = |rect: Rect| self.items.push(Item::Fill { rect, color });
+        if header {
+            rule(Rect::from_xywh(indent, top, row.width(), line));
+        }
+        rule(Rect::from_xywh(indent, bottom - line, row.width(), line));
+        let mut x = indent;
+        for _ in 0..count {
+            rule(Rect::from_xywh(x, top, line, bottom - top));
+            x += width;
+        }
+        rule(Rect::from_xywh(x - line, top, line, bottom - top));
+        self.y = bottom;
+    }
+
     /// One paragraph of `content` after `marker`, from `indent` to the
     /// right edge.
     fn text(&mut self, content: &Inline, base: &Base, indent: f32, marker: &str) {
+        let mut paragraph = self.paragraph(content, base, marker, TextAlign::Left);
+        paragraph.layout((self.width - indent).max(1.0));
+        let height = paragraph.height();
+        self.items.push(Item::Text {
+            paragraph,
+            at: (indent, self.y),
+        });
+        self.y += height + self.theme.block_spacing;
+    }
+
+    /// `content` after `marker`, not laid out yet.
+    fn paragraph(
+        &self,
+        content: &Inline,
+        base: &Base,
+        marker: &str,
+        align: TextAlign,
+    ) -> Paragraph {
         let mut style = ParagraphStyle::new();
+        style.set_text_align(align);
         style.set_text_style(&self.style(base, &[]));
         let mut builder = ParagraphBuilder::new(&style, self.fonts.clone());
         if !marker.is_empty() {
@@ -355,14 +514,7 @@ impl Layout<'_> {
             builder.add_text(&text);
             builder.pop();
         }
-        let mut paragraph = builder.build();
-        paragraph.layout((self.width - indent).max(1.0));
-        let height = paragraph.height();
-        self.items.push(Item::Text {
-            paragraph,
-            at: (indent, self.y),
-        });
-        self.y += height + self.theme.block_spacing;
+        builder.build()
     }
 
     /// Skia style of `base` with `marks` on top.
@@ -449,6 +601,32 @@ impl Layout<'_> {
             style.set_baseline_shift(shift);
         }
         style
+    }
+}
+
+/// A box in `rect`: an outline, or filled with a tick in `tick`.
+fn paint_check(canvas: &Canvas, rect: Rect, color: Color, tick: Option<Color>) {
+    let side = rect.width();
+    let stroke = side * 0.1;
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_color(SkColor::from(color));
+    if tick.is_none() {
+        paint.set_style(PaintStyle::Stroke);
+        paint.set_stroke_width(stroke);
+    }
+    let inset = stroke * 0.5;
+    let shape = rect.with_inset((inset, inset));
+    canvas.draw_round_rect(shape, side * 0.22, side * 0.22, &paint);
+    if let Some(tick) = tick {
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        paint.set_color(SkColor::from(tick));
+        paint.set_style(PaintStyle::Stroke);
+        paint.set_stroke_width(stroke * 1.4);
+        let at = |x: f32, y: f32| (side.mul_add(x, rect.left), side.mul_add(y, rect.top));
+        canvas.draw_line(at(0.24, 0.52), at(0.44, 0.71), &paint);
+        canvas.draw_line(at(0.41, 0.71), at(0.77, 0.31), &paint);
     }
 }
 

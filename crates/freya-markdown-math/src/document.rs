@@ -13,9 +13,10 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
+use freya_markdown_editor::Labels;
 use freya_markdown_editor::document::{
     Align, Atom, BlockKind, CalloutKind, ColumnAlign, Document, HeadingLevel, Inline, ListKind,
-    MarkKind, OBJECT_REPLACEMENT,
+    MarkKind, OBJECT_REPLACEMENT, Table,
 };
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration};
@@ -164,10 +165,25 @@ const PREAMBLE: &str = r##"#import "/mitex/mod.typ": mitex-scope
   fill: color.lighten(90%), stroke: (left: 2.5pt + color),
   { if title != none { text(fill: color, weight: "bold", title); parbreak() }; body },
 )
-#let task(done) = box(baseline: 12%, rect(
-  width: 0.75em, height: 0.75em, radius: 1.5pt, stroke: 0.6pt + luma(90),
-  fill: if done { luma(90) } else { none },
-))
+#let task(done) = box(baseline: 14%, width: 0.85em, height: 0.85em, {
+  let ink = rgb("#1d4ed8")
+  place(rect(
+    width: 100%, height: 100%, radius: 0.17em,
+    stroke: 0.7pt + if done { ink } else { luma(120) },
+    fill: if done { ink } else { none },
+  ))
+  if done {
+    place(curve(
+      stroke: (paint: white, thickness: 0.1em, cap: "round", join: "round"),
+      curve.move((0.2em, 0.45em)), curve.line((0.36em, 0.61em)), curve.line((0.66em, 0.26em)),
+    ))
+  }
+})
+#let total(name, value) = {
+  text(size: 0.75em, fill: luma(90), name)
+  linebreak()
+  strong(value)
+}
 #set terms(separator: h(0.45em), hanging-indent: 1.3em)
 #let code-block(body) = block(width: 100%, inset: 8pt, radius: 3pt, fill: luma(245), body)
 "##;
@@ -296,10 +312,16 @@ impl Writer<'_> {
         out
     }
 
-    fn table(&mut self, table: &freya_markdown_editor::document::Table) -> String {
-        let columns = table.columns();
-        let align = columns
+    /// The table as the note shows it: check boxes, computed columns and
+    /// the totals under their columns.
+    fn table(&mut self, table: &Table) -> String {
+        let evaluated = table.evaluate();
+        let computed = table.computed();
+        let columns = table.columns().len() + computed.len();
+        let align = table
+            .columns()
             .iter()
+            .chain(computed.iter().map(|_| &ColumnAlign::Right))
             .map(|align| match align {
                 ColumnAlign::Center => "center",
                 ColumnAlign::Right => "right",
@@ -309,18 +331,58 @@ impl Writer<'_> {
             .join(", ");
         let mut out = format!(
             "#table(columns: {}, align: ({align},), stroke: 0.5pt + luma(170), inset: 6pt,\n",
-            columns.len().max(1)
+            columns.max(1)
         );
         for (index, row) in table.rows().iter().enumerate() {
-            let cells: Vec<String> = row
+            let mut cells: Vec<String> = row
                 .iter()
-                .map(|cell| format!("[{}]", self.inline(cell)))
+                .enumerate()
+                .map(|(column, cell)| {
+                    if table.is_check_cell(index, column) {
+                        format!("task({})", table.is_checked(index))
+                    } else if index == 0 {
+                        format!("strong[{}]", self.inline(cell))
+                    } else {
+                        format!("[{}]", self.inline(cell))
+                    }
+                })
                 .collect();
+            cells.extend(computed.iter().enumerate().map(|(column, computed)| {
+                if index == 0 {
+                    format!("strong({})", literal(&computed.header))
+                } else {
+                    literal(
+                        &evaluated
+                            .computed_text(column, index - 1)
+                            .unwrap_or_default(),
+                    )
+                }
+            }));
             if index == 0 {
                 let _ = writeln!(out, "  table.header({}),", cells.join(", "));
             } else {
                 let _ = writeln!(out, "  {},", cells.join(", "));
             }
+        }
+        if evaluated.has_totals() {
+            let labels = Labels::default();
+            let cells: Vec<String> = evaluated
+                .totals
+                .iter()
+                .map(|total| {
+                    total.as_ref().map_or_else(
+                        || "[]".to_owned(),
+                        |total| {
+                            format!(
+                                "total({}, {})",
+                                literal(&labels.total_caption(total)),
+                                literal(&total.text)
+                            )
+                        },
+                    )
+                })
+                .collect();
+            let _ = writeln!(out, "  table.footer(repeat: false, {}),", cells.join(", "));
         }
         out.push(')');
         out
@@ -583,6 +645,22 @@ mod tests {
             source.contains("#emph(\"una imagen\")"),
             "an image it cannot read"
         );
+    }
+
+    #[test]
+    fn a_table_keeps_its_checks_computed_columns_and_totals() {
+        let markdown = "| ✓ | Elemento | Precio | Cantidad |\n|:-:|---|--:|---|\n| [x] | Lomo | 91 | 8Kg |\n| [ ] | Arroz | 9 | 1kg |\n| [ ] | Sal | 2 | a gusto |\n\n<!--\nnotein:table\ncheck: 1\ncolumn: Por persona = ([Precio] * [Cantidad]) / 20\ncalc: Precio = sum\ncalc: Por persona = sum\n-->\n";
+        let (source, _) = markdown_typst(markdown, &PdfSetup::default(), &|_| None);
+        assert!(source.contains("columns: 5"), "{source}");
+        assert!(source.contains("task(true), [#\"Lomo\"]"), "{source}");
+        assert!(source.contains("\"36.4\""), "{source}");
+        assert!(source.contains("\"102\")"), "{source}");
+        assert!(source.contains("\"36.85\")"), "{source}");
+        let pdf = markdown_pdf(markdown, &PdfSetup::default(), &|_| None)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("table.pdf"), &pdf);
     }
 
     #[test]
