@@ -2543,7 +2543,7 @@ dependencies = [
 [[package]]
 name = "freya"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "cfg-if 1.0.5",
  "freya-android",
@@ -2564,7 +2564,7 @@ dependencies = [
 [[package]]
 name = "freya-android"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "freya-components",
  "freya-core",
@@ -2577,7 +2577,7 @@ dependencies = [
 [[package]]
 name = "freya-animation"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "easer",
  "freya-core",
@@ -2594,7 +2594,7 @@ dependencies = [
 [[package]]
 name = "freya-clipboard"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "copypasta",
  "freya-core",
@@ -2603,7 +2603,7 @@ dependencies = [
 [[package]]
 name = "freya-components"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2626,7 +2626,7 @@ dependencies = [
 [[package]]
 name = "freya-core"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "accesskit",
  "async-io",
@@ -2660,7 +2660,7 @@ dependencies = [
 [[package]]
 name = "freya-edit"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "bitflags 2.13.2",
  "freya-clipboard",
@@ -2674,7 +2674,7 @@ dependencies = [
 [[package]]
 name = "freya-engine"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "freya-skia-safe",
 ]
@@ -2691,7 +2691,7 @@ dependencies = [
 [[package]]
 name = "freya-icons"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "bytes",
 ]
@@ -2699,7 +2699,7 @@ dependencies = [
 [[package]]
 name = "freya-markdown"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "freya-components",
  "freya-core",
@@ -2752,7 +2752,7 @@ dependencies = [
 [[package]]
 name = "freya-metrics-plugin"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "freya-core",
  "freya-engine",
@@ -2778,7 +2778,7 @@ dependencies = [
 [[package]]
 name = "freya-router"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "freya-core",
  "freya-router-macro",
@@ -2790,7 +2790,7 @@ dependencies = [
 [[package]]
 name = "freya-router-macro"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2801,7 +2801,7 @@ dependencies = [
 [[package]]
 name = "freya-sdk"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "freya-core",
 ]
@@ -2850,7 +2850,7 @@ dependencies = [
 [[package]]
 name = "freya-testing"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "accesskit",
  "freya-clipboard",
@@ -2865,7 +2865,7 @@ dependencies = [
 [[package]]
 name = "freya-winit"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -6314,7 +6314,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 [[package]]
 name = "pathgraph"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 
 [[package]]
 name = "pdf-writer"
@@ -7020,7 +7020,7 @@ checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
 [[package]]
 name = "ragnarok"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "euclid",
  "hashbrown 0.16.1",
@@ -8526,7 +8526,7 @@ dependencies = [
 [[package]]
 name = "tiny-cache"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "rustc-hash 2.1.3",
  "smallvec",
@@ -8535,7 +8535,7 @@ dependencies = [
 [[package]]
 name = "tiny-diff"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "hashbrown 0.16.1",
  "rustc-hash 2.1.3",
@@ -8544,7 +8544,7 @@ dependencies = [
 [[package]]
 name = "tiny-notify"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 
 [[package]]
 name = "tiny-skia"
@@ -8758,7 +8758,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 [[package]]
 name = "torin"
 version = "0.5.0-rc.13"
-source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#192756f14fe8f6b0cb732df398f8ace01ebd923f"
+source = "git+https://github.com/SergioRibera/freya?branch=native-input-test#6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c"
 dependencies = [
  "euclid",
  "hashbrown 0.16.1",

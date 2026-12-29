@@ -7555,8 +7555,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         authors = [
           "Marc Espín <mespinsanz@gmail.com>"
@@ -7678,8 +7678,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_android";
         authors = [
@@ -7721,8 +7721,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_animation";
         authors = [
@@ -7773,8 +7773,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_clipboard";
         authors = [
@@ -7799,8 +7799,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_components";
         authors = [
@@ -7889,8 +7889,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_core";
         authors = [
@@ -8037,8 +8037,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_edit";
         authors = [
@@ -8083,8 +8083,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_engine";
         authors = [
@@ -8133,8 +8133,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_icons";
         authors = [
@@ -8158,8 +8158,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_markdown";
         authors = [
@@ -8369,8 +8369,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_metrics_plugin";
         authors = [
@@ -8462,8 +8462,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_router";
         authors = [
@@ -8500,8 +8500,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         procMacro = true;
         libName = "freya_router_macro";
@@ -8537,8 +8537,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_sdk";
         authors = [
@@ -8758,8 +8758,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_testing";
         authors = [
@@ -8809,8 +8809,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "freya_winit";
         authors = [
@@ -22237,8 +22237,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         authors = [
           "Marc Espín <mespinsanz@gmail.com>"
@@ -24349,8 +24349,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         authors = [
           "Marc Espín <mespinsanz@gmail.com>"
@@ -29479,8 +29479,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "tiny_cache";
         authors = [
@@ -29505,8 +29505,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "tiny_diff";
         dependencies = [
@@ -29534,8 +29534,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         libName = "tiny_notify";
         authors = [
@@ -30274,8 +30274,8 @@ rec {
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/SergioRibera/freya";
-          rev = "192756f14fe8f6b0cb732df398f8ace01ebd923f";
-          sha256 = "0f0a371hjjxhk50s4h9v1lzkqzzdniph4p0ki5wc940gbcl5q6i1";
+          rev = "6a25e9ee1fb143e10ecf4fcfbd2ac6561c517a3c";
+          sha256 = "09g1gi7pcaxgsccc786z2wjfmjr0qfaynlzlqnnyfd6cj7h6a44z";
         };
         authors = [
           "Marc Espín <mespinsanz@gmail.com>"
