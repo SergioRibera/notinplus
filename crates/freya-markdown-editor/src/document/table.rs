@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use super::Inline;
 use super::calc::{ColumnRef, Expr, Number};
 
@@ -226,6 +228,41 @@ fn check_mark(text: &str) -> Option<bool> {
     }
 }
 
+/// Where the item at `index` ends when the one at `from` goes to `to`.
+pub(crate) const fn moved_index(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < index && index <= to {
+        index - 1
+    } else if to <= index && index < from {
+        index + 1
+    } else {
+        index
+    }
+}
+
+/// What a cell is sorted by.
+enum SortKey {
+    Number(f64),
+    Text(String),
+    Empty,
+}
+
+impl SortKey {
+    fn order(&self, other: &Self, descending: bool) -> Ordering {
+        let order = match (self, other) {
+            (Self::Empty, Self::Empty) => return Ordering::Equal,
+            (Self::Empty, _) => return Ordering::Greater,
+            (_, Self::Empty) => return Ordering::Less,
+            (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
+            (Self::Number(_), Self::Text(_)) => Ordering::Less,
+            (Self::Text(_), Self::Number(_)) => Ordering::Greater,
+            (Self::Text(a), Self::Text(b)) => a.cmp(b),
+        };
+        if descending { order.reverse() } else { order }
+    }
+}
+
 impl Table {
     /// Empty table with `columns` columns and `rows` rows (header included).
     #[must_use]
@@ -305,17 +342,20 @@ impl Table {
         self.rows.insert(at, row);
     }
 
+    /// Insert an empty column. The check column stays first.
     #[cfg_attr(feature = "sismo", sismo::function("markdown::table_insert_column"))]
     pub fn insert_column(&mut self, at: usize) {
-        let at = at.min(self.columns.len());
-        self.columns.insert(at, ColumnAlign::None);
-        self.summaries.insert(at, None);
-        for row in &mut self.rows {
-            row.insert(at, Inline::default());
-        }
-        if at == 0 {
-            self.check_column = false;
-        }
+        let at = at.clamp(usize::from(self.check_column), self.columns.len());
+        self.rearrange(
+            |column| Some(if column >= at { column + 1 } else { column }),
+            |table| {
+                table.columns.insert(at, ColumnAlign::None);
+                table.summaries.insert(at, None);
+                for row in &mut table.rows {
+                    row.insert(at, Inline::default());
+                }
+            },
+        );
     }
 
     /// Remove a body row. The header row is kept.
@@ -333,15 +373,179 @@ impl Table {
         if self.columns.len() <= 1 || column >= self.columns.len() {
             return false;
         }
-        self.columns.remove(column);
-        self.summaries.remove(column);
-        for row in &mut self.rows {
-            row.remove(column);
-        }
-        if column == 0 {
-            self.check_column = false;
-        }
+        self.rearrange(
+            |other| match other.cmp(&column) {
+                Ordering::Less => Some(other),
+                Ordering::Equal => None,
+                Ordering::Greater => Some(other - 1),
+            },
+            |table| {
+                table.columns.remove(column);
+                table.summaries.remove(column);
+                for row in &mut table.rows {
+                    row.remove(column);
+                }
+                if column == 0 {
+                    table.check_column = false;
+                }
+            },
+        );
         true
+    }
+
+    /// Copy a body row right under itself.
+    pub fn duplicate_row(&mut self, row: usize) -> bool {
+        if row == 0 || row >= self.rows.len() {
+            return false;
+        }
+        self.rows.insert(row + 1, self.rows[row].clone());
+        true
+    }
+
+    /// Copy a typed column right after itself.
+    pub fn duplicate_column(&mut self, column: usize) -> bool {
+        if column >= self.columns.len() || self.is_check_column(column) {
+            return false;
+        }
+        self.rearrange(
+            |other| Some(if other > column { other + 1 } else { other }),
+            |table| {
+                table.columns.insert(column + 1, table.columns[column]);
+                table.summaries.insert(column + 1, table.summaries[column]);
+                for row in &mut table.rows {
+                    row.insert(column + 1, row[column].clone());
+                }
+            },
+        );
+        true
+    }
+
+    /// Take body row `from` to position `to`. The header stays on top.
+    pub fn move_row(&mut self, from: usize, to: usize) -> bool {
+        let body = 1..self.rows.len();
+        if from == to || !body.contains(&from) || !body.contains(&to) {
+            return false;
+        }
+        let row = self.rows.remove(from);
+        self.rows.insert(to, row);
+        true
+    }
+
+    /// Take column `from` to position `to`. The check column stays first.
+    pub fn move_column(&mut self, from: usize, to: usize) -> bool {
+        let movable = usize::from(self.check_column)..self.columns.len();
+        if from == to || !movable.contains(&from) || !movable.contains(&to) {
+            return false;
+        }
+        self.rearrange(
+            |column| Some(moved_index(column, from, to)),
+            |table| {
+                let align = table.columns.remove(from);
+                table.columns.insert(to, align);
+                let summary = table.summaries.remove(from);
+                table.summaries.insert(to, summary);
+                for row in &mut table.rows {
+                    let cell = row.remove(from);
+                    row.insert(to, cell);
+                }
+            },
+        );
+        true
+    }
+
+    /// Order the body rows by `column`: numbers by their value whatever
+    /// their unit, then text, and the empty cells at the end either way.
+    /// Returns where each row went, or `None` if they were in order.
+    pub fn sort_rows(&mut self, column: usize, descending: bool) -> Option<Vec<usize>> {
+        if column >= self.columns.len() {
+            return None;
+        }
+        let keys: Vec<SortKey> = (0..self.rows.len())
+            .map(|row| {
+                if self.is_check_cell(row, column) {
+                    return SortKey::Number(f64::from(u8::from(self.is_checked(row))));
+                }
+                if let Some(number) = self.cell_number(row, column) {
+                    return SortKey::Number(number.value);
+                }
+                let text = self
+                    .cell(row, column)
+                    .map(|cell| cell.plain_text().trim().to_lowercase())
+                    .unwrap_or_default();
+                if text.is_empty() {
+                    SortKey::Empty
+                } else {
+                    SortKey::Text(text)
+                }
+            })
+            .collect();
+        let mut order: Vec<usize> = (1..self.rows.len()).collect();
+        order.sort_by(|a, b| keys[*a].order(&keys[*b], descending));
+        if order.is_sorted() {
+            return None;
+        }
+        let mut places = vec![0; self.rows.len()];
+        let mut rows = vec![self.rows[0].clone()];
+        for (place, row) in order.into_iter().enumerate() {
+            places[row] = place + 1;
+            rows.push(self.rows[row].clone());
+        }
+        self.rows = rows;
+        Some(places)
+    }
+
+    /// Whether every typed cell of a row is empty.
+    #[must_use]
+    pub fn row_is_empty(&self, row: usize) -> bool {
+        (0..self.columns.len())
+            .all(|column| self.is_check_cell(row, column) || !self.cell_is_filled(row, column))
+    }
+
+    /// Run `change`, which takes each column to the place `place` tells
+    /// (`None` for a removed one), keeping the formulas on the columns they
+    /// used.
+    fn rearrange(
+        &mut self,
+        place: impl Fn(usize) -> Option<usize>,
+        change: impl FnOnce(&mut Self),
+    ) {
+        let used: Vec<(ColumnRef, Option<usize>, String)> = self
+            .computed
+            .iter()
+            .filter_map(ComputedColumn::expr)
+            .flat_map(|expr| expr.columns().into_iter().cloned().collect::<Vec<_>>())
+            .filter_map(|reference| {
+                let column = self.data_column(&reference)?;
+                Some((reference, place(column), self.column_name(column)))
+            })
+            .collect();
+        change(self);
+        let moved: Vec<(ColumnRef, ColumnRef)> = used
+            .into_iter()
+            .filter(|(reference, column, _)| self.data_column(reference) != *column)
+            .map(|(reference, column, name)| {
+                // A column that is gone is named, so the formula does not
+                // take the one that slid into its place.
+                let new = column.map_or(ColumnRef::Header(name), |column| {
+                    ColumnRef::Index(column + 1)
+                });
+                (reference, new)
+            })
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        for computed in &mut self.computed {
+            if let Some(mut expr) = computed.expr() {
+                expr.change_columns(&|reference| {
+                    moved
+                        .iter()
+                        .find(|(from, _)| from == reference)
+                        .map(|(_, to)| to.clone())
+                });
+                computed.formula = expr.to_string();
+            }
+        }
     }
 
     // Check column.
@@ -377,6 +581,25 @@ impl Table {
         {
             *summary = None;
         }
+    }
+
+    /// Whether `column` is the check column.
+    #[must_use]
+    pub const fn is_check_column(&self, column: usize) -> bool {
+        self.check_column && column == 0
+    }
+
+    /// Give the table a check column: the first one when nothing is typed
+    /// under its header, else a new one before it.
+    pub fn add_check_column(&mut self) -> bool {
+        if self.check_column {
+            return false;
+        }
+        if (1..self.rows.len()).any(|row| self.cell_is_filled(row, 0)) {
+            self.insert_column(0);
+        }
+        self.set_check_column(true);
+        true
     }
 
     /// Whether the cell at `row`, `column` is a check mark rather than text.
@@ -1124,5 +1347,72 @@ mod tests {
         assert_eq!(table.computed()[0].formula, "[Gasto] - [Presupuesto]");
         table.rename_in_formulas(3, "Gasto", "");
         assert_eq!(table.computed()[0].formula, "#4 - [Presupuesto]");
+    }
+
+    #[test]
+    fn formulas_follow_their_columns() {
+        let mut table = Table::from_rows(
+            vec![ColumnAlign::None; 3],
+            vec![
+                vec!["".into(), "B".into(), "".into()],
+                vec!["1".into(), "2".into(), "30".into()],
+            ],
+        );
+        table.add_computed("R", "#3 - #1 * [B]");
+        let result = |table: &Table| table.evaluate().computed_text(0, 0);
+        assert_eq!(result(&table).as_deref(), Some("28"));
+        assert!(table.move_column(0, 2));
+        assert_eq!(table.computed()[0].formula, "#2 - #3 * [B]");
+        assert_eq!(result(&table).as_deref(), Some("28"));
+        table.insert_column(0);
+        assert_eq!(result(&table).as_deref(), Some("28"));
+        // The copy has the same header: the formula stays on the original.
+        assert!(table.duplicate_column(1));
+        assert!(table.move_column(1, 3));
+        assert_eq!(result(&table).as_deref(), Some("28"));
+        // The column that slides into the place of a removed one is not used.
+        let gone = table.columns().len() - 1;
+        assert!(table.remove_column(gone));
+        assert_eq!(result(&table), None);
+    }
+
+    #[test]
+    fn rows_sort_by_number_whatever_the_unit() {
+        let cell = |text: &str| vec![Inline::from(text)];
+        let mut table = Table::from_rows(
+            vec![ColumnAlign::None],
+            ["Cantidad", "20u", "", "poco", "9lb", "8,5Kg"]
+                .map(cell)
+                .into(),
+        );
+        let column = |table: &Table| -> Vec<String> {
+            table.rows()[1..]
+                .iter()
+                .map(|row| row[0].text().to_owned())
+                .collect()
+        };
+        assert_eq!(table.sort_rows(0, false), Some(vec![0, 3, 5, 4, 2, 1]));
+        assert_eq!(column(&table), ["8,5Kg", "9lb", "20u", "poco", ""]);
+        assert_eq!(table.sort_rows(0, false), None);
+        assert!(table.sort_rows(0, true).is_some());
+        assert_eq!(column(&table), ["poco", "20u", "9lb", "8,5Kg", ""]);
+    }
+
+    #[test]
+    fn the_check_column_stays_first() {
+        let mut table = shopping();
+        assert!(!table.move_column(0, 2));
+        assert!(!table.move_column(2, 0));
+        assert!(!table.duplicate_column(0));
+        table.insert_column(0);
+        assert!(table.has_check_column());
+        assert_eq!(table.header(1), "");
+        let mut typed = Table::from_rows(
+            vec![ColumnAlign::None],
+            vec![vec!["Artículo".into()], vec!["Pan".into()]],
+        );
+        assert!(typed.add_check_column());
+        assert_eq!(typed.rows()[1][0].text(), "[ ]");
+        assert_eq!(typed.rows()[1][1].text(), "Pan");
     }
 }

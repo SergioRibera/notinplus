@@ -21,6 +21,7 @@ pub mod markdown;
 mod picture;
 mod popup;
 mod profile;
+mod table_width;
 mod theme;
 #[cfg(feature = "toolbar")]
 mod toolbar;

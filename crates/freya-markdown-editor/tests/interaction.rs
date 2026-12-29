@@ -1004,7 +1004,7 @@ fn a_click_on_an_empty_table_cell_types_into_it() {
 }
 
 /// Height of the table cell holding the paragraph showing `text`: the
-/// rect three levels above it (cell, text block, focusable area).
+/// rect two levels above it (cell, focusable area).
 fn cell_height(harness: &Harness, text: &str) -> f32 {
     fn holds(node: &TestingNode, text: &str, depth: usize) -> bool {
         let children = node.children();
@@ -1018,7 +1018,7 @@ fn cell_height(harness: &Harness, text: &str) -> f32 {
     }
     harness
         .runner
-        .find(|node, _| holds(&node, text, 3).then(|| node.layout().area.height()))
+        .find(|node, _| holds(&node, text, 2).then(|| node.layout().area.height()))
         .unwrap_or_else(|| panic!("no cell shows {text:?}"))
 }
 
@@ -1061,8 +1061,7 @@ fn a_tap_on_a_check_mark_ticks_the_row_and_the_total_follows() {
     let mut harness = Harness::new(SHOPPING);
     assert!(!shopping_table(&harness).is_checked(2));
     let (_, y) = text_center(&harness, "Leche");
-    // The check column is the first of five equal columns across the editor.
-    let x = 12. + (600. - 24.) / 5. / 2.;
+    let x = 12. + 24.;
     tap(&mut harness, (x, y));
     let table = shopping_table(&harness);
     assert!(table.is_checked(2));
@@ -1102,6 +1101,193 @@ fn tab_skips_check_marks_and_computed_cells() {
     assert_eq!(table.rows().len(), 4);
     assert_eq!(table.rows()[3][0].text(), "[ ]");
     assert_eq!(table.rows()[3][1].text(), "new");
+}
+
+const PRICES: &str = "\
+| Elemento | Precio | Cantidad |
+|---|---|---|
+| Pollo con un nombre que da vuelta porque es muy largo para su columna | 36 | 8Kg |
+| Arroz | 6,5 | 20u |
+| Papa | 5 | 9lb |
+
+after
+";
+
+fn cell_of(harness: &Harness, row: usize, column: usize) -> TextTarget {
+    TextTarget {
+        block: harness.block(0).block,
+        cell: Some(CellPos { row, column }),
+    }
+}
+
+fn column_texts(harness: &Harness, column: usize) -> Vec<String> {
+    shopping_table(harness)
+        .rows()
+        .iter()
+        .map(|row| row[column].text().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_press_anywhere_in_a_cell_types_into_it() {
+    for touch in [false, true] {
+        let mut harness = Harness::new(PRICES);
+        harness.settle();
+        let (x, y) = text_center(&harness, "36");
+        let tall = cell_height(&harness, "36");
+        assert!(tall > 40., "the long cell did not wrap: {tall}");
+        // Near the bottom of the cell, far under its only line.
+        let below = (x, y + f64::from(tall) - 22.);
+        if touch {
+            tap(&mut harness, below);
+        } else {
+            harness.runner.click_cursor(below);
+            harness.settle();
+        }
+        harness.type_text("9");
+        assert_eq!(column_texts(&harness, 1)[1], "369", "touch: {touch}");
+    }
+}
+
+#[test]
+fn enter_goes_on_to_a_new_row_and_leaves_from_an_empty_one() {
+    let mut harness = Harness::new(PRICES);
+    harness.focus(cell_of(&harness, 3, 2), 0);
+    harness.named(NamedKey::Enter);
+    assert_eq!(shopping_table(&harness).rows().len(), 5);
+    harness.type_text("Sal");
+    assert_eq!(column_texts(&harness, 0)[4], "Sal");
+    harness.named(NamedKey::Enter);
+    harness.named(NamedKey::Enter);
+    harness.named(NamedKey::Enter);
+    assert_eq!(shopping_table(&harness).rows().len(), 6);
+    harness.named(NamedKey::Enter);
+    harness.type_text("out");
+    assert_eq!(shopping_table(&harness).rows().len(), 5);
+    assert_eq!(
+        harness.document().blocks()[1]
+            .kind
+            .content()
+            .map(Inline::text),
+        Some("out")
+    );
+}
+
+/// Where the handle or button named `name` is.
+fn named_center(harness: &Harness, name: &str) -> Option<(f64, f64)> {
+    harness.runner.find(|node, element| {
+        (element.accessibility().builder.label() == Some(name)).then(|| {
+            let area = node.layout().area;
+            (
+                f64::from(area.min_x() + area.width() / 2.),
+                f64::from(area.min_y() + area.height() / 2.),
+            )
+        })
+    })
+}
+
+#[test]
+fn a_column_is_sorted_from_its_handle() {
+    let mut harness = Harness::new(PRICES);
+    harness.focus(cell_of(&harness, 1, 2), 0);
+    let handle = named_center(&harness, "Column options").expect("handle");
+    harness.runner.click_cursor(handle);
+    harness.settle();
+    harness.snapshot("table_column_menu");
+    let sort = named_center(&harness, "Sort ascending").expect("menu");
+    harness.runner.click_cursor(sort);
+    harness.settle();
+    assert_eq!(column_texts(&harness, 2), ["Cantidad", "8Kg", "9lb", "20u"]);
+    harness.controller.undo();
+    harness.settle();
+    assert_eq!(column_texts(&harness, 2), ["Cantidad", "8Kg", "20u", "9lb"]);
+}
+
+fn label_center(harness: &Harness, text: &str) -> Option<(f64, f64)> {
+    harness.runner.find(|node, element| {
+        let label = freya::prelude::Label::try_downcast(element)?;
+        (label.text == text).then(|| {
+            let area = node.layout().area;
+            (f64::from(area.min_x() + 4.), f64::from(area.min_y() + 4.))
+        })
+    })
+}
+
+#[test]
+fn check_boxes_are_added_from_the_side_of_the_table() {
+    let mut harness = Harness::new(PRICES);
+    harness.focus(cell_of(&harness, 1, 1), 0);
+    let side = named_center(&harness, "Add column").expect("side button");
+    tap(&mut harness, side);
+    harness.snapshot("table_add_menu");
+    let checks = label_center(&harness, "Check boxes").expect("menu");
+    tap(&mut harness, checks);
+    harness.snapshot("table_added_checks");
+    assert!(shopping_table(&harness).has_check_column());
+    assert_eq!(shopping_table(&harness).columns().len(), 4);
+}
+
+#[test]
+fn a_finger_opens_the_menu_of_a_row_and_removes_it() {
+    let mut harness = Harness::new(PRICES);
+    harness.focus(cell_of(&harness, 2, 1), 0);
+    let handle = named_center(&harness, "Row options").expect("handle");
+    tap(&mut harness, handle);
+    harness.snapshot("table_row_menu");
+    let remove = label_center(&harness, "Delete row");
+    tap(&mut harness, remove.expect("menu"));
+    assert_eq!(column_texts(&harness, 0)[2..], ["Papa"]);
+    assert!(named_center(&harness, "Move up").is_none(), "still open");
+}
+
+#[test]
+fn a_row_is_dragged_by_its_handle() {
+    let mut harness = Harness::new(PRICES);
+    harness.focus(cell_of(&harness, 3, 1), 1);
+    let from = named_center(&harness, "Row options").expect("handle");
+    let (_, y) = text_center(&harness, "Arroz");
+    harness.runner.press_cursor(from);
+    harness.runner.move_cursor((from.0, from.1 - 12.));
+    harness.runner.move_cursor((from.0, y - 6.));
+    harness.settle();
+    harness.snapshot("table_row_drag");
+    harness.runner.release_cursor((from.0, y - 6.));
+    harness.settle();
+    assert_eq!(column_texts(&harness, 0)[2..], ["Papa", "Arroz"]);
+    // The caret went with its row.
+    harness.type_text("0");
+    assert_eq!(column_texts(&harness, 1)[2], "50");
+}
+
+#[test]
+fn the_button_on_a_divider_adds_a_column_there() {
+    let mut harness = Harness::new(PRICES);
+    let (x, y) = text_center(&harness, "Precio");
+    let column = named_edge(&harness, "Precio");
+    assert!(column < x);
+    harness.runner.move_cursor((column, y));
+    harness.settle();
+    harness.snapshot("table_divider");
+    let button = named_center(&harness, "Add column").expect("button");
+    // The way along the line to the button.
+    harness.runner.move_cursor((column + 6., y - 8.));
+    harness.settle();
+    harness.runner.click_cursor(button);
+    harness.settle();
+    harness.type_text("Marca");
+    assert_eq!(shopping_table(&harness).header(1), "Marca");
+    assert_eq!(shopping_table(&harness).header(2), "Precio");
+}
+
+/// Left edge of the cell showing `text`.
+fn named_edge(harness: &Harness, text: &str) -> f64 {
+    harness
+        .runner
+        .find(|node, element| {
+            let paragraph = (element as &dyn std::any::Any).downcast_ref::<ParagraphElement>()?;
+            (paragraph.to_string() == text).then(|| f64::from(node.layout().area.min_x()) - 8.)
+        })
+        .expect("cell")
 }
 
 #[test]

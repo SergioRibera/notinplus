@@ -204,6 +204,7 @@ impl Component for TotalCell {
                             .color(if has_total { colors.text } else { colors.muted })
                             .maybe(has_total, |value| value.font_weight(FontWeight::BOLD))
                             .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis)
                             .text(value),
                     )
                     .maybe_child(editable.then(|| {
@@ -418,56 +419,113 @@ impl Component for ComputedHeader {
     }
 }
 
-/// Tool button that adds a computed column to the table.
-#[derive(Clone, PartialEq)]
-pub(crate) struct AddComputedButton {
-    pub(crate) shared: Shared,
-    pub(crate) block: BlockId,
-    pub(crate) suggested_header: String,
+/// What [`AddColumnButton`] has open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Adding {
+    Nothing,
+    Kind,
+    Computed,
 }
 
-impl Component for AddComputedButton {
+/// Button along the right side of a table that adds a column to it: a
+/// typed one, a calculated one or check marks.
+#[derive(Clone, PartialEq)]
+pub(crate) struct AddColumnButton {
+    pub(crate) shared: Shared,
+    pub(crate) block: BlockId,
+    pub(crate) columns: usize,
+    /// Whether the table already has check marks.
+    pub(crate) checks: bool,
+    pub(crate) height: f32,
+}
+
+impl Component for AddColumnButton {
     fn render(&self) -> impl IntoElement {
-        let mut open = use_state(|| false);
+        let mut adding = use_state(|| Adding::Nothing);
         let theme = &self.shared.theme;
         let colors = &theme.colors;
         let controller = self.shared.controller;
-        let block = self.block;
+        let (block, columns) = (self.block, self.columns);
         let button = rect()
-            .padding((3., 8.))
+            .width(Size::fill())
+            .height(Size::px(self.height))
             .corner_radius(6.)
-            .background(if open() {
-                colors.popup_selected
-            } else {
+            .center()
+            .background(if adding() == Adding::Nothing {
                 colors.code_background
+            } else {
+                colors.popup_selected
             })
             .cursor(CursorIcon::Pointer)
+            .a11y_alt(theme.labels.get(Label::AddColumn).to_owned())
             .on_press(move |event: Event<PressEventData>| {
                 event.stop_propagation();
-                open.toggle();
+                let open = adding() != Adding::Nothing;
+                adding.set(if open { Adding::Nothing } else { Adding::Kind });
             })
             .child(
-                label()
-                    .font_size(11.5)
+                SvgViewer::new(lucide::plus())
                     .color(colors.muted)
-                    .text(theme.labels.get(Label::TableComputedColumn).to_owned()),
+                    .width(Size::px(14.))
+                    .height(Size::px(14.)),
             )
             .into_element();
-        let popup = open().then(|| {
-            FormulaEditor {
-                theme: theme.clone(),
-                header: self.suggested_header.clone(),
-                formula: String::new(),
-                on_save: EventHandler::new(move |(header, formula): (String, String)| {
-                    controller.table_add_computed(block, &header, &formula);
-                }),
-                on_remove: None,
-                on_done: EventHandler::new(move |()| open.set(false)),
+        let popup = match adding() {
+            Adding::Nothing => None,
+            Adding::Kind => {
+                let close = EventHandler::new(move |()| adding.set(Adding::Nothing));
+                let item = |label: Label, icon: Bytes, run: Box<dyn FnMut()>| {
+                    MenuItem::new(theme.labels.get(label), run).icon(icon, colors.popup_muted)
+                };
+                let mut rows = vec![
+                    item(
+                        Label::AddColumn,
+                        lucide::plus(),
+                        Box::new(move || controller.table_insert_column(block, columns)),
+                    )
+                    .row(0, colors, Some(close.clone())),
+                    item(
+                        Label::TableComputedColumn,
+                        lucide::square_function(),
+                        Box::new(move || adding.set(Adding::Computed)),
+                    )
+                    .row(1, colors, None),
+                ];
+                if !self.checks {
+                    rows.push(
+                        item(
+                            Label::TableChecks,
+                            lucide::square_check(),
+                            Box::new(move || controller.table_add_checks(block)),
+                        )
+                        .row(2, colors, Some(close)),
+                    );
+                }
+                Some(
+                    popup_frame(colors)
+                        .key("kind")
+                        .padding(4.)
+                        .width(Size::px(220.))
+                        .children(rows)
+                        .into_element(),
+                )
             }
-            .into_element()
-        });
+            Adding::Computed => Some(
+                FormulaEditor {
+                    theme: theme.clone(),
+                    header: String::new(),
+                    formula: String::new(),
+                    on_save: EventHandler::new(move |(header, formula): (String, String)| {
+                        controller.table_add_computed(block, &header, &formula);
+                    }),
+                    on_remove: None,
+                    on_done: EventHandler::new(move |()| adding.set(Adding::Nothing)),
+                }
+                .into_element(),
+            ),
+        };
         Anchored::new(button, popup)
-            .on_dismiss(move || open.set(false))
+            .on_dismiss(move || adding.set(Adding::Nothing))
             .into_element()
     }
 }

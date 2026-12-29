@@ -8,8 +8,8 @@ use freya::clipboard::Clipboard;
 use freya::prelude::*;
 use freya_core::elements::paragraph::{ParagraphCursorExt, ParagraphHolderInner};
 use freya_edit::{
-    EditableConfig, EditableEvent, EditorLine, LONG_PRESS_TIMEOUT, TextEditor as _, TextSelection,
-    TouchEditEvent, use_editable,
+    EditableConfig, EditableEvent, EditorLine, LONG_PRESS_TIMEOUT, TOUCH_SLOP, TextEditor as _,
+    TextSelection, TouchEditEvent, use_editable,
 };
 use freya_engine::prelude::{
     Paint, PaintStyle, PathEffect, RectHeightStyle, RectWidthStyle, SkRect,
@@ -62,7 +62,48 @@ pub(crate) struct TextBlock {
     pub(crate) look: TextLook,
     pub(crate) caret: Option<CaretRequest>,
     pub(crate) placeholder: Option<String>,
+    /// The table cell around the text, all of which edits it.
+    pub(crate) cell: Option<CellLook>,
     pub(crate) shared: Shared,
+}
+
+/// A table cell as painted.
+#[derive(Clone, PartialEq)]
+pub(crate) struct CellLook {
+    pub(crate) width: f32,
+    pub(crate) padding: (f32, f32),
+    pub(crate) background: Color,
+    pub(crate) border: Color,
+    pub(crate) line: f32,
+    pub(crate) layer: Layer,
+}
+
+impl CellLook {
+    /// The cell itself, as tall as the tallest one of its row.
+    pub(crate) fn frame(&self) -> Rect {
+        rect()
+            .width(Size::px(self.width))
+            .height(Size::fill_minimum())
+            .padding(self.padding)
+            .background(self.background)
+            .layer(self.layer)
+            .border(
+                Border::new()
+                    .width(self.line)
+                    .alignment(BorderAlignment::Center)
+                    .fill(self.border),
+            )
+    }
+}
+
+/// How the fingers on a table are being used, so scrolling it sideways and
+/// editing its text do not get in each other's way.
+#[derive(Clone, Default)]
+pub(crate) struct TableTouch {
+    /// The finger down slid the table.
+    pub(crate) slid: Rc<Cell<bool>>,
+    /// The finger down is selecting text.
+    pub(crate) selecting: Rc<Cell<bool>>,
 }
 
 impl Component for TextBlock {
@@ -82,6 +123,7 @@ impl Component for TextBlock {
         let mut dragging = use_state(|| false);
         let mut long_press = use_state(|| None::<TaskHandle>);
         let scroll_views = use_hook(EnclosingScrollViews::get);
+        let table_touch = use_hook(|| try_consume_context::<TableTouch>().unwrap_or_default());
         let mut menu = use_state(|| None::<OpenMenu>);
         // What the marks painted behind the text cover: a block laid out far
         // below has no space left to fill, and nothing without a size paints.
@@ -104,6 +146,15 @@ impl Component for TextBlock {
         let role = self.role;
         let place = self.place;
         let read_only = shared.read_only;
+
+        // In a cell the presses land anywhere in it, not only on the text.
+        let in_text = move |element: CursorPoint, global: CursorPoint| {
+            if place == TextPlace::Cell {
+                (global - area.peek().origin.to_f64()).to_point()
+            } else {
+                element
+            }
+        };
 
         let is_focused = focus().is_focused();
         use_side_effect(move || {
@@ -565,7 +616,7 @@ impl Component for TextBlock {
                 }
                 Key::Named(NamedKey::Enter) if !shift && rich => {
                     if place == TextPlace::Cell {
-                        controller.step(target, true);
+                        controller.enter_cell(target);
                     } else {
                         let caret = model(cursor_pos);
                         let range = model_selection
@@ -765,10 +816,17 @@ impl Component for TextBlock {
         let reveal_for_press = reveal.clone();
         let shared_for_press = shared.clone();
         let command_for_press = command_held;
+        let in_cell = self.cell.is_some();
+        let slid = Rc::clone(&table_touch.slid);
+        let slid_for_lift = Rc::clone(&slid);
         let on_focus_press = move |event: Event<FocusPressEventData>| {
             #[cfg(feature = "sismo")]
             sismo::scope!("markdown::focus_press");
-            let location = event.element_location();
+            // The lift of the finger that slid the table.
+            if slid.get() && matches!(event.data(), FocusPressEventData::Touch(_)) {
+                return;
+            }
+            let location = in_text(event.element_location(), event.global_location());
             let link = link_at(&holder.read(), location, &content_for_press);
             #[allow(clippy::cast_possible_truncation, reason = "element coordinates")]
             abbreviation.set_if_modified(
@@ -809,7 +867,11 @@ impl Component for TextBlock {
                         reveal_for_press.borrow().as_ref(),
                     ));
                 }
-                a11y_id.request_focus();
+                // The finger may be about to slide the table: its lift takes
+                // the focus if it did not.
+                if !in_cell || content_for_press.is_empty() {
+                    a11y_id.request_focus();
+                }
                 menu.set_if_modified(None);
                 return;
             }
@@ -849,7 +911,7 @@ impl Component for TextBlock {
             if read_only || content_for_touch.is_empty() {
                 return;
             }
-            let location = event.element_location;
+            let location = in_text(event.element_location, event.global_location);
             // An image or a formula opens its menu instead, see `on_focus_press`:
             // the finger lifting there must not raise the keyboard.
             if atom_at(&holder.read(), location, &content_for_touch).is_some() {
@@ -857,6 +919,7 @@ impl Component for TextBlock {
             }
             editable.process_touch(TouchEditEvent::Down { location });
             let scroll_views = scroll_views.clone();
+            let selecting = Rc::clone(&table_touch.selecting);
             let reveal = reveal_for_touch.clone();
             let task = spawn(async move {
                 timer(LONG_PRESS_TIMEOUT).await;
@@ -868,6 +931,7 @@ impl Component for TextBlock {
                     holder: &holder.read(),
                 });
                 if editable.touch().peek().is_selecting() {
+                    selecting.set(true);
                     scroll_views.take_over_drag();
                     a11y_id.request_focus();
                     controller.set_selection(rope_selection(
@@ -883,6 +947,7 @@ impl Component for TextBlock {
         };
 
         let reveal_for_move = reveal.clone();
+        let slid_for_move = Rc::clone(&slid_for_lift);
         let on_global_pointer_move = move |event: Event<PointerEventData>| {
             if let PointerEventData::Touch(_) = event.data() {
                 #[cfg(feature = "sismo")]
@@ -893,8 +958,14 @@ impl Component for TextBlock {
                     return;
                 }
                 let origin = area.read().to_f64();
+                let mut location = (event.global_location() - origin.min()).to_point();
+                if slid_for_move.get() {
+                    // The text goes along with a finger that slides the table:
+                    // seen from here it stays where it was, like a tap.
+                    location.x = 2.0f64.mul_add(TOUCH_SLOP, location.x);
+                }
                 editable.process_touch(TouchEditEvent::Move {
-                    location: (event.global_location() - origin.min()).to_point(),
+                    location,
                     editor_line: EditorLine::SingleParagraph,
                     holder: &holder.read(),
                 });
@@ -943,6 +1014,10 @@ impl Component for TextBlock {
                     editor_line: EditorLine::SingleParagraph,
                     holder: &holder.read(),
                 });
+                // A finger that went elsewhere leaves the caret where it is.
+                if !touch.is_pressed() && !touch.is_selecting() {
+                    return;
+                }
                 if touch.is_pressed() {
                     a11y_id.request_focus();
                 }
@@ -1217,53 +1292,69 @@ impl Component for TextBlock {
                 .height(Size::px(*drawn_height.read()))
         });
 
+        let field = rect()
+            .a11y_id(a11y_id)
+            .a11y_focusable(!read_only)
+            // A text input role makes the platform raise its input
+            // method; read only text is a plain paragraph.
+            .a11y_role(if read_only {
+                AccessibilityRole::Paragraph
+            } else {
+                AccessibilityRole::MultilineTextInput
+            })
+            .width(Size::fill())
+            .on_key_down(on_key_down)
+            .on_key_up(on_key_up)
+            .on_ime_preedit(on_ime_preedit)
+            .on_ime_edit(on_ime_edit)
+            .on_global_pointer_move(on_global_pointer_move)
+            .on_global_pointer_up(on_global_pointer_up)
+            .maybe_child(background)
+            .child(paragraph.layer(Layer::Relative(1)))
+            .children(tags);
+        let pressable = |area: Rect| {
+            area.cursor(if read_only {
+                CursorIcon::Default
+            } else {
+                CursorIcon::Text
+            })
+            .on_focus_press(on_focus_press)
+            .on_touch_start(on_touch_start)
+        };
+        let bubble = abbreviation
+            .read()
+            .clone()
+            .filter(|_| read_only || is_focused)
+            .map(|(title, x, y)| abbreviation_bubble(&shared.theme, title, x, y));
+        let selection_controls = (is_focused && !read_only).then(|| {
+            TextSelectionControls::new(editable, holder, rope_text.clone(), on_toolbar_action)
+                .paragraph_area(area())
+                .visible_area(area())
+                .text_align(self.look.align)
+        });
+        if let Some(cell) = &self.cell {
+            return pressable(cell.frame())
+                .child(field)
+                .maybe_child(bubble)
+                .child(
+                    // What opens over the page is not the cell: its presses
+                    // must not edit the text.
+                    rect()
+                        .on_pointer_down(|event: Event<PointerEventData>| event.stop_propagation())
+                        .on_pointer_press(|event: Event<PointerEventData>| event.stop_propagation())
+                        .on_touch_start(|event: Event<TouchEventData>| event.stop_propagation())
+                        .maybe_child(popup)
+                        .maybe_child(selection_controls),
+                );
+        }
         // The popup is a sibling of the editable area, not a child, so
         // presses and drags inside it never reach the text editor handlers.
         rect()
             .width(Size::fill())
-            .child(
-                rect()
-                    .a11y_id(a11y_id)
-                    .a11y_focusable(!read_only)
-                    // A text input role makes the platform raise its input
-                    // method; read only text is a plain paragraph.
-                    .a11y_role(if read_only {
-                        AccessibilityRole::Paragraph
-                    } else {
-                        AccessibilityRole::MultilineTextInput
-                    })
-                    .width(Size::fill())
-                    .cursor(if read_only {
-                        CursorIcon::Default
-                    } else {
-                        CursorIcon::Text
-                    })
-                    .on_key_down(on_key_down)
-                    .on_key_up(on_key_up)
-                    .on_ime_preedit(on_ime_preedit)
-                    .on_ime_edit(on_ime_edit)
-                    .on_focus_press(on_focus_press)
-                    .on_touch_start(on_touch_start)
-                    .on_global_pointer_move(on_global_pointer_move)
-                    .on_global_pointer_up(on_global_pointer_up)
-                    .maybe_child(background)
-                    .child(paragraph.layer(Layer::Relative(1)))
-                    .children(tags),
-            )
-            .maybe_child(
-                abbreviation
-                    .read()
-                    .clone()
-                    .filter(|_| read_only || is_focused)
-                    .map(|(title, x, y)| abbreviation_bubble(&shared.theme, title, x, y)),
-            )
+            .child(pressable(field))
+            .maybe_child(bubble)
             .maybe_child(popup)
-            .maybe_child((is_focused && !read_only).then(|| {
-                TextSelectionControls::new(editable, holder, rope_text.clone(), on_toolbar_action)
-                    .paragraph_area(area())
-                    .visible_area(area())
-                    .text_align(self.look.align)
-            }))
+            .maybe_child(selection_controls)
     }
 }
 

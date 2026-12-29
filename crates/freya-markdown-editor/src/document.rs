@@ -22,6 +22,7 @@ pub use inline::{
     diff, utf16_len,
 };
 pub use properties::Properties;
+pub(crate) use table::moved_index;
 pub use table::{
     Aggregate, Column, ColumnAlign, ComputedCell, ComputedColumn, Evaluated, Scope, Summary, Table,
     Total,

@@ -11,8 +11,8 @@ use freya::prelude::*;
 
 use crate::document::{
     Align, Atom, Block, BlockId, BlockKind, BlockType, CalloutKind, Caret, CellPos, Column,
-    Document, Inline, Link, MarkFamily, MarkKind, Rgba, Summary, Table, TextRole, TextTarget,
-    utf16_len,
+    ColumnAlign, Document, Inline, Link, MarkFamily, MarkKind, Rgba, Summary, Table, TextRole,
+    TextTarget, moved_index, utf16_len,
 };
 use crate::editor::SuggestionAction;
 use crate::markdown::{Dialect, ParseOptions};
@@ -26,6 +26,13 @@ pub struct Selection {
     pub target: TextTarget,
     pub anchor: usize,
     pub head: usize,
+}
+
+/// Where the caret goes when the cells of a table change.
+enum CaretMove {
+    To(CellPos),
+    /// Along with the cell it is in.
+    Follow(Box<dyn Fn(CellPos) -> CellPos>),
 }
 
 impl Selection {
@@ -1682,40 +1689,150 @@ impl EditorController {
         });
     }
 
-    pub fn table_insert_row(&self) {
-        self.edit_table(|table, cell| {
-            table.insert_row(cell.row + 1);
-            Some(CellPos {
-                row: cell.row + 1,
-                column: cell.column,
+    /// Insert an empty row before row `at` of the table `block` and put the
+    /// caret in it. The header stays first.
+    pub fn table_insert_row(&self, block: BlockId, at: usize) {
+        self.edit_table_cells(block, |table| {
+            let row = at.clamp(1, table.rows().len());
+            table.insert_row(row);
+            Some(CaretMove::To(CellPos {
+                row,
+                column: usize::from(table.has_check_column() && table.columns().len() > 1),
+            }))
+        });
+    }
+
+    /// Insert an empty column before column `at` of the table `block` and
+    /// put the caret in its header.
+    pub fn table_insert_column(&self, block: BlockId, at: usize) {
+        self.edit_table_cells(block, |table| {
+            let column = at.clamp(usize::from(table.has_check_column()), table.columns().len());
+            table.insert_column(column);
+            Some(CaretMove::To(CellPos { row: 0, column }))
+        });
+    }
+
+    pub fn table_remove_row(&self, block: BlockId, row: usize) {
+        self.edit_table_cells(block, |table| {
+            table.remove_row(row).then(|| {
+                let last = table.rows().len() - 1;
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    row: if cell.row > row {
+                        cell.row - 1
+                    } else {
+                        cell.row
+                    }
+                    .min(last),
+                    ..cell
+                }))
             })
         });
     }
 
-    pub fn table_insert_column(&self) {
-        self.edit_table(|table, cell| {
-            table.insert_column(cell.column + 1);
-            Some(CellPos {
-                row: cell.row,
-                column: cell.column + 1,
+    pub fn table_remove_column(&self, block: BlockId, column: usize) {
+        self.edit_table_cells(block, |table| {
+            table.remove_column(column).then(|| {
+                let last = table.columns().len() - 1;
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    column: if cell.column > column {
+                        cell.column - 1
+                    } else {
+                        cell.column
+                    }
+                    .min(last),
+                    ..cell
+                }))
             })
         });
     }
 
-    pub fn table_remove_row(&self) {
-        self.edit_table(|table, cell| {
-            table.remove_row(cell.row).then(|| CellPos {
-                row: cell.row.min(table.rows().len() - 1),
-                column: cell.column,
+    /// Copy row `row` of the table `block` right under itself.
+    pub fn table_duplicate_row(&self, block: BlockId, row: usize) {
+        self.edit_table_cells(block, |table| {
+            table.duplicate_row(row).then(|| {
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    row: cell.row + usize::from(cell.row > row),
+                    ..cell
+                }))
             })
         });
     }
 
-    pub fn table_remove_column(&self) {
-        self.edit_table(|table, cell| {
-            table.remove_column(cell.column).then(|| CellPos {
-                row: cell.row,
-                column: cell.column.min(table.columns().len() - 1),
+    /// Copy column `column` of the table `block` right after itself.
+    pub fn table_duplicate_column(&self, block: BlockId, column: usize) {
+        self.edit_table_cells(block, |table| {
+            table.duplicate_column(column).then(|| {
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    column: cell.column + usize::from(cell.column > column),
+                    ..cell
+                }))
+            })
+        });
+    }
+
+    /// Take row `from` of the table `block` to position `to`. The caret goes
+    /// along.
+    pub fn table_move_row(&self, block: BlockId, from: usize, to: usize) {
+        self.edit_table_cells(block, |table| {
+            table.move_row(from, to).then(|| {
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    row: moved_index(cell.row, from, to),
+                    ..cell
+                }))
+            })
+        });
+    }
+
+    /// Take column `from` of the table `block` to position `to`. The caret
+    /// goes along.
+    pub fn table_move_column(&self, block: BlockId, from: usize, to: usize) {
+        self.edit_table_cells(block, |table| {
+            table.move_column(from, to).then(|| {
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    column: moved_index(cell.column, from, to),
+                    ..cell
+                }))
+            })
+        });
+    }
+
+    /// Order the rows of the table `block` by `column`, see
+    /// [`Table::sort_rows`].
+    pub fn table_sort(&self, block: BlockId, column: usize, descending: bool) {
+        self.edit_table_cells(block, |table| {
+            table.sort_rows(column, descending).map(|places| {
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    row: places.get(cell.row).copied().unwrap_or(cell.row),
+                    ..cell
+                }))
+            })
+        });
+    }
+
+    /// Align the text of `column` of the table `block`.
+    pub fn table_set_align(&self, block: BlockId, column: usize, align: ColumnAlign) {
+        self.edit_table_block(block, |table| {
+            let changed = table.columns().get(column).is_some_and(|now| *now != align);
+            table.set_align(column, align);
+            changed
+        });
+    }
+
+    /// Give the table `block` a check column, see
+    /// [`Table::add_check_column`].
+    pub fn table_add_checks(&self, block: BlockId) {
+        self.edit_table_cells(block, |table| {
+            let before = table.columns().len();
+            table.add_check_column().then(|| {
+                let added = table.columns().len() - before;
+                CaretMove::Follow(Box::new(move |cell| CellPos {
+                    column: if added == 0 && cell.row > 0 {
+                        cell.column.max(1)
+                    } else {
+                        cell.column + added
+                    },
+                    ..cell
+                }))
             })
         });
     }
@@ -1723,15 +1840,6 @@ impl EditorController {
     /// Tick or untick body row `row` of the table `block`.
     pub fn table_toggle_check(&self, block: BlockId, row: usize) {
         self.edit_table_block(block, |table| table.toggle_check(row));
-    }
-
-    /// Give the table `block` a check column (or take it away).
-    pub fn table_set_checks(&self, block: BlockId, checks: bool) {
-        self.edit_table_block(block, |table| {
-            let changed = table.has_check_column() != checks;
-            table.set_check_column(checks);
-            changed
-        });
     }
 
     /// Show `summary` under `column` of the table `block`, or nothing.
@@ -1783,35 +1891,53 @@ impl EditorController {
         });
     }
 
+    /// An undoable edit of the table `block` that changes which cells there
+    /// are, telling where the caret goes.
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_edit_table"))]
-    fn edit_table(&self, edit: impl FnOnce(&mut Table, CellPos) -> Option<CellPos>) {
+    fn edit_table_cells(&self, block: BlockId, edit: impl FnOnce(&mut Table) -> Option<CaretMove>) {
         self.update(|state| {
-            let Some(selection) = state.selection else {
+            if state.read_only {
                 return;
-            };
-            let Some(cell) = selection.target.cell else {
-                return;
-            };
+            }
             let mut document = Document::clone(&state.document);
-            let Some(BlockKind::Table(table)) = document
-                .block_mut(selection.target.block)
-                .map(|block| &mut block.kind)
+            let Some(BlockKind::Table(table)) =
+                document.block_mut(block).map(|block| &mut block.kind)
             else {
                 return;
             };
-            let Some(next) = edit(table, cell) else {
+            let Some(caret) = edit(table) else {
                 return;
+            };
+            let current = state
+                .selection
+                .filter(|selection| selection.target.block == block);
+            let next = match caret {
+                CaretMove::To(cell) => Some(Selection::caret(
+                    TextTarget {
+                        block,
+                        cell: Some(cell),
+                    },
+                    0,
+                )),
+                CaretMove::Follow(place) => current.and_then(|selection| {
+                    Some(Selection {
+                        target: TextTarget {
+                            block,
+                            cell: Some(place(selection.target.cell?)),
+                        },
+                        ..selection
+                    })
+                }),
             };
             state.record(None);
             state.document = Rc::new(document);
             state.changed();
-            state.request_caret(Selection::caret(
-                TextTarget {
-                    block: selection.target.block,
-                    cell: Some(next),
-                },
-                0,
-            ));
+            let next = next.filter(|next| state.document.inline(next.target).is_some());
+            match next {
+                Some(next) => state.request_caret(clamp(&state.document, next)),
+                None if current.is_some() => state.selection = None,
+                None => {}
+            }
         });
     }
 
@@ -2370,9 +2496,7 @@ impl EditorController {
         let Some((rows, columns, checks)) = shape else {
             return;
         };
-        // Check marks are not typed into: the first typed column of a
-        // body row is the one after them.
-        let first_column = usize::from(checks && columns > 1);
+        // Check marks are not typed into.
         let is_check =
             |index: usize| checks && columns > 1 && index % columns == 0 && index >= columns;
         let mut index = cell.row * columns + cell.column;
@@ -2391,13 +2515,7 @@ impl EditorController {
             }
         }
         if index >= rows * columns {
-            self.edit_table(|table, _| {
-                table.insert_row(rows);
-                Some(CellPos {
-                    row: rows,
-                    column: first_column,
-                })
-            });
+            self.table_insert_row(target.block, rows);
             return;
         }
         let next = CellPos {
@@ -2411,6 +2529,33 @@ impl EditorController {
             },
             0,
         );
+    }
+
+    /// Enter inside a table: next cell, a new row past the last one. In a
+    /// last row left empty it leaves the table instead, taking that row away.
+    #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_enter_cell"))]
+    pub(crate) fn enter_cell(&self, target: TextTarget) {
+        let Some(cell) = target.cell else {
+            return;
+        };
+        let rows = self.peek(
+            |state| match state.document.block(target.block).map(|b| &b.kind) {
+                Some(BlockKind::Table(table)) => {
+                    let rows = table.rows().len();
+                    (cell.row > 0 && cell.row + 1 == rows && table.row_is_empty(cell.row))
+                        .then_some(rows)
+                }
+                _ => None,
+            },
+        );
+        let Some(rows) = rows else {
+            self.next_cell(target, false);
+            return;
+        };
+        self.exit_block(target, false);
+        if rows > 2 {
+            self.table_remove_row(target.block, cell.row);
+        }
     }
 
     /// Remove the trigger text in `range` and run the picked action.

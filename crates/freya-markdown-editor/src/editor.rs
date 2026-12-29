@@ -1,6 +1,7 @@
 //! The [`MarkdownEditor`] component.
 
 mod block;
+mod grid;
 pub(crate) mod header;
 mod hint;
 mod image;

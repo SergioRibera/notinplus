@@ -477,6 +477,80 @@ impl MenuItem {
     }
 }
 
+/// One of the buttons of a [`choice_row`].
+pub(crate) struct Choice {
+    pub(crate) icon: Bytes,
+    pub(crate) name: String,
+    pub(crate) selected: bool,
+    pub(crate) enabled: bool,
+    pub(crate) on_press: EventHandler<()>,
+}
+
+impl Choice {
+    pub(crate) fn enabled(self, enabled: bool) -> Self {
+        Self { enabled, ..self }
+    }
+}
+
+/// A menu row named `text` with a button for each way to do it.
+pub(crate) fn choice_row(
+    key: usize,
+    text: &str,
+    colors: &EditorColors,
+    choices: impl IntoIterator<Item = Choice>,
+) -> Element {
+    let buttons = choices.into_iter().map(|choice| {
+        let on_press = choice.on_press;
+        rect()
+            .width(Size::px(36.))
+            .height(Size::px(32.))
+            .center()
+            .corner_radius(6.)
+            .background(if choice.selected {
+                colors.popup_selected
+            } else {
+                Color::TRANSPARENT
+            })
+            .opacity(if choice.enabled { 1. } else { 0.35 })
+            .a11y_alt(choice.name)
+            .maybe(choice.enabled, |button| {
+                button
+                    .cursor(CursorIcon::Pointer)
+                    .on_press(move |event: Event<PressEventData>| {
+                        event.stop_propagation();
+                        if !ends_a_scroll(event.data()) {
+                            on_press.call(());
+                        }
+                    })
+            })
+            .child(
+                SvgViewer::new(choice.icon)
+                    .color(colors.popup_text)
+                    .width(Size::px(17.))
+                    .height(Size::px(17.)),
+            )
+            .into_element()
+    });
+    rect()
+        .key(key)
+        .width(Size::fill())
+        .height(Size::px(MENU_ROW))
+        .padding((0., 4., 0., 10.))
+        .horizontal()
+        .content(Content::flex())
+        .cross_align(Alignment::center())
+        .child(
+            label()
+                .width(Size::flex(1.))
+                .font_size(13.5)
+                .color(colors.popup_text)
+                .max_lines(1)
+                .text(text.to_owned()),
+        )
+        .children(buttons)
+        .into_element()
+}
+
 /// Colors of a text field inside a popup.
 pub(crate) fn input_colors(colors: &EditorColors) -> InputColorsThemePartial {
     InputColorsThemePartial {

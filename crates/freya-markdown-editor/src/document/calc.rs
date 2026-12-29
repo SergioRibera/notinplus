@@ -516,6 +516,27 @@ impl Expr {
         walk(&mut self.0, from, to);
     }
 
+    /// Replace every column reference `change` has another one for, all at
+    /// once so columns can trade places.
+    pub fn change_columns(&mut self, change: &impl Fn(&ColumnRef) -> Option<ColumnRef>) {
+        fn walk(node: &mut Node, change: &impl Fn(&ColumnRef) -> Option<ColumnRef>) {
+            match node {
+                Node::Number(_) => {}
+                Node::Column(reference) => {
+                    if let Some(new) = change(reference) {
+                        *reference = new;
+                    }
+                }
+                Node::Negate(inner) => walk(inner, change),
+                Node::Binary(left, _, right) => {
+                    walk(left, change);
+                    walk(right, change);
+                }
+            }
+        }
+        walk(&mut self.0, change);
+    }
+
     /// Whether the expression combines at least two values.
     #[must_use]
     pub const fn is_compound(&self) -> bool {

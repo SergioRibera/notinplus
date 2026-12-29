@@ -19,8 +19,8 @@ use super::text::{TextBlock, TextLook, TextPlace};
 use crate::controller::CaretRequest;
 use crate::decorator::{CodeContext, MathContext, TransclusionContext};
 use crate::document::{
-    Align, Block, BlockId, BlockKind, BlockType, CalloutKind, CellPos, Column, ColumnAlign,
-    HeadingLevel, Inline, ListKind, Properties, Table, TextRole, TextTarget, Transclusion,
+    Align, Block, BlockId, BlockKind, BlockType, CalloutKind, HeadingLevel, Inline, ListKind,
+    Properties, TextRole, TextTarget, Transclusion,
 };
 use crate::labels::Label;
 use crate::popup::MenuItem;
@@ -164,7 +164,7 @@ impl Frame {
 }
 
 impl BlockView {
-    fn text(
+    pub(super) fn text(
         &self,
         target: TextTarget,
         content: &Inline,
@@ -182,6 +182,7 @@ impl BlockView {
                 .caret
                 .filter(|request| request.selection.target == target),
             placeholder: self.placeholder.clone(),
+            cell: None,
             shared: self.shared.clone(),
         }
     }
@@ -969,244 +970,6 @@ impl BlockView {
         })
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "cells, totals and tools of one table"
-    )]
-    #[cfg_attr(feature = "sismo", sismo::function("markdown::block_table"))]
-    fn table(&self, table: &Table) -> Element {
-        let theme = &self.shared.theme;
-        let colors = &theme.colors;
-        let controller = self.shared.controller;
-        let block = self.block.id;
-        let read_only = self.shared.read_only;
-        let in_table = self
-            .focused
-            .is_some_and(|target| target.block == block && target.cell.is_some());
-        let editing = in_table && !read_only;
-        let evaluated = table.evaluate();
-        let checks = table.has_check_column();
-        let data_columns = table.columns().len();
-        let shown_columns = data_columns + table.computed().len();
-        #[allow(clippy::cast_precision_loss, reason = "a handful of columns")]
-        let column_width = Size::percent(100. / shown_columns.max(1) as f32);
-        let cell_frame = |column: usize, header: bool| {
-            rect()
-                .key(column)
-                .width(column_width.clone())
-                .height(Size::fill_minimum())
-                .padding((theme.px(6.), theme.px(8.)))
-                .border(
-                    Border::new()
-                        .width(theme.px(0.5))
-                        .alignment(BorderAlignment::Center)
-                        .fill(colors.border),
-                )
-                .maybe(header, |cell| cell.background(colors.code_background))
-        };
-        // A cell that cannot be calculated names the column to look at.
-        let computed_cell = |column: usize, value: Option<String>, unread: Option<usize>| {
-            let (text, size) = value.map_or_else(
-                || {
-                    let why = unread.map_or_else(String::new, |unread| {
-                        format!(
-                            "{} {}",
-                            theme.labels.get(Label::NoNumberIn),
-                            table.column_name(unread)
-                        )
-                    });
-                    (why, theme.px(10.5))
-                },
-                |value| (value, theme.body_size),
-            );
-            cell_frame(column, false)
-                .background(colors.code_background.with_a(80))
-                .child(
-                    label()
-                        .width(Size::fill())
-                        .color(colors.muted)
-                        .font_size(size)
-                        .text_align(TextAlign::Right)
-                        .text(text),
-                )
-                .into_element()
-        };
-        let rows = table.rows().iter().enumerate().map(|(row, cells)| {
-            let header = row == 0;
-            let checked = table.is_checked(row);
-            let typed = cells.iter().enumerate().map(|(column, cell)| {
-                if table.is_check_cell(row, column) {
-                    return cell_frame(column, header)
-                        .cross_align(Alignment::center())
-                        .child(super::table::check_mark(&self.shared, block, row, checked))
-                        .into_element();
-                }
-                let target = TextTarget {
-                    block,
-                    cell: Some(CellPos { row, column }),
-                };
-                let align = match table.columns().get(column) {
-                    Some(ColumnAlign::Center) => TextAlign::Center,
-                    Some(ColumnAlign::Right) => TextAlign::Right,
-                    _ => TextAlign::Left,
-                };
-                cell_frame(column, header)
-                    .child(TextBlock {
-                        placeholder: None,
-                        ..self.text(
-                            target,
-                            cell,
-                            TextRole::Rich,
-                            TextPlace::Cell,
-                            TextLook {
-                                weight: header.then_some(FontWeight::BOLD),
-                                color: (checked && !header).then_some(colors.muted),
-                                align,
-                                ..TextLook::default()
-                            },
-                        )
-                    })
-                    .into_element()
-            });
-            let computed = table
-                .computed()
-                .iter()
-                .enumerate()
-                .map(|(index, computed)| {
-                    let column = data_columns + index;
-                    if header {
-                        cell_frame(column, true)
-                            .child(super::table::ComputedHeader {
-                                shared: self.shared.clone(),
-                                block,
-                                index,
-                                header: computed.header.clone(),
-                                formula: computed.formula.clone(),
-                            })
-                            .into_element()
-                    } else {
-                        computed_cell(
-                            column,
-                            evaluated.computed_text(index, row - 1),
-                            evaluated.unread[index][row - 1],
-                        )
-                    }
-                });
-            // Fit content so every cell stretches to the tallest one of its row.
-            rect()
-                .key(row)
-                .horizontal()
-                .content(Content::fit())
-                .width(Size::fill())
-                .children(typed.chain(computed))
-                .into_element()
-        });
-        let totals = (editing || evaluated.has_totals()).then(|| {
-            let columns = (0..data_columns)
-                .map(Column::Data)
-                .chain((0..table.computed().len()).map(Column::Computed));
-            rect()
-                .key(table.rows().len())
-                .horizontal()
-                .content(Content::fit())
-                .width(Size::fill())
-                .children(columns.enumerate().map(|(shown, column)| {
-                    let total = evaluated.totals.get(shown).cloned().flatten();
-                    let summary = total.as_ref().map(|total| total.summary);
-                    let hidden = summary.is_none() && !editing;
-                    cell_frame(shown, false)
-                        .padding((theme.px(3.), theme.px(4.)))
-                        .maybe_child((!hidden).then(|| super::table::TotalCell {
-                            shared: self.shared.clone(),
-                            block,
-                            column,
-                            summary,
-                            total,
-                            numeric: super::table::column_is_numeric(table, column),
-                            checks,
-                            is_check_column: checks && column == Column::Data(0),
-                        }))
-                        .into_element()
-                }))
-                .into_element()
-        });
-        let tools = editing.then(|| {
-            let button = |text: Label, selected: bool, action: Box<dyn Fn()>| {
-                rect()
-                    .padding((3., 8.))
-                    .corner_radius(6.)
-                    .background(if selected {
-                        colors.popup_selected
-                    } else {
-                        colors.code_background
-                    })
-                    .cursor(CursorIcon::Pointer)
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        action();
-                    })
-                    .child(
-                        label()
-                            .font_size(11.5)
-                            .color(if selected { colors.text } else { colors.muted })
-                            .text(theme.labels.get(text).to_owned()),
-                    )
-            };
-            rect()
-                .horizontal()
-                .spacing(6.)
-                .child(button(
-                    Label::TableAddRow,
-                    false,
-                    Box::new(move || controller.table_insert_row()),
-                ))
-                .child(button(
-                    Label::TableAddColumn,
-                    false,
-                    Box::new(move || controller.table_insert_column()),
-                ))
-                .child(button(
-                    Label::TableRemoveRow,
-                    false,
-                    Box::new(move || controller.table_remove_row()),
-                ))
-                .child(button(
-                    Label::TableRemoveColumn,
-                    false,
-                    Box::new(move || controller.table_remove_column()),
-                ))
-                .child(button(
-                    Label::TableChecks,
-                    checks,
-                    Box::new(move || controller.table_set_checks(block, !checks)),
-                ))
-                .child(super::table::AddComputedButton {
-                    shared: self.shared.clone(),
-                    block,
-                    suggested_header: String::new(),
-                })
-        });
-        rect()
-            .width(Size::fill())
-            .spacing(theme.px(6.))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .corner_radius(theme.px(6.))
-                    .overflow(Overflow::Clip)
-                    .border(
-                        Border::new()
-                            .width(1.)
-                            .alignment(BorderAlignment::Inner)
-                            .fill(colors.border),
-                    )
-                    .children(rows)
-                    .maybe_child(totals),
-            )
-            .maybe_child(tools)
-            .into_element()
-    }
-
     /// A transcluded quote, as a decorator shows it or as last seen.
     /// Pressing it follows its source.
     #[cfg_attr(feature = "sismo", sismo::function("markdown::block_transclusion"))]
@@ -1351,7 +1114,7 @@ impl Component for BlockView {
     fn render(&self) -> impl IntoElement {
         let theme = self.shared.theme.clone();
         let fallback = || match &self.block.kind {
-            BlockKind::Table(table) => self.table(table),
+            BlockKind::Table(_) => super::grid::TableView { view: self.clone() }.into_element(),
             BlockKind::TableOfContents => self.table_of_contents(),
             BlockKind::Transclusion(transclusion) => self.transclusion(transclusion),
             _ => rect()
@@ -1493,7 +1256,7 @@ impl Component for BlockView {
 
 /// Phones and tablets have no hover to reveal the drag handle: there it
 /// always shows, faint.
-const TOUCH_FIRST: bool = cfg!(any(target_os = "android", target_os = "ios"));
+pub(super) const TOUCH_FIRST: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
 /// Width of the drag handle column shown when blocks can be reordered.
 const HANDLE: f32 = 20.0;

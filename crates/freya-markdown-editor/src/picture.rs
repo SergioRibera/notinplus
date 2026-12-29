@@ -19,6 +19,7 @@ use crate::document::{
     Atom, BlockKind, ColumnAlign, Document, Inline, ListKind, MarkKind, OBJECT_REPLACEMENT, Table,
     byte_index,
 };
+use crate::table_width::{Overflowing, column_widths};
 use crate::theme::EditorTheme;
 
 /// Indent of one list level or of a quote's text, at zoom 1.
@@ -337,14 +338,19 @@ impl Layout<'_> {
         self.y = bottom + self.theme.block_spacing;
     }
 
-    /// `table` with its computed columns and totals, in columns of the
-    /// same width like the editor.
+    /// `table` with its computed columns and totals, in columns as wide as
+    /// in the editor while they fit.
     fn table(&mut self, table: &Table, indent: f32) {
         let evaluated = table.evaluate();
         let data = table.columns().len();
         let columns = data + table.computed().len();
-        #[allow(clippy::cast_precision_loss, reason = "a handful of columns")]
-        let width = (self.width - indent) / columns.max(1) as f32;
+        let widths = column_widths(
+            table,
+            &evaluated,
+            self.theme,
+            self.width - indent,
+            Overflowing::Squeezes,
+        );
         let align_of = |column: usize| match table.columns().get(column) {
             Some(ColumnAlign::Center) => TextAlign::Center,
             Some(ColumnAlign::None | ColumnAlign::Left) => TextAlign::Left,
@@ -378,7 +384,7 @@ impl Layout<'_> {
                 vec![CellPart::Text(content, base, align)]
             });
             let cells = cells.collect();
-            self.table_row(cells, width, indent, index == 0);
+            self.table_row(cells, &widths, indent, index == 0);
         }
         if evaluated.has_totals() {
             let labels = &self.theme.labels;
@@ -405,20 +411,19 @@ impl Layout<'_> {
                 })
             });
             let cells = cells.collect();
-            self.table_row(cells, width, indent, false);
+            self.table_row(cells, &widths, indent, false);
         }
         self.y += self.theme.block_spacing;
     }
 
-    /// One row of cells `width` wide, each a stack of paragraphs, framed.
-    fn table_row(&mut self, cells: Vec<Vec<CellPart>>, width: f32, indent: f32, header: bool) {
+    /// One row of cells as wide as `widths`, each a stack of paragraphs, framed.
+    fn table_row(&mut self, cells: Vec<Vec<CellPart>>, widths: &[f32], indent: f32, header: bool) {
         let (pad_x, pad_y) = (self.px(8.0), self.px(6.0));
         let top = self.y;
         let first = self.items.len();
-        let count = cells.len();
         let mut bottom = top + pad_y;
         let mut left = indent;
-        for cell in cells {
+        for (cell, &width) in cells.into_iter().zip(widths) {
             let mut y = top + pad_y;
             for part in cell {
                 let (content, base, align) = match part {
@@ -467,7 +472,7 @@ impl Layout<'_> {
         }
         rule(Rect::from_xywh(indent, bottom - line, row.width(), line));
         let mut x = indent;
-        for _ in 0..count {
+        for width in widths {
             rule(Rect::from_xywh(x, top, line, bottom - top));
             x += width;
         }

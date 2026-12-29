@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use freya::prelude::*;
+use freya_markdown_editor::document::{BlockKind, CellPos, TextTarget};
 use freya_markdown_editor::prelude::*;
 use freya_testing::prelude::*;
 
@@ -573,4 +574,136 @@ fn renders_a_table_with_checks_totals_and_a_computed_column() {
     runner.poll_n(std::time::Duration::from_millis(16), 4);
     runner.sync_and_update();
     runner.render_to_file(snapshot_path("table_calculations"));
+}
+
+const WIDE: &str = "\
+Arriba
+
+| Elemento | Precio | Cantidad | Por persona | Tienda | Notas |
+|---|--:|--:|--:|---|---|
+| Pechuga de pollo | 36 | 8Kg | 1,8 | Mercado central | sin hueso |
+| Arroz | 6,5 | 20u | 0,33 | Hipermaxi | |
+| Papa | 5 | 4lb | 0,25 | Feria | lavada |
+
+Abajo
+";
+
+#[derive(Clone, Copy)]
+struct Wide {
+    controller: EditorController,
+    position: ScrollController,
+}
+
+fn wide_app() -> impl IntoElement {
+    let value = use_state(|| format!("{WIDE}{}", "\n\nmás".repeat(30)));
+    let wide = use_consume::<Wide>();
+    rect()
+        .expanded()
+        .background(EditorTheme::dark().colors.surface)
+        .child(
+            ScrollView::new_controlled(wide.position).child(
+                rect().width(Size::fill()).padding(20.).child(
+                    MarkdownEditor::new(value)
+                        .controller(wide.controller)
+                        .width(Size::fill()),
+                ),
+            ),
+        )
+}
+
+/// A finger going from `from` by `by` in small steps.
+fn swipe(runner: &mut TestingRunner, from: (f64, f64), by: (f64, f64)) {
+    let touch = |runner: &mut TestingRunner, name, part: f64| {
+        runner.send_event(PlatformEvent::Touch {
+            name,
+            location: (by.0.mul_add(part, from.0), by.1.mul_add(part, from.1)).into(),
+            finger_id: 1,
+            phase: match name {
+                TouchEventName::TouchStart => TouchPhase::Started,
+                TouchEventName::TouchMove => TouchPhase::Moved,
+                _ => TouchPhase::Ended,
+            },
+            force: None,
+        });
+        runner.sync_and_update();
+    };
+    touch(runner, TouchEventName::TouchStart, 0.);
+    for step in 1..=20 {
+        touch(runner, TouchEventName::TouchMove, f64::from(step) / 20.);
+    }
+    touch(runner, TouchEventName::TouchEnd, 1.);
+}
+
+/// How many cells of the wide table have `typed` in them.
+fn typed_with(wide: &Wide, typed: char) -> usize {
+    let document = wide.controller.document();
+    let BlockKind::Table(table) = &document.blocks()[1].kind else {
+        panic!("table expected");
+    };
+    let cells = table.rows().iter().skip(1).flatten();
+    cells.filter(|cell| cell.text().contains(typed)).count()
+}
+
+/// Where the paragraph showing `text` starts.
+fn left_of(runner: &TestingRunner, text: &str) -> f32 {
+    runner
+        .find(|node, element| {
+            let paragraph = (element as &dyn std::any::Any)
+                .downcast_ref::<freya_core::elements::paragraph::ParagraphElement>()?;
+            (paragraph.to_string() == text).then(|| node.layout().area.min_x())
+        })
+        .expect("text")
+}
+
+#[test]
+fn a_wide_table_slides_under_the_finger_and_the_page_stays() {
+    let (mut runner, wide) = TestingRunner::new(
+        wide_app,
+        (390., 420.).into(),
+        |runner| {
+            let controller =
+                runner.provide_root_context(|| EditorController::create(Document::default()));
+            let position = runner.provide_root_context(|| ScrollController::new(0, 0));
+            runner.provide_root_context(|| Wide {
+                controller,
+                position,
+            })
+        },
+        1.0,
+    );
+    runner.sync_and_update();
+    runner.poll_n(std::time::Duration::from_millis(16), 4);
+    runner.sync_and_update();
+    let block = wide.controller.document().blocks()[1].id;
+    wide.controller.focus(
+        TextTarget {
+            block,
+            cell: Some(CellPos { row: 1, column: 1 }),
+        },
+        0,
+    );
+    runner.poll_n(std::time::Duration::from_millis(16), 4);
+    runner.sync_and_update();
+    runner.render_to_file(snapshot_path("table_wide"));
+    let (first, second) = (left_of(&runner, "Arroz"), left_of(&runner, "Hipermaxi"));
+
+    runner.write_text("9");
+    runner.sync_and_update();
+    assert_eq!(typed_with(&wide, '9'), 1);
+    swipe(&mut runner, (300., 140.), (-150., 8.));
+    runner.render_to_file(snapshot_path("table_wide_slid"));
+    assert!((left_of(&runner, "Arroz") - first).abs() < 0.5);
+    assert!(left_of(&runner, "Hipermaxi") < second - 100.);
+    // The cell kept the focus, and with it the soft keyboard.
+    runner.write_text("7");
+    runner.sync_and_update();
+    assert_eq!(typed_with(&wide, '7'), 1, "the keyboard closed");
+    let position: (i32, i32) = wide.position.into();
+    assert_eq!(position.1, 0, "the page moved");
+
+    let slid = left_of(&runner, "Hipermaxi");
+    swipe(&mut runner, (300., 140.), (6., -100.));
+    assert!((left_of(&runner, "Hipermaxi") - slid).abs() < 0.5);
+    let position: (i32, i32) = wide.position.into();
+    assert!(position.1 < -50, "the page did not move");
 }
