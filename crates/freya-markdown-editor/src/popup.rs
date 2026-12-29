@@ -97,6 +97,34 @@ impl Component for ReportedPopup {
     }
 }
 
+/// How many popups are open below whoever provides it. The mouse moving
+/// over a popup also moves over what lies under it, and no handler of the
+/// popup can stop that: what reacts to the mouse has to look here.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct OpenPopups(State<usize>);
+
+impl OpenPopups {
+    pub(crate) fn new() -> Self {
+        Self(State::create(0))
+    }
+
+    /// Whether any is open, following it.
+    pub(crate) fn any(self) -> bool {
+        *self.0.read() > 0
+    }
+
+    pub(crate) fn peek_any(self) -> bool {
+        *self.0.peek() > 0
+    }
+
+    /// Nothing to do when whoever provides it is gone.
+    fn change(mut self, change: impl FnOnce(usize) -> usize) {
+        if let Some(mut open) = self.0.try_write() {
+            *open = change(*open);
+        }
+    }
+}
+
 /// Region menus, pickers and tooltips must stay inside, provided by the
 /// toolbar to its buttons. `None` means the whole window.
 #[derive(Clone, Copy, PartialEq)]
@@ -178,6 +206,18 @@ impl Component for Popup {
     #[cfg_attr(feature = "sismo", sismo::function("markdown::popup"))]
     fn render(&self) -> impl IntoElement {
         let anchor = self.anchor;
+        let open = use_hook(|| {
+            let open = try_consume_context::<OpenPopups>();
+            if let Some(open) = open {
+                open.change(|count| count + 1);
+            }
+            open
+        });
+        use_drop(move || {
+            if let Some(open) = open {
+                open.change(|count| count.saturating_sub(1));
+            }
+        });
         let mut measured = use_state(Area::default);
         let side = use_hook(|| Rc::new(Cell::new(None::<Side>)));
         // Where a finger went down in the popup and whether it travelled.

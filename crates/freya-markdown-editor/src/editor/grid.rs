@@ -15,8 +15,8 @@ use crate::document::{
 };
 use crate::labels::Label;
 use crate::popup::{
-    Anchored, Choice, MENU_ROW, MenuItem, POPUP_MARGIN, choice_row, menu_separator, popup_bounds,
-    popup_frame,
+    Anchored, Choice, MENU_ROW, MenuItem, OpenPopups, POPUP_MARGIN, choice_row, menu_separator,
+    popup_bounds, popup_frame,
 };
 use crate::table_width::{CELL_PADDING, Overflowing, column_widths};
 use crate::theme::{EditorColors, EditorTheme};
@@ -700,6 +700,8 @@ impl Component for TableView {
         let mut origin = use_state(|| (0f32, 0f32));
         let touch = use_provide_context(TableTouch::default);
         let scroll_views = use_hook(EnclosingScrollViews::get);
+        let popups = use_provide_context(OpenPopups::new);
+        let was_covered = use_hook(|| Rc::new(Cell::new(false)));
         let last_focus = use_hook(|| Rc::new(Cell::new(None::<CellPos>)));
 
         let BlockKind::Table(table) = &self.view.block.kind else {
@@ -839,8 +841,17 @@ impl Component for TableView {
             places: Rc::clone(&places),
             origin,
         };
-        let hovered = *hover.read();
+        // The mouse went its way while a popup was open: what it was over
+        // before says nothing.
+        let covered = popups.any();
+        if was_covered.replace(covered) && !covered {
+            hover.set_if_modified(Hover::default());
+        }
         let chosen = picked();
+        let mut hovered = *hover.read();
+        if covered || chosen.is_some() {
+            hovered.gap = None;
+        }
         let dragging = drag().filter(|drag| drag.over.is_some());
         let stage = rect()
             .on_sized(move |event: Event<SizedEventData>| {
@@ -943,7 +954,9 @@ impl Component for TableView {
             .width(Size::fill())
             .maybe(editable, |view| {
                 view.on_pointer_move(move |event: Event<PointerEventData>| {
-                    if !matches!(event.data(), PointerEventData::Mouse(_)) || drag.peek().is_some()
+                    if !matches!(event.data(), PointerEventData::Mouse(_))
+                        || drag.peek().is_some()
+                        || popups.peek_any()
                     {
                         return;
                     }
@@ -954,7 +967,12 @@ impl Component for TableView {
                         gap,
                     });
                 })
-                .on_pointer_leave(move |_| hover.set_if_modified(Hover::default()))
+                .on_pointer_leave(move |_| {
+                    // Without the mouse the button of an open popup would go.
+                    if !popups.peek_any() {
+                        hover.set_if_modified(Hover::default());
+                    }
+                })
             })
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 slid.set(false);

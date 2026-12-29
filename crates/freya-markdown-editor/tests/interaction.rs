@@ -1279,6 +1279,42 @@ fn the_button_on_a_divider_adds_a_column_there() {
     assert_eq!(shopping_table(&harness).header(2), "Precio");
 }
 
+#[test]
+fn the_mouse_over_a_table_menu_leaves_the_table_alone() {
+    let mut harness = Harness::new(PRICES);
+    let (_, y) = text_center(&harness, "Precio");
+    let divider = named_edge(&harness, "Precio");
+    let side = {
+        harness.runner.move_cursor((divider + 30., y));
+        harness.settle();
+        named_center(&harness, "Add column").expect("side button")
+    };
+    harness.runner.click_cursor(side);
+    harness.settle();
+    let buttons = |harness: &Harness| {
+        harness
+            .runner
+            .find_many(|_, element| {
+                (element.accessibility().builder.label() == Some("Add column")).then_some(())
+            })
+            .len()
+    };
+    assert!(label_center(&harness, "Check boxes").is_some(), "menu");
+    let before = buttons(&harness);
+    harness.runner.move_cursor((divider, y));
+    harness.settle();
+    harness.snapshot("table_menu_hover");
+    assert_eq!(buttons(&harness), before);
+    assert!(label_center(&harness, "Check boxes").is_some(), "closed");
+
+    // Closed, the table follows the mouse again.
+    harness.runner.click_cursor(side);
+    harness.settle();
+    harness.runner.move_cursor((divider, y));
+    harness.settle();
+    assert_eq!(buttons(&harness), before + 1);
+}
+
 /// Left edge of the cell showing `text`.
 fn named_edge(harness: &Harness, text: &str) -> f64 {
     harness
