@@ -7,7 +7,7 @@ use freya::icons::lucide;
 use freya::prelude::*;
 
 use super::Shared;
-use crate::document::{Aggregate, BlockId, Column, Expr, Scope, Summary, Table};
+use crate::document::{Aggregate, BlockId, Column, Expr, Scope, Summary, Table, Total};
 use crate::labels::Label;
 use crate::popup::{Anchored, MenuItem, input_colors, menu_separator, popup_frame};
 use crate::theme::EditorTheme;
@@ -62,8 +62,8 @@ pub(crate) struct TotalCell {
     pub(crate) block: BlockId,
     pub(crate) column: Column,
     pub(crate) summary: Option<Summary>,
-    /// The total as text, when there is a summary.
-    pub(crate) text: Option<String>,
+    /// The total, when there is a summary.
+    pub(crate) total: Option<Total>,
     /// Whether the column holds numbers.
     pub(crate) numeric: bool,
     /// Whether the table has a check column.
@@ -157,13 +157,10 @@ impl Component for TotalCell {
         let editable = !self.shared.read_only;
         // The name of the total sits small above its value, so a narrow
         // column still shows the number whole.
-        let (caption, value) = match (&self.summary, &self.text) {
-            (Some(summary), Some(text)) => (
-                Some(theme.labels.aggregate(summary.op).to_owned()),
-                text.clone(),
-            ),
-            _ => (None, theme.labels.get(Label::Calculate).to_owned()),
-        };
+        let (caption, value) = self.total.as_ref().map_or_else(
+            || (None, theme.labels.get(Label::Calculate).to_owned()),
+            |total| (Some(theme.labels.total_caption(total)), total.text.clone()),
+        );
         let has_total = self.summary.is_some();
         let cell = rect()
             .width(Size::fill())
@@ -190,7 +187,7 @@ impl Component for TotalCell {
                     .width(Size::fill())
                     .font_size(theme.px(10.5))
                     .color(colors.muted)
-                    .max_lines(1)
+                    .max_lines(3)
                     .text(caption)
             }))
             .child(

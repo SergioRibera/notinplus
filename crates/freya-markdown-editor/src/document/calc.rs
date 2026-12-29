@@ -72,6 +72,58 @@ impl Number {
         })
     }
 
+    /// The number in a table cell, which may name its unit or currency:
+    /// `8Kg`, `9 lb`, `20 unidades`, `Bs 15` and `3 (cajas)` read as their
+    /// number. A cell that holds more than one number (`7-10`, `36/6.5`)
+    /// or starts with other words has none.
+    #[must_use]
+    pub fn read(text: &str) -> Option<Self> {
+        if let Some(number) = Self::parse(text) {
+            return Some(number);
+        }
+        let text = text.trim();
+        let start = text.find(|ch: char| ch.is_ascii_digit())?;
+        // A sign or a separator right before the digits belongs to them.
+        let start = text[..start]
+            .trim_end_matches(['-', '−', '+', '.', ','])
+            .len();
+        // `Bs. 15`: the dot ends the currency.
+        let start = start
+            + usize::from(is_currency(text[..start].trim()) && text[start..].starts_with(". "));
+        let currency = text[..start].trim();
+        if !currency.is_empty() && !is_currency(currency) {
+            return None;
+        }
+        let amount = &text[start..];
+        let end = amount
+            .char_indices()
+            .find(|(_, ch)| {
+                !(ch.is_ascii_digit() || matches!(ch, '.' | ',' | '-' | '−' | '+' | ' '))
+            })
+            .map_or(amount.len(), |(at, _)| at);
+        is_unit_text(amount[end..].trim())
+            .then(|| Self::parse(&amount[..end]))
+            .flatten()
+    }
+
+    /// A result of arithmetic over numbers with at most `decimals` digits:
+    /// it keeps up to two when the value needs them, so `9 / 20` is `0.45`
+    /// and not `0`.
+    #[must_use]
+    pub fn result(value: f64, decimals: usize, comma: bool) -> Self {
+        let exact = |digits: &usize| {
+            let scale = 10f64.powi(i32::try_from(*digits).unwrap_or(i32::MAX));
+            let error = ((value * scale).round() / scale - value).abs();
+            error <= value.abs().max(1.) * 1e-9
+        };
+        let most = decimals.max(2);
+        Self {
+            value,
+            decimals: (decimals..=most).find(exact).unwrap_or(most),
+            comma,
+        }
+    }
+
     /// `value` written with `decimals` digits and the chosen separator.
     #[must_use]
     pub fn format(value: f64, decimals: usize, comma: bool) -> String {
@@ -89,6 +141,39 @@ impl Number {
 /// Signs people put around an amount that say nothing about its value.
 const fn is_unit(ch: char) -> bool {
     matches!(ch, '$' | '€' | '£' | '¥' | '%' | '¢')
+}
+
+/// Whether `text` is how people write a currency before an amount.
+fn is_currency(text: &str) -> bool {
+    const CODES: [&str; 20] = [
+        "bs", "s/", "us", "r", "c", "q", "l", "usd", "eur", "gbp", "bob", "ars", "clp", "cop",
+        "mxn", "pen", "uyu", "pyg", "ves", "brl",
+    ];
+    let word = text.trim_matches(|ch: char| ch.is_whitespace() || ch == '.' || is_unit(ch));
+    word.is_empty() || CODES.contains(&word.to_lowercase().as_str())
+}
+
+/// Whether `text` can follow an amount as its unit: words with no other
+/// number, but for the exponent of `m2` and `cm3`.
+fn is_unit_text(text: &str) -> bool {
+    let mut previous = ' ';
+    let mut chars = text.chars().peekable();
+    if !chars
+        .peek()
+        .is_none_or(|ch| ch.is_alphabetic() || matches!(ch, '(' | '°' | '"' | '\'') || is_unit(*ch))
+    {
+        return false;
+    }
+    while let Some(ch) = chars.next() {
+        let exponent = matches!(ch, '2' | '3')
+            && previous.is_alphabetic()
+            && chars.peek().is_none_or(|next| !next.is_alphanumeric());
+        if ch.is_ascii_digit() && !exponent {
+            return false;
+        }
+        previous = ch;
+    }
+    true
 }
 
 /// How a column is named inside an expression.
@@ -528,11 +613,12 @@ impl TrailingCalculation {
                 .collect();
             let decimals = numbers.iter().map(|n| n.decimals).max().unwrap_or(0);
             let comma = numbers.iter().any(|n| n.comma);
+            let result = Number::result(value, decimals, comma);
             return Some(Self {
                 start,
                 end: start + source.trim_end().len(),
                 value,
-                result: Number::format(value, decimals, comma),
+                result: Number::format(value, result.decimals, comma),
             });
         }
         None
@@ -569,6 +655,57 @@ mod tests {
         for text in ["", "abc", "12 apples", "1-2", ".", "Bs"] {
             assert!(Number::parse(text).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn cells_read_with_their_unit() {
+        let cases = [
+            ("8Kg", 8.),
+            ("9 lb", 9.),
+            ("20u", 20.),
+            ("2,5 kg", 2.5),
+            ("1.250 g", 1250.),
+            ("12 m2", 12.),
+            ("3 (cajas)", 3.),
+            ("Bs 15", 15.),
+            ("Bs. 15,50", 15.5),
+            ("US$ 20", 20.),
+            ("-3 °C", -3.),
+            ("20 USD", 20.),
+        ];
+        for (text, value) in cases {
+            let number = Number::read(text).unwrap_or_else(|| panic!("{text}"));
+            assert!((number.value - value).abs() < 1e-9, "{text}: {number:?}");
+        }
+        for text in [
+            "",
+            "Pepsi",
+            "Lomo 1kg",
+            "7-10",
+            "36\\6.5",
+            "1/2",
+            "10:30",
+            "8h30",
+            "1 de 3",
+            "2 3",
+            "3lb (6 u)",
+        ] {
+            assert!(Number::read(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn results_keep_the_decimals_they_need() {
+        let shown = |value, decimals| {
+            let number = Number::result(value, decimals, false);
+            Number::format(number.value, number.decimals, false)
+        };
+        assert_eq!(shown(9. / 20., 0), "0.45");
+        assert_eq!(shown(728. / 20., 0), "36.4");
+        assert_eq!(shown(1. / 3., 0), "0.33");
+        assert_eq!(shown(40. / 20., 0), "2");
+        assert_eq!(shown(0.1 + 0.2, 1), "0.3");
+        assert_eq!(shown(1. / 3., 3), "0.333");
     }
 
     #[test]
@@ -626,6 +763,8 @@ mod tests {
     fn a_line_ending_in_arithmetic_is_a_calculation() {
         let calc = TrailingCalculation::at_end_of("Total: 123 + 87 ").expect("calc");
         assert_eq!((calc.start, calc.end, calc.result.as_str()), (7, 15, "210"));
+        let calc = TrailingCalculation::at_end_of("10 / 4").expect("calc");
+        assert_eq!(calc.result, "2.5");
         let calc = TrailingCalculation::at_end_of("2,5 * 4").expect("calc");
         assert_eq!(calc.result, "10,0");
         let calc = TrailingCalculation::at_end_of("x = (1 + 2) * 3").expect("calc");

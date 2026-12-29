@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use notin_i18n::Lang;
 
-use crate::document::{Aggregate, BlockType, CalloutKind, HeadingLevel, Scope};
+use crate::document::{Aggregate, BlockType, CalloutKind, HeadingLevel, Scope, Total};
 
 macro_rules! labels {
     ($($name:ident = $id:literal,)*) => {
@@ -186,6 +186,8 @@ labels! {
     FormulaHint = "md-formula-hint",
     FormulaInvalid = "md-formula-invalid",
     RemoveComputedColumn = "md-remove-computed-column",
+    NoNumberIn = "md-no-number-in",
+    WithoutNumber = "md-without-number",
     Calculator = "md-calculator",
     CalcReplace = "md-calc-replace",
     CalcAppend = "md-calc-append",
@@ -270,6 +272,22 @@ impl Labels {
             Aggregate::Unchecked => Label::Unchecked,
             Aggregate::PercentChecked => Label::PercentChecked,
         })
+    }
+
+    /// What a total says over its value: its name, and how many cells it
+    /// left out because their text is not a number.
+    #[must_use]
+    pub fn total_caption(&self, total: &Total) -> String {
+        let name = self.aggregate(total.summary.op);
+        if total.skipped == 0 {
+            name.to_owned()
+        } else {
+            format!(
+                "{name}, {} {}",
+                total.skipped,
+                self.get(Label::WithoutNumber)
+            )
+        }
     }
 
     /// Name of the rows a table total looks at.

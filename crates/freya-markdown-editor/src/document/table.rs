@@ -160,6 +160,8 @@ pub struct Total {
     pub summary: Summary,
     /// The number, count or percentage as text.
     pub text: String,
+    /// Cells with text the total could not read as a number, left out.
+    pub skipped: usize,
 }
 
 /// Everything derived from the typed cells: computed columns and totals.
@@ -167,6 +169,9 @@ pub struct Total {
 pub struct Evaluated {
     /// One entry per computed column, one value per body row.
     pub computed: Vec<Vec<ComputedCell>>,
+    /// For each computed cell without a value, the data column whose text
+    /// is not a number, when that is why.
+    pub unread: Vec<Vec<Option<usize>>>,
     /// One entry per data column, then per computed column.
     pub totals: Vec<Option<Total>>,
 }
@@ -538,14 +543,32 @@ impl Table {
             .position(|column| column.header.trim().to_lowercase() == name)
     }
 
-    /// The number in a typed body cell.
+    /// The number in a typed body cell, whatever its unit.
     #[must_use]
     pub fn cell_number(&self, row: usize, column: usize) -> Option<Number> {
         if self.is_check_cell(row, column) {
             return None;
         }
         self.cell(row, column)
-            .and_then(|cell| Number::parse(&cell.plain_text()))
+            .and_then(|cell| Number::read(&cell.plain_text()))
+    }
+
+    /// Whether a typed body cell has text that is not a number.
+    fn cell_is_unread(&self, row: usize, column: usize) -> bool {
+        !self.is_check_cell(row, column)
+            && self.cell_is_filled(row, column)
+            && self.cell_number(row, column).is_none()
+    }
+
+    /// How a data column is called where there is no header to point at.
+    #[must_use]
+    pub fn column_name(&self, column: usize) -> String {
+        let header = self.header(column);
+        if header.is_empty() {
+            format!("#{}", column + 1)
+        } else {
+            header
+        }
     }
 
     /// Whether any body cell of data column `column` holds a number.
@@ -572,6 +595,7 @@ impl Table {
     pub fn evaluate(&self) -> Evaluated {
         let body = self.rows.len().saturating_sub(1);
         let mut computed: Vec<Vec<ComputedCell>> = Vec::with_capacity(self.computed.len());
+        let mut unread: Vec<Vec<Option<usize>>> = Vec::with_capacity(self.computed.len());
         for (index, column) in self.computed.iter().enumerate() {
             let expr = column.expr();
             let values: Vec<ComputedCell> = (0..body)
@@ -599,14 +623,29 @@ impl Table {
                             .find(|(known, _)| *known == reference)
                             .map(|(_, number)| number.value)
                     })?;
-                    Some(Number {
+                    Some(Number::result(
                         value,
-                        decimals: operands.iter().map(|(_, n)| n.decimals).max().unwrap_or(0),
-                        comma: operands.iter().any(|(_, n)| n.comma),
+                        operands.iter().map(|(_, n)| n.decimals).max().unwrap_or(0),
+                        operands.iter().any(|(_, n)| n.comma),
+                    ))
+                })
+                .collect();
+            let culprits = (0..body)
+                .map(|body_row| {
+                    expr.as_ref()?.columns().into_iter().find_map(|reference| {
+                        self.data_column(reference).map_or_else(
+                            || {
+                                self.computed_column(reference)
+                                    .filter(|other| *other < index)
+                                    .and_then(|other| unread[other][body_row])
+                            },
+                            |data| self.cell_is_unread(body_row + 1, data).then_some(data),
+                        )
                     })
                 })
                 .collect();
             computed.push(values);
+            unread.push(culprits);
         }
         let mut totals = Vec::with_capacity(self.columns.len() + self.computed.len());
         for (column, summary) in self.summaries.iter().enumerate() {
@@ -617,6 +656,7 @@ impl Table {
                     |row| self.cell_number(row, column),
                     |row| self.cell_is_filled(row, column),
                 ),
+                skipped: self.skipped(summary, |row| self.cell_is_unread(row, column)),
             }));
         }
         for (index, column) in self.computed.iter().enumerate() {
@@ -627,9 +667,25 @@ impl Table {
                     |row| computed[index][row - 1],
                     |row| computed[index][row - 1].is_some(),
                 ),
+                skipped: self.skipped(summary, |row| unread[index][row - 1].is_some()),
             }));
         }
-        Evaluated { computed, totals }
+        Evaluated {
+            computed,
+            unread,
+            totals,
+        }
+    }
+
+    /// How many of the rows a numeric total looks at are `unread`.
+    fn skipped(&self, summary: Summary, unread: impl Fn(usize) -> bool) -> usize {
+        if !summary.op.numeric() {
+            return 0;
+        }
+        self.rows_in(summary.scope)
+            .into_iter()
+            .filter(|row| unread(*row))
+            .count()
     }
 
     #[allow(clippy::cast_precision_loss, reason = "row counts are far below 2^52")]
@@ -940,6 +996,37 @@ mod tests {
             totals,
             vec![Some("67 %"), None, Some("35"), Some("30,50"), Some("0,50")]
         );
+    }
+
+    #[test]
+    fn cells_with_units_calculate_and_other_text_is_told_apart() {
+        let row = |cells: [&str; 3]| cells.into_iter().map(Inline::from).collect::<Vec<_>>();
+        let mut table = Table::from_rows(
+            vec![ColumnAlign::None; 3],
+            vec![
+                row(["Precio", "Cantidad", "Por persona"]),
+                row(["91", "8Kg", "36\\6.5"]),
+                row(["9", "1kg", "0.5"]),
+                row(["15", "a gusto", "3"]),
+                row(["5", "", "1"]),
+            ],
+        );
+        table.add_computed("Cada uno", "([Precio] * [Cantidad]) / 20");
+        table.set_summary(Column::Data(2), Some(Aggregate::Sum.into()));
+        table.set_summary(Column::Computed(0), Some(Aggregate::Sum.into()));
+        let evaluated = table.evaluate();
+        let shown: Vec<_> = (0..4).map(|row| evaluated.computed_text(0, row)).collect();
+        assert_eq!(
+            shown,
+            [Some("36.4".to_owned()), Some("0.45".to_owned()), None, None]
+        );
+        assert_eq!(evaluated.unread[0], [None, None, Some(1), None]);
+        let total = |column: usize| {
+            let total = evaluated.totals[column].as_ref().expect("total");
+            (total.text.as_str(), total.skipped)
+        };
+        assert_eq!(total(2), ("4.5", 1));
+        assert_eq!(total(3), ("36.85", 1));
     }
 
     #[test]

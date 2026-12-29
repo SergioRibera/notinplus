@@ -1004,14 +1004,28 @@ impl BlockView {
                 )
                 .maybe(header, |cell| cell.background(colors.code_background))
         };
-        let computed_cell = |column: usize, text: String| {
+        // A cell that cannot be calculated names the column to look at.
+        let computed_cell = |column: usize, value: Option<String>, unread: Option<usize>| {
+            let (text, size) = value.map_or_else(
+                || {
+                    let why = unread.map_or_else(String::new, |unread| {
+                        format!(
+                            "{} {}",
+                            theme.labels.get(Label::NoNumberIn),
+                            table.column_name(unread)
+                        )
+                    });
+                    (why, theme.px(10.5))
+                },
+                |value| (value, theme.body_size),
+            );
             cell_frame(column, false)
                 .background(colors.code_background.with_a(80))
                 .child(
                     label()
                         .width(Size::fill())
                         .color(colors.muted)
-                        .font_size(theme.body_size)
+                        .font_size(size)
                         .text_align(TextAlign::Right)
                         .text(text),
                 )
@@ -1073,7 +1087,8 @@ impl BlockView {
                     } else {
                         computed_cell(
                             column,
-                            evaluated.computed_text(index, row - 1).unwrap_or_default(),
+                            evaluated.computed_text(index, row - 1),
+                            evaluated.unread[index][row - 1],
                         )
                     }
                 });
@@ -1106,7 +1121,7 @@ impl BlockView {
                             block,
                             column,
                             summary,
-                            text: total.map(|total| total.text),
+                            total,
                             numeric: super::table::column_is_numeric(table, column),
                             checks,
                             is_check_column: checks && column == Column::Data(0),
