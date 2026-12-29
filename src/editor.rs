@@ -88,6 +88,28 @@ pub fn editor(value: impl Into<Writable<String>>, controller: EditorController) 
     configure(MarkdownEditor::new(value).controller(controller))
 }
 
+/// Markdown to read, drawn in `theme` by an editor that takes no edits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub markdown: String,
+    pub theme: EditorTheme,
+}
+
+impl Component for Reading {
+    #[sismo::function("editor::reading")]
+    fn render(&self) -> impl IntoElement {
+        let controller = use_editor_controller();
+        let mut value = use_state(|| self.markdown.clone());
+        if *value.peek() != self.markdown {
+            value.set(self.markdown.clone());
+        }
+        editor(value, controller)
+            .read_only(true)
+            .theme(self.theme.clone())
+            .width(Size::fill())
+    }
+}
+
 /// [`editor`] for a text box of `board`, which belongs to `item`: pictures
 /// of other documents land on the canvas beside the box.
 pub fn editor_on_board(

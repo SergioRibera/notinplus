@@ -298,15 +298,10 @@ impl Component for QuoteBody {
     #[sismo::function("editor::quote_body")]
     fn render(&self) -> impl IntoElement {
         use_provide_context(|| InsideQuote);
-        let controller = use_editor_controller();
-        let mut value = use_state(|| self.markdown.clone());
-        if *value.peek() != self.markdown {
-            value.set(self.markdown.clone());
+        super::Reading {
+            markdown: self.markdown.clone(),
+            theme: self.theme.clone(),
         }
-        super::editor(value, controller)
-            .read_only(true)
-            .theme(self.theme.clone())
-            .width(Size::fill())
     }
 }
 

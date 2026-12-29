@@ -197,16 +197,38 @@ pub fn plain(markdown: &str) -> String {
     }
 }
 
-/// What each block of `markdown` says, without its marks.
+/// What each block of `markdown` says, without its marks. A live quote says
+/// what it held when it was written.
 #[must_use]
 #[sismo::function("collections::said")]
 pub fn said(markdown: &str) -> Vec<String> {
-    let document = freya_markdown_editor::document::Document::parse(markdown);
-    document
-        .targets()
-        .into_iter()
-        .filter_map(|target| document.inline(target))
-        .map(freya_markdown_editor::document::Inline::plain_text)
-        .filter(|text| !text.trim().is_empty())
-        .collect()
+    use freya_markdown_editor::document::{BlockKind, Document, Inline};
+    let document = Document::parse(markdown);
+    let mut targets = document.targets().into_iter().peekable();
+    let mut said_by = Vec::new();
+    for block in document.blocks() {
+        if let BlockKind::Transclusion(quote) = &block.kind {
+            said_by.extend(said(&quote.fallback));
+        }
+        while let Some(target) = targets.next_if(|target| target.block == block.id) {
+            said_by.extend(document.inline(target).map(Inline::plain_text));
+        }
+    }
+    said_by.retain(|text| !text.trim().is_empty());
+    said_by
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_live_quote_says_what_it_holds() {
+        let markdown = "Antes\n\n> [!notein:live]\n>\n> Uno **dos**\n>\n> — [Libro](notein://a/b)\n\n| a | b |\n|---|---|\n| c | d |\n";
+        assert_eq!(said(markdown), ["Antes", "Uno dos", "a", "b", "c", "d"]);
+        assert_eq!(
+            plain("> [!notein:live]\n>\n> Uno\n>\n> — [Libro](notein://a/b)\n"),
+            "Uno"
+        );
+    }
 }

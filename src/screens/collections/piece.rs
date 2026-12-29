@@ -336,12 +336,12 @@ impl Component for PieceCard {
             )
             .child(Self::source_line(&shown, &p))
             .maybe_child((!self.piece.note.is_empty()).then(|| {
-                label()
-                    .text(self.piece.note.clone())
-                    .font_size(tokens::text::LABEL)
-                    .font_slant(FontSlant::Italic)
-                    .color(p.t2)
-                    .width(Size::fill())
+                let theme = crate::editor::theme(&p);
+                let zoom = tokens::text::LABEL / theme.body_size;
+                crate::editor::Reading {
+                    markdown: self.piece.note.clone(),
+                    theme: theme.tinted(p.t2).zoomed(zoom),
+                }
             }));
         let card = rect()
             .width(Size::fill())

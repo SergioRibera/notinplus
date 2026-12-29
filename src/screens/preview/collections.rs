@@ -82,6 +82,7 @@ fn thermo(library: &LibraryData) -> Collection {
     let isolated = "La entropía de un sistema aislado nunca disminuye.";
     held.add(Piece {
         color: Some([0xD0, 0x6B, 0x9B]),
+        note: "Vale para **todo** sistema aislado\n\n> [!notein:live]\n>\n> Entonces Melquisedec, rey de Salem y sacerdote del Dios Altísimo, sacó pan y vino;\n>\n> — [Génesis 14:18 (Reina Valera 1960)](notein://plugin/io.notein.bible/00000000-0000-0000-0000-000000000000/0a7370615f7276313936300367656e0e120e120000)\n\nSalem significa *pacífico*".to_owned(),
         ..piece(
             fragment(library, pdf, 317, isolated),
             Some(entropy),

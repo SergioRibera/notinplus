@@ -88,8 +88,15 @@ impl CollectionKind {
             }
             for piece in pieces {
                 let _ = write!(out, "\n{}\n\n", piece.saved.text.trim());
-                if !piece.note.trim().is_empty() {
-                    let _ = write!(out, "*{}*\n\n", piece.note.trim());
+                match piece.note.trim() {
+                    "" => {}
+                    // Emphasis does not go around several blocks.
+                    note if note.contains('\n') => {
+                        let _ = write!(out, "{note}\n\n");
+                    }
+                    note => {
+                        let _ = write!(out, "*{note}*\n\n");
+                    }
                 }
                 let _ = writeln!(
                     out,
