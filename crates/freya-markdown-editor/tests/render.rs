@@ -397,6 +397,65 @@ fn renders_front_matter_as_properties() {
     runner.render_to_file(snapshot_path("properties_form"));
 }
 
+fn slash_low_app() -> impl IntoElement {
+    let value = use_state(|| "Uno\n\nDos\n\nTres\n\nCuatro\n\nCinco\n\nSeis".to_owned());
+    let reporter = use_consume::<State<Option<Area>>>();
+    use_provide_context(move || {
+        PopupReporter::new(move |area| {
+            let mut shown = reporter;
+            shown.set(area);
+        })
+    });
+    rect()
+        .expanded()
+        .background(EditorTheme::dark().colors.surface)
+        .padding(20.)
+        .child(
+            MarkdownEditor::new(value)
+                .slash_menu()
+                // The soft keyboard takes the rest of the window.
+                .popup_area(Area::new((0., 24.).into(), (390., 216.).into()))
+                .width(Size::fill()),
+        )
+}
+
+#[test]
+fn the_slash_menu_stays_over_the_keyboard() {
+    let (mut runner, shown) = TestingRunner::new(
+        slash_low_app,
+        (390., 760.).into(),
+        |runner| runner.provide_root_context(|| State::<Option<Area>>::create_global(None)),
+        1.0,
+    );
+    let settle = |runner: &mut TestingRunner| {
+        runner.sync_and_update();
+        runner.poll_n(std::time::Duration::from_millis(16), 4);
+        runner.sync_and_update();
+    };
+    settle(&mut runner);
+    // The last block, close to the keyboard and to the right edge.
+    let line = runner
+        .find(|node, element| {
+            Paragraph::try_downcast(element)
+                .filter(|paragraph| paragraph.spans.iter().any(|span| span.text == "Seis"))
+                .map(|_| node.layout().area)
+        })
+        .expect("last block");
+    runner.click_cursor((f64::from(line.min_x()) + 200., f64::from(line.center().y)));
+    settle(&mut runner);
+    for key in [" ", "/"] {
+        runner.write_text(key);
+        settle(&mut runner);
+    }
+    runner.render_to_file(snapshot_path("slash_over_keyboard"));
+    let menu = shown.peek().expect("the menu is open");
+    assert!(
+        menu.min_y() > 31. && menu.max_y() <= line.min_y(),
+        "{menu:?} {line:?}"
+    );
+    assert!(menu.max_x() <= 382., "{menu:?}");
+}
+
 #[test]
 fn header_menus_fit_a_phone() {
     let (mut runner, ()) = TestingRunner::new(editor_app, (390., 760.).into(), |_| {}, 1.0);

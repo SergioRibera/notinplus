@@ -21,7 +21,7 @@ use super::paint::{Decor, DecorKind, PaintContext, Piece};
 use super::reveal::{Reveal, RevealEdit};
 use super::suggest::{
     MENU_WIDTH, MenuKind, MenuRow, OpenMenu, Suggestion, SuggestionAction, SuggestionMenu, Ways,
-    item, item_count,
+    item, item_count, menu_height,
 };
 use super::{InputContext, Shared};
 use crate::controller::AtomSlot;
@@ -32,7 +32,7 @@ use crate::document::{
     TextTarget, TrailingCalculation, byte_index, utf16_len,
 };
 use crate::labels::{Label, Labels};
-use crate::popup::ReportedPopup;
+use crate::popup::{ReportedPopup, beside_line, popup_bounds};
 
 /// Base look of a text block, before inline marks apply.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -296,16 +296,13 @@ impl Component for TextBlock {
             match calculation_before(&text, cursor) {
                 Some(hit) if calc_dismissed.peek().as_deref() != Some(hit.source.as_str()) => {
                     if current.is_none_or(|open| open.at != hit.at) {
-                        let (top, left) = menu_anchor(&holder.read(), &text, hit.at);
-                        let width = area.peek().width();
                         menu.set(Some(OpenMenu {
                             kind: MenuKind::Calc,
                             armed: false,
                             at: hit.at,
                             selected: 0,
                             way: None,
-                            top,
-                            left: left.min(width - MENU_WIDTH).max(0.),
+                            line: menu_anchor(&holder.read(), &text, hit.at),
                         }));
                     }
                 }
@@ -644,18 +641,13 @@ impl Component for TextBlock {
                     let text = editable.editor().peek().rope().to_string();
                     let start = selection.map_or(cursor_pos, |(from, to)| from.min(to));
                     let before = text[..byte_index(&text, start)].chars().next_back();
-                    before.is_none_or(char::is_whitespace).then(|| {
-                        let (top, left) = menu_anchor(&holder.read(), &text, start);
-                        let width = area.peek().width();
-                        OpenMenu {
-                            kind: MenuKind::Slash,
-                            armed: true,
-                            at: start,
-                            selected: 0,
-                            way: None,
-                            top,
-                            left: left.min(width - MENU_WIDTH).max(0.),
-                        }
+                    before.is_none_or(char::is_whitespace).then(|| OpenMenu {
+                        kind: MenuKind::Slash,
+                        armed: true,
+                        at: start,
+                        selected: 0,
+                        way: None,
+                        line: menu_anchor(&holder.read(), &text, start),
                     })
                 }
                 _ => None,
@@ -1165,9 +1157,17 @@ impl Component for TextBlock {
                 let mut menu = menu;
                 menu.set(Some(OpenMenu { way: None, ..open }));
             });
+            let line = open.line.translate(area.read().origin.to_vector());
+            let (position, height) = beside_line(
+                line,
+                (MENU_WIDTH, menu_height(&rows)),
+                open.kind.reach(&rows),
+                popup_bounds(),
+                *Platform::get().current_window().root_size.read(),
+            );
             rect()
                 .layer(Layer::Overlay)
-                .position(Position::new_absolute().top(open.top).left(open.left))
+                .position(position)
                 // The menu hangs outside the editor's bounds, so whatever
                 // holds the editor (a canvas box) would take a touch on it
                 // for a tap elsewhere.
@@ -1185,6 +1185,7 @@ impl Component for TextBlock {
                         } else {
                             usize::MAX
                         },
+                        height,
                         theme: theme.clone(),
                         on_pick,
                         on_back,
@@ -1730,16 +1731,20 @@ fn mark_at_point(
 /// `(top, left)` in paragraph coordinates right under the caret at
 /// `cursor`, used to place the suggestion menu once when it opens.
 #[cfg_attr(feature = "sismo", sismo::function("markdown::menu_anchor"))]
-fn menu_anchor(holder: &ParagraphHolder, text: &str, cursor: usize) -> (f32, f32) {
+fn menu_anchor(holder: &ParagraphHolder, text: &str, cursor: usize) -> Area {
     let inner = holder.0.borrow();
-    inner.as_ref().map_or((24.0, 0.0), |inner| {
+    let unknown = Area::new((0., 0.).into(), (0., 20.).into());
+    inner.as_ref().map_or(unknown, |inner| {
         #[allow(clippy::cast_possible_truncation, reason = "scale factors are small")]
         let scale = inner.scale_factor as f32;
         if scale <= 0.0 {
-            return (24.0, 0.0);
+            return unknown;
         }
         let rect = inner.paragraph.cursor_rect(text, cursor, TextAlign::Left);
-        (rect.bottom / scale + 4.0, rect.left / scale)
+        Area::new(
+            (rect.left / scale, rect.top / scale).into(),
+            (0., (rect.bottom - rect.top) / scale).into(),
+        )
     })
 }
 

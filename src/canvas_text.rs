@@ -58,6 +58,8 @@ pub struct TextEditorSlot {
     edit_mask: MaskSlot,
     /// Pen mask of the formatting bar.
     toolbar_mask: MaskSlot,
+    /// Window area of the formatting bar, empty until it is laid out.
+    bar: State<Area>,
     /// Pen mask of the open editor or toolbar popup (menus, pickers).
     popup_mask: MaskSlot,
 }
@@ -79,6 +81,7 @@ impl TextEditorSlot {
             editing: use_state(|| None),
             edit_mask: use_mask_slot(),
             toolbar_mask: use_mask_slot(),
+            bar: use_state(Area::default),
             popup_mask: use_mask_slot(),
         }
     }
@@ -581,6 +584,16 @@ impl Component for TextBoxEditor {
             }
         });
 
+        // The formatting bar shares the layer of the menus: they stay over it.
+        let frame = notin_ui_kit::safe_frame();
+        let bar = *self.editor.bar.read();
+        let menus = if bar.height() > 0. {
+            let bottom = bar.min_y().clamp(frame.min_y(), frame.max_y());
+            Area::new(frame.origin, (frame.width(), bottom - frame.min_y()).into())
+        } else {
+            frame
+        };
+
         rect()
             .width(Size::fill())
             .on_sized(move |event: Event<SizedEventData>| mask.publish(event.area))
@@ -592,6 +605,7 @@ impl Component for TextBoxEditor {
                     Arc::clone(&self.board),
                 )
                 .theme(self.theme.clone())
+                .popup_area(menus)
                 .font_family(FONT_FAMILY)
                 .placeholder(tr!("canvas-text-placeholder"))
                 .width(Size::fill()),
@@ -910,6 +924,8 @@ pub fn text_toolbar(
         .on_sized(move |event: Event<SizedEventData>| {
             editor.toolbar_mask.publish(event.area);
             area.set_if_modified(event.area);
+            let mut bar = editor.bar;
+            bar.set_if_modified(event.area);
         })
         .child(SideScroll {
             content: bar_content,

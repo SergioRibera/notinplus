@@ -573,15 +573,35 @@ pub(crate) struct OpenMenu {
     pub(crate) selected: usize,
     /// Index among the ways of the suggestion picked, while they are asked.
     pub(crate) way: Option<usize>,
-    /// Popup position relative to the paragraph, fixed when it opens so it
-    /// does not move while typing.
-    pub(crate) top: f32,
-    pub(crate) left: f32,
+    /// The line it opened from, relative to the paragraph and as wide as
+    /// a caret, fixed then so the menu does not move while typing.
+    pub(crate) line: Area,
 }
 
 pub(crate) const MENU_WIDTH: f32 = 280.0;
 const MENU_MAX_HEIGHT: f32 = 300.0;
 const ROW_HEIGHT: f32 = 40.0;
+
+/// Height of a menu of `rows` where there is room for it.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "row count is capped per section"
+)]
+pub(crate) fn menu_height(rows: &[MenuRow]) -> f32 {
+    (rows.len().max(1) as f32)
+        .mul_add(ROW_HEIGHT, 8.)
+        .min(MENU_MAX_HEIGHT)
+}
+
+impl MenuKind {
+    /// Height the menu may grow to while it is open.
+    pub(crate) fn reach(self, rows: &[MenuRow]) -> f32 {
+        match self {
+            Self::Slash => MENU_MAX_HEIGHT,
+            Self::Calc => menu_height(rows),
+        }
+    }
+}
 
 pub(crate) fn item_count(rows: &[MenuRow]) -> usize {
     rows.iter()
@@ -613,6 +633,7 @@ fn row_of_item(rows: &[MenuRow], index: usize) -> usize {
 pub(crate) struct SuggestionMenu {
     pub(crate) rows: Rc<Vec<MenuRow>>,
     pub(crate) selected: usize,
+    pub(crate) height: f32,
     pub(crate) theme: Rc<EditorTheme>,
     pub(crate) on_pick: EventHandler<usize>,
     /// Leave the ways of a suggestion for the list.
@@ -624,21 +645,15 @@ impl Component for SuggestionMenu {
     fn render(&self) -> impl IntoElement {
         let mut scroll = use_scroll_controller(ScrollConfig::default);
         let pressed_at = use_hook(|| Rc::new(Cell::new(i32::MIN)));
-        let shown_selected = use_hook(|| Rc::new(Cell::new((false, usize::MAX))));
+        let shown_selected = use_hook(|| Rc::new(Cell::new((false, usize::MAX, 0_f32))));
         let colors = self.theme.colors.on_popup();
         let rows = self.rows.clone();
 
-        #[allow(
-            clippy::cast_precision_loss,
-            reason = "row count is capped per section"
-        )]
-        let height = (rows.len().max(1) as f32)
-            .mul_add(ROW_HEIGHT, 8.)
-            .min(MENU_MAX_HEIGHT);
+        let height = self.height;
 
         let asking = matches!(rows.first(), Some(MenuRow::Back(_)));
-        if shown_selected.get() != (asking, self.selected) {
-            shown_selected.set((asking, self.selected));
+        if shown_selected.get() != (asking, self.selected, height) {
+            shown_selected.set((asking, self.selected, height));
             keep_visible(&mut scroll, row_of_item(&rows, self.selected), height);
         }
 

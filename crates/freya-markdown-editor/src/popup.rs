@@ -309,6 +309,47 @@ fn popup_position(
     }
 }
 
+/// Least height a list takes even where there is less room beside its line:
+/// two rows and the edge of the next.
+const LIST_MIN: f32 = 2.5 * MENU_ROW;
+
+/// Where a list `(width, height)` goes for the text line at `line`, and the
+/// height it may take there. It opens under the line, or over it when a list
+/// `reach` tall has more room there; with a `reach` that does not follow the
+/// height, the list keeps its side while it is filtered.
+pub(crate) fn beside_line(
+    line: Area,
+    (width, height): (f32, f32),
+    reach: f32,
+    bounds: Area,
+    window: Size2D,
+) -> (Position, f32) {
+    let (min_top, max_bottom) = (bounds.min_y() + POPUP_MARGIN, bounds.max_y() - POPUP_MARGIN);
+    let room = max_bottom - min_top;
+    if room <= 0. {
+        return (
+            popup_position(line, (width, height), false, bounds, window),
+            height,
+        );
+    }
+    // A line scrolled out of sight keeps its list at the edge it left by.
+    let top = line.min_y().clamp(min_top, max_bottom);
+    let bottom = line.max_y().clamp(top, max_bottom);
+    let line = Area::new(
+        (line.min_x(), top).into(),
+        (line.width(), bottom - top).into(),
+    );
+    let under = max_bottom - bottom - POPUP_GAP;
+    let above = top - POPUP_GAP - min_top;
+    let over = reach > under && above > under;
+    let beside = if over { above } else { under };
+    let height = height.min(beside.max(LIST_MIN)).min(room);
+    (
+        popup_position(line, (width, height), over, bounds, window),
+        height,
+    )
+}
+
 pub(crate) fn popup_frame(colors: &EditorColors) -> Rect {
     rect()
         .padding(8.)
