@@ -55,7 +55,8 @@ pub fn theme(p: &Palette) -> EditorTheme {
     // The selection paints over highlights and backgrounds: an opaque one
     // hides the color just applied to the text it still covers.
     colors.selection = p.accent.with_a(if p.dark { 90 } else { 70 });
-    colors.surface = p.s2;
+    // What a note is written on.
+    colors.surface = p.s1;
     colors.border = p.line;
     colors.code_background = p.s3;
     colors.code_text = p.t1;
