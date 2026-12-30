@@ -42,6 +42,7 @@ pub mod canvas;
 pub mod canvas_text;
 pub mod cite;
 pub mod collections;
+pub mod colors;
 pub mod components;
 pub mod creation;
 pub mod deep_link;

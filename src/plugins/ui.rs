@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use freya::prelude::Area;
+use freya_markdown_editor::ColorChooser;
 use freya_markdown_editor::prelude::{EditorTheme, MarkdownEditor};
 use notin_plugin::bookmark::SourceRef;
 use notin_plugin::doc::DocId;
@@ -25,6 +26,10 @@ impl HostUi for ShellUi {
 
     fn editor_theme(&self) -> EditorTheme {
         crate::editor::theme(&notin_ui_kit::palette())
+    }
+
+    fn color_chooser(&self) -> Option<ColorChooser> {
+        Some(crate::colors::chooser())
     }
 
     fn selection(&self, menu: SelectionMenu) {

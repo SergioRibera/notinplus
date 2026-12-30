@@ -20,7 +20,7 @@ use freya_markdown_editor::prelude::*;
 use notin_sdk::doc::DocId;
 use notin_sdk::face::{ContentStore, FaceContext, HeaderAction};
 use notin_sdk::services::{HistoryStep, Peer, Presence, TextBody};
-use notin_sdk::tr;
+use notin_sdk::{Ui, tr};
 
 use crate::anchor::NoteAnchor;
 use crate::kind::{NoteContent, NotesKind};
@@ -125,13 +125,17 @@ impl Component for NotePage {
         });
         use_hook({
             let body = Arc::clone(&body);
-            move || follow_remote(body, markdown)
+            move || follow_remote(body, markdown, controller)
         });
         use_hook({
             let body = Arc::clone(&body);
             move || {
                 if body.keeps_history() {
-                    controller.set_outer_history(Some(Rc::new(BodyHistory { body, markdown })));
+                    controller.set_outer_history(Some(Rc::new(BodyHistory {
+                        body,
+                        markdown,
+                        controller,
+                    })));
                 }
             }
         });
@@ -230,7 +234,7 @@ impl Component for NotePage {
             .background(notin_ui_kit::theme::palette().bg)
             .content(Content::flex())
             .maybe_child(locked_now.then(|| banner(tr!("notes-read-only-banner"))))
-            .maybe_child((!read_only).then(|| toolbar(ctx.ui.editor_theme(), controller)))
+            .maybe_child((!read_only).then(|| toolbar(&ctx.ui, controller)))
             .child(
                 ScrollView::new_controlled(scroll)
                     .width(Size::fill())
@@ -282,7 +286,11 @@ fn follow_access(store: ContentStore<NoteContent>, mut locked: State<bool>) {
 
 /// Put what other devices typed into the editor as it lands.
 #[cfg_attr(feature = "sismo", sismo::function("notes::follow_remote"))]
-fn follow_remote(body: Arc<dyn TextBody>, mut markdown: State<String>) {
+fn follow_remote(
+    body: Arc<dyn TextBody>,
+    mut markdown: State<String>,
+    controller: EditorController,
+) {
     let changes = body.changes();
     spawn(async move {
         while changes.recv_async().await.is_ok() {
@@ -290,8 +298,7 @@ fn follow_remote(body: Arc<dyn TextBody>, mut markdown: State<String>) {
             sismo::scope!("notes::remote_change");
             // Typing not written yet goes in first, merged with what
             // arrived, so taking the merged text does not drop it.
-            let local = markdown.peek().clone();
-            body.set(&local);
+            body.set(&latest(markdown, controller));
             let text = body.text();
             if *markdown.peek() != text {
                 markdown.set(text);
@@ -300,18 +307,26 @@ fn follow_remote(body: Arc<dyn TextBody>, mut markdown: State<String>) {
     });
 }
 
+/// What the note says now, with a colour still being picked.
+fn latest(markdown: State<String>, controller: EditorController) -> String {
+    controller
+        .adjusted_markdown(Dialect::default())
+        .unwrap_or_else(|| markdown.peek().clone())
+}
+
 /// Undo and redo of the note through its body, which takes back only
 /// what was typed on this device and leaves what others typed.
 struct BodyHistory {
     body: Arc<dyn TextBody>,
     markdown: State<String>,
+    controller: EditorController,
 }
 
 impl BodyHistory {
     /// Typing not written to the body yet goes in first, so the step
     /// taken back is the latest one.
     fn flush(&self) {
-        self.body.set(&self.markdown.peek());
+        self.body.set(&latest(self.markdown, self.controller));
     }
 }
 
@@ -528,13 +543,14 @@ fn jump(controller: EditorController, mut scroll: ScrollController, anchor: Note
 /// The formatting bar over the note, its menus kept inside what the
 /// system bars and the keyboard leave visible.
 #[cfg_attr(feature = "sismo", sismo::function("notes::toolbar"))]
-fn toolbar(theme: EditorTheme, controller: EditorController) -> Rect {
+fn toolbar(ui: &Ui, controller: EditorController) -> Rect {
     rect()
         .width(Size::fill())
         .padding((0., 16., 8., 16.))
         .child(
             MarkdownToolbar::new(controller)
-                .theme(theme)
+                .theme(ui.editor_theme())
+                .map(ui.color_chooser(), MarkdownToolbar::colors)
                 .mode_toggle(false)
                 .popup_area(notin_ui_kit::safe_frame()),
         )

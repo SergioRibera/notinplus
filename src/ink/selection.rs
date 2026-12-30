@@ -6,13 +6,11 @@ use freya::prelude::*;
 use notin_i18n::tr;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Action, ActionEntry, ActionList, Floating, Icon, ModalController, PaneArea, Popover,
-    PopoverAlign, PopoverSide, TapExt, Text, TextRole, tokens,
+    Action, ActionEntry, ActionList, Floating, Icon, ModalController, PaneArea, TapExt, Text,
+    TextRole, tokens,
 };
 
-use super::{
-    INKS, InkState, MARKERS, beside, clipboard, color, divider, floating, named, round_swatch, tile,
-};
+use super::{InkState, beside, clipboard, color, divider, floating, named, round_swatch, tile};
 use crate::canvas::{Board, Bounds, lock};
 use crate::library::ItemId;
 use crate::ui_mask::use_mask_slot;
@@ -150,7 +148,7 @@ impl Bar {
                     .a11y_role(AccessibilityRole::Button)
                     .a11y_alt(tr!("ink-color"))
                     .on_tap(move |e: Event<PressEventData>| {
-                        Inks::open(Arc::clone(&inks), beside(*bar.peek(), &e));
+                        open_inks(Arc::clone(&inks), beside(*bar.peek(), &e));
                     })
                     .child(round_swatch(ink, true, 20.0)),
                 tr!("ink-color"),
@@ -287,54 +285,19 @@ fn open_more(board: &Arc<Mutex<Board>>, item: Option<ItemId>, at: Area) {
 }
 
 /// Colours for what is selected.
-#[derive(Clone)]
-struct Inks {
-    board: Arc<Mutex<Board>>,
-}
-
-impl PartialEq for Inks {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.board, &other.board)
-    }
-}
-
-impl Inks {
-    fn open(board: Arc<Mutex<Board>>, at: Area) {
-        Popover::new(at, Self { board })
-            .width(260.0)
-            .side(PopoverSide::Above)
-            .align(PopoverAlign::Center)
-            .estimated_height(110.0)
-            .sheet_title(tr!("ink-color"))
-            .open();
-    }
-
-    fn row(&self, colors: &[[u8; 4]], current: Option<[u8; 4]>) -> Rect {
-        rect()
-            .horizontal()
-            .spacing(12.0)
-            .children(colors.iter().map(|&c| {
-                let board = Arc::clone(&self.board);
-                round_swatch(color(c), current == Some(c), 28.0)
-                    .a11y_role(AccessibilityRole::RadioButton)
-                    .on_tap(move |_| {
-                        lock(&board).selection_recolor(c);
-                        ModalController::get().close();
-                    })
-                    .into_element()
-            }))
-    }
-}
-
-impl Component for Inks {
-    #[sismo::function("ink::selection_inks_render")]
-    fn render(&self) -> impl IntoElement {
-        let current = lock(&self.board).selection_color();
-        rect()
-            .width(Size::fill())
-            .padding(16.0)
-            .spacing(14.0)
-            .child(self.row(&INKS, current))
-            .child(self.row(&MARKERS, current))
-    }
+fn open_inks(board: Arc<Mutex<Board>>, at: Area) {
+    let current = lock(&board).selection_color();
+    let settled = Arc::clone(&board);
+    let set = |board: &Arc<Mutex<Board>>, c: Color| {
+        lock(board).selection_recolor([c.r(), c.g(), c.b(), 0xFF]);
+    };
+    let picker = super::brush::every_ink(current.map(color))
+        .on_pick(move |c| {
+            if let Some(c) = c {
+                set(&board, c);
+            }
+            ModalController::get().close();
+        })
+        .on_settle(move |c| set(&settled, c));
+    crate::colors::open(picker, at);
 }

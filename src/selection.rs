@@ -113,6 +113,11 @@ impl Bar {
                 on_color(inks.get(i).copied());
             }),
         });
+        let (on_color, picked) = (Rc::clone(&menu.on_color), menu.clone());
+        items.push(BarItem::OtherColor(EventHandler::new(move |at: Area| {
+            close(&picked, false);
+            crate::colors::open_highlight(Rc::clone(&on_color), at);
+        })));
         items.push(BarItem::Divider);
         if let Some(note) = menu.on_note.clone() {
             let noted = menu.clone();

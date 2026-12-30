@@ -160,6 +160,7 @@ impl Component for TextBody {
                     .child(
                         MarkdownToolbar::new(controller)
                             .theme(crate::editor::theme(&palette()))
+                            .colors(crate::colors::chooser())
                             .mode_toggle(false)
                             .popup_area(notin_ui_kit::safe_frame()),
                     )

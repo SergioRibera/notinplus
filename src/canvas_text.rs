@@ -894,6 +894,7 @@ pub fn text_toolbar(
         .child(
             MarkdownToolbar::new(controller)
                 .theme(theme)
+                .colors(crate::colors::chooser())
                 .mode_toggle(false)
                 .wrap(false)
                 .maybe(bar.height() > 0., |toolbar| toolbar.popup_area(popup_area)),
@@ -1028,7 +1029,6 @@ fn box_color(board: &Arc<Mutex<Board>>, theme: &EditorTheme) -> Element {
     let auto = paper.map_or(theme.colors.text, crate::text_box::auto_text_color);
     let shown = current.map_or(auto, |[r, g, b, a]| Color::from_argb(a, r, g, b));
     let board = Arc::clone(board);
-    let theme = theme.clone();
     rect()
         .width(Size::px(32.))
         .height(Size::px(32.))
@@ -1038,14 +1038,25 @@ fn box_color(board: &Arc<Mutex<Board>>, theme: &EditorTheme) -> Element {
         .a11y_alt(tr!("canvas-text-color"))
         .on_press(move |event: Event<PressEventData>| {
             let board = Arc::clone(&board);
-            let picked = current.map(|[r, g, b, a]| Rgba::new(r, g, b, a));
-            let body = color_palette(&theme, picked, move |color: Option<Rgba>| {
-                lock(&board).set_session_text_color(color.map(|c| [c.r, c.g, c.b, c.a]));
+            let adjusted = Arc::clone(&board);
+            let bytes = |c: Color| [c.r(), c.g(), c.b(), c.a()];
+            let picker = notin_ui_kit::ColorPicker::new(
+                crate::colors::text_colors(),
+                current.map(|[r, g, b, a]| Color::from_argb(a, r, g, b)),
+            )
+            .first(notin_ui_kit::FirstColor {
+                label: tr!("colors-automatic").into(),
+                color: Some(auto),
+            })
+            .checks(crate::colors::paper_check(paper))
+            .on_pick(move |color| {
+                lock(&board).set_session_text_color(color.map(bytes));
                 notin_ui_kit::ModalController::get().close();
+            })
+            .on_adjust(move |color| {
+                lock(&adjusted).set_session_text_color(Some(bytes(color)));
             });
-            notin_ui_kit::Popover::new(notin_ui_kit::press_anchor(&event), body)
-                .width(170.0)
-                .open();
+            crate::colors::open(picker, notin_ui_kit::press_anchor(&event));
         })
         .child(
             rect()

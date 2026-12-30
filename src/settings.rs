@@ -570,6 +570,7 @@ pub fn use_settings_root() -> SettingsStore {
         settings
     });
     let theme = notin_ui_kit::theme::use_theme_root(move || state.peek().appearance.into());
+    let recents = crate::colors::use_recent_root();
     use_hook(move || {
         // The system language may change while the app runs, and the
         // platform can report it only after the first read.
@@ -589,6 +590,7 @@ pub fn use_settings_root() -> SettingsStore {
             Err(err) => tracing::warn!("system locale updates: {err}"),
         }
         // Parts that arrive from the person's other devices.
+        let recents = recents.clone();
         let arrivals = stored::changes();
         spawn(traced!("task::settings::arrivals", async move {
             let (mut state, mut theme) = (state, theme);
@@ -599,6 +601,10 @@ pub fn use_settings_root() -> SettingsStore {
                             crate::canvas::lock(&board).set_style_profile(profile.clone());
                         }
                     }
+                    continue;
+                }
+                if part == stored::Part::Colors {
+                    recents.set(crate::colors::recent());
                     continue;
                 }
                 let settings = stored::load();

@@ -7,7 +7,8 @@ use freya::prelude::*;
 use notin_i18n::tr;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Icon, Popover, PopoverAlign, PopoverSide, Segmented, Switch, TapExt, Text, TextRole, tokens,
+    ColorPicker, Icon, ModalController, Popover, PopoverAlign, PopoverSide, Segmented, Switch,
+    TapExt, Text, TextRole, tokens,
 };
 
 use super::{INKS, MARKERS, Tool, color, round_swatch};
@@ -333,6 +334,8 @@ impl BrushPopover {
             &INKS
         };
         let more = Arc::clone(&self.board);
+        let tool = self.tool;
+        let other = (!colors.contains(&ink)).then(|| color(ink));
         rect()
             .width(Size::fill())
             .horizontal()
@@ -356,12 +359,18 @@ impl BrushPopover {
                     .a11y_role(AccessibilityRole::Button)
                     .a11y_alt(tr!("ink-color-more"))
                     .on_tap(move |e: Event<PressEventData>| {
-                        ColorPopover::open(Arc::clone(&more), super::anchor(&e));
+                        open_colors(Arc::clone(&more), tool, super::anchor(&e), bump);
                     })
                     .child(
-                        Icon::new(freya::icons::lucide::ellipsis())
-                            .size(18.0)
-                            .color(palette().t2),
+                        round_swatch(other.unwrap_or(Color::TRANSPARENT), other.is_some(), 28.0)
+                            .center()
+                            .maybe(other.is_none(), |dot| {
+                                dot.background(notin_ui_kit::rainbow()).child(
+                                    Icon::new(freya::icons::lucide::plus())
+                                        .size(14.0)
+                                        .color(Color::WHITE),
+                                )
+                            }),
                     ),
             )
     }
@@ -533,49 +542,51 @@ impl Component for BeautifySwitch {
     }
 }
 
-/// Every ink colour plus a picker.
-#[derive(Clone)]
-pub(super) struct ColorPopover {
+/// Every ink colour and any other, for `board`'s tool in hand.
+pub(super) fn open_colors(
     board: Arc<Mutex<Board>>,
-}
-
-impl PartialEq for ColorPopover {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.board, &other.board)
-    }
-}
-
-impl ColorPopover {
-    pub(super) fn open(board: Arc<Mutex<Board>>, at: Area) {
-        Popover::new(at, Self { board })
-            .width(300.0)
-            .side(PopoverSide::Above)
-            .align(PopoverAlign::Center)
-            .estimated_height(320.0)
-            .sheet_title(tr!("ink-color"))
-            .open();
-    }
-}
-
-impl Component for ColorPopover {
-    #[sismo::function("ink::color_popover_render")]
-    fn render(&self) -> impl IntoElement {
-        let board = Arc::clone(&self.board);
-        let current = lock(&self.board).current_color();
-        let swatches: Vec<Color> = INKS
-            .iter()
-            .chain(MARKERS.iter())
-            .map(|c| color(*c))
-            .collect();
-        rect().padding(12.0).child(
-            notin_ui_kit::ColorWheel::new()
-                .swatches(swatches)
-                .allow_custom(true)
-                .initial(color(current))
-                .width(276.0)
-                .on_change(move |c: Color| {
-                    lock(&board).set_current_color([c.r(), c.g(), c.b(), 0xFF]);
-                }),
+    tool: Tool,
+    at: Area,
+    bump: impl Fn() + 'static,
+) {
+    let (current, paper) = {
+        let guard = lock(&board);
+        let paper = guard.background().viewport_backdrop();
+        (
+            guard.current_color(),
+            paper.map(|c| [c.r(), c.g(), c.b(), c.a()]),
         )
-    }
+    };
+    let adjusted = Arc::clone(&board);
+    let set = |board: &Arc<Mutex<Board>>, c: Color| {
+        lock(board).set_current_color([c.r(), c.g(), c.b(), 0xFF]);
+    };
+    let bump = std::rc::Rc::new(bump);
+    let stepped = std::rc::Rc::clone(&bump);
+    // A marker lets the paper through on purpose.
+    let paper = paper.filter(|_| tool != Tool::Highlighter);
+    let picker = every_ink(Some(color(current)))
+        .checks(crate::colors::paper_check(paper))
+        .on_pick(move |c| {
+            if let Some(c) = c {
+                set(&board, c);
+                bump();
+            }
+            ModalController::get().close();
+        })
+        .on_adjust(move |c| {
+            set(&adjusted, c);
+            stepped();
+        });
+    crate::colors::open(picker, at);
+}
+
+/// A picker with the inks and the markers.
+pub(super) fn every_ink(current: Option<Color>) -> ColorPicker {
+    let colors: Vec<Color> = INKS
+        .iter()
+        .chain(MARKERS.iter())
+        .map(|c| color(*c))
+        .collect();
+    ColorPicker::new(colors, current)
 }

@@ -48,10 +48,12 @@ pub enum Part {
     Sessions,
     /// The writing style learned from beautified words.
     Handwriting,
+    /// Colours adjusted lately.
+    Colors,
 }
 
 impl Part {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Look,
         Self::Pen,
         Self::Notes,
@@ -59,6 +61,7 @@ impl Part {
         Self::Plugins,
         Self::Sessions,
         Self::Handwriting,
+        Self::Colors,
     ];
 
     /// Sync id of the part.
@@ -331,10 +334,15 @@ pub(crate) fn handwriting() -> Option<notin_beautify::StyleProfile> {
 
 /// Store the writing style; it goes to the other devices when it changed.
 pub(crate) fn save_handwriting(profile: &notin_beautify::StyleProfile) {
+    save_part(Part::Handwriting, profile);
+}
+
+/// Store `value` as `part` and tell the other devices when it changed.
+fn save_part<T: Encode + Default>(part: Part, value: &T) {
     let changed = with_file(|file| {
-        file.set(Part::Handwriting, profile, now()) && {
+        file.set(part, value, now()) && {
             if let Err(err) = write(file) {
-                tracing::warn!("writing style: {err}");
+                tracing::warn!("settings {part:?}: {err}");
             }
             true
         }
@@ -342,6 +350,24 @@ pub(crate) fn save_handwriting(profile: &notin_beautify::StyleProfile) {
     if changed {
         crate::sync::local_changed();
     }
+}
+
+/// The colours adjusted lately, latest first.
+#[istmo::message]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Colors {
+    recent: Vec<[u8; 3]>,
+}
+
+/// The colours adjusted lately, here or on another device.
+#[must_use]
+pub(crate) fn recent_colors() -> Vec<[u8; 3]> {
+    with_file(|file| file.decode::<Colors>(Part::Colors).recent)
+}
+
+/// Store the colours adjusted lately; they go to the other devices.
+pub(crate) fn save_recent_colors(recent: Vec<[u8; 3]>) {
+    save_part(Part::Colors, &Colors { recent });
 }
 
 /// Every stored part with when it last changed, for the sync. Parts never

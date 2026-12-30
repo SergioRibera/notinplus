@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use bytes::Bytes;
+use freya_markdown_editor::ColorChooser;
 use freya_markdown_editor::prelude::{EditorTheme, MarkdownEditor};
 
 use crate::bookmark::SourceRef;
@@ -77,6 +78,14 @@ pub trait HostUi {
 
     /// The editor theme of the active palette, for toolbars.
     fn editor_theme(&self) -> EditorTheme;
+
+    /// What a formatting bar shows to choose a colour (see
+    /// `MarkdownToolbar::colors`): every colour, the ones used lately and
+    /// a word about the ones hard to read. `None` leaves the bar with the
+    /// palette of its theme.
+    fn color_chooser(&self) -> Option<ColorChooser> {
+        None
+    }
 
     /// Show the selection bar.
     fn selection(&self, menu: SelectionMenu);

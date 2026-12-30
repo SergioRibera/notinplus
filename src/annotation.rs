@@ -18,8 +18,8 @@ use notin_plugin::services::{
 use notin_ui_kit::TapExt;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Button, ButtonVariant, ColorWheel, Icon, IconButton, ModalController, Popover, PopoverAlign,
-    PopoverSide, Sheet, SheetFooter, SidePanel, Spacer, tokens, width_class,
+    Button, ButtonVariant, Icon, IconButton, ModalController, Popover, PopoverAlign, PopoverSide,
+    Sheet, SheetFooter, SidePanel, Spacer, tokens, width_class,
 };
 
 use crate::editor::{CloseOnNavigate, EditorField};
@@ -28,8 +28,6 @@ pub use crate::library::AnnotationId;
 
 /// Width of the sidebar an annotation expands into.
 const SIDEBAR_WIDTH: f32 = 380.0;
-/// Width of the colour picker hanging from the swatches.
-const PICKER_WIDTH: f32 = 276.0;
 
 /// What the user is editing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -473,21 +471,24 @@ impl AnnotationCard {
             .map(|[r, g, b]| Color::from_rgb(r, g, b))
             .filter(|c| !p.highlighters.contains(c));
         swatch(custom.unwrap_or(p.s3), custom.is_some())
+            .maybe(custom.is_none(), |dot| {
+                dot.background(notin_ui_kit::rainbow())
+            })
             .a11y_alt(tr!("annotation-other-color"))
             .center()
             .on_sized(move |e: Event<SizedEventData>| area.set_if_modified(e.area))
             .on_tap(move |_| {
                 Popover::new(*area.peek(), ColorPicker { id })
-                    .width(PICKER_WIDTH + 24.0)
+                    .width(notin_ui_kit::ColorPicker::WIDTH + 24.0)
                     .align(PopoverAlign::Center)
                     .estimated_height(340.0)
                     .sheet_title(tr!("annotation-other-color"))
                     .open();
             })
             .maybe_child(custom.is_none().then(|| {
-                Icon::new(freya::icons::lucide::pipette())
+                Icon::new(freya::icons::lucide::plus())
                     .size(14.0)
-                    .color(p.t1)
+                    .color(Color::WHITE)
             }))
     }
 
@@ -615,14 +616,13 @@ impl Component for ColorPicker {
         rect()
             .padding(12.0)
             .child(
-                ColorWheel::new()
-                    .swatches(Vec::new())
-                    .allow_custom(true)
-                    .alpha(false)
-                    .bare()
-                    .initial(initial)
-                    .width(PICKER_WIDTH)
-                    .on_change(move |c: Color| recolor(id, Some([c.r(), c.g(), c.b()]))),
+                notin_ui_kit::ColorPicker::new(Vec::new(), Some(initial))
+                    .only_adjust()
+                    .on_pick(move |color| {
+                        recolor(id, color.map(|c| [c.r(), c.g(), c.b()]));
+                        ModalController::get().close();
+                    })
+                    .on_adjust(move |c| recolor(id, Some([c.r(), c.g(), c.b()]))),
             )
             .into_element()
     }

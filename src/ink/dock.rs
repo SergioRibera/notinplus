@@ -7,7 +7,7 @@ use notin_i18n::tr;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{Group, ListRow, ModalController, Sheet, TapExt, Trailing, tokens, width_class};
 
-use super::brush::{BrushPopover, ColorPopover};
+use super::brush::{BrushPopover, open_colors};
 use super::layers::Layers;
 use super::{InkState, Tool, anchor, beside, color, divider, floating, named, round_swatch, tile};
 use crate::canvas::{Board, lock};
@@ -116,7 +116,8 @@ impl Dock {
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(tr!("ink-color"))
             .on_tap(move |e: Event<PressEventData>| {
-                ColorPopover::open(Arc::clone(&board), beside(*bar.peek(), &e));
+                let tool = super::Tool::of(&lock(&board));
+                open_colors(Arc::clone(&board), tool, beside(*bar.peek(), &e), || {});
             })
             .child(round_swatch(color(*self.state.color.read()), true, 24.0))
             .into_element()

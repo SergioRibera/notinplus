@@ -352,12 +352,27 @@ impl Component for QuoteMenu {
                     .into_element()
             })
             .collect();
-        let theme = super::theme(&palette());
-        let colors = color_palette(&theme, self.settings.color, move |color: Option<Rgba>| {
-            let hex = color.map(Rgba::to_hex);
+        let recolor = move |controller: &EditorController, color: Option<Color>| {
+            let hex = color.map(|color| crate::colors::rgba(color).to_hex());
             controller.set_transclusion_attr(block, TRANSCLUSION_COLOR, hex.as_deref());
+        };
+        let colors = notin_ui_kit::ColorPicker::new(
+            crate::colors::text_colors(),
+            self.settings.color.map(Color::from),
+        )
+        .first(notin_ui_kit::FirstColor {
+            label: tr!("colors-default").into(),
+            color: Some(palette().t1),
+        })
+        .checks(crate::colors::note_checks(ColorUse::Text))
+        .on_pick(move |color| {
+            recolor(&controller, color);
             notin_ui_kit::ModalController::get().close();
-        });
+        })
+        .on_adjust(move |color| {
+            controller.adjust(|controller| recolor(controller, Some(color)));
+        })
+        .on_end(move || controller.end_adjust());
         rect()
             .width(Size::fill())
             .padding(8.)
