@@ -31,6 +31,8 @@ impl Phone {
         if let Some(actions) = ACTIONS.get() {
             return Ok(actions);
         }
+        // The app may not have run since it was updated.
+        crate::paths::settle();
         if !window::is_open() {
             ready().await?;
         }

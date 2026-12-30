@@ -174,6 +174,7 @@ fn mobile_main() {
     #[cfg(not(target_os = "android"))]
     diagnostics::init_logging(None);
     tracing::info!("notinplus mobile entry point running");
+    paths::settle();
     diagnostics::start_if_enabled();
 
     pen_pump::spawn(WINDOW_ID);

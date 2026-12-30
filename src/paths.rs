@@ -7,10 +7,34 @@
 
 use std::path::Path;
 
+#[cfg(any(test, target_os = "android"))]
+mod adopt;
+
+/// Put the library where this build looks for it. Runs once, before the
+/// first folder is handed out; whoever reads a folder from istmo itself
+/// has to come after.
+#[cfg(target_os = "android")]
+pub(crate) fn settle() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "runs before anyone else reads them"
+        )]
+        let (cache, data) = (istmo::path::cache_dir(), istmo::path::data_dir());
+        adopt::adopt(&[&std::env::temp_dir(), cache], data);
+    });
+}
+
+/// Only Android kept the library somewhere else.
+#[cfg(not(target_os = "android"))]
+pub(crate) const fn settle() {}
+
 /// Persistent, roaming application data.
 #[must_use]
 pub fn data_dir() -> &'static Path {
     sandbox();
+    settle();
     #[expect(clippy::disallowed_methods, reason = "the one place that reads it")]
     istmo::path::data_dir()
 }
