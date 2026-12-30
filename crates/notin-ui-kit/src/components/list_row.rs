@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use freya::prelude::*;
 
 use super::checkbox::Checkbox;
+use super::confirm_button::ConfirmButton;
 use super::icon::Icon;
 use super::kind_badge::KindBadge;
 use super::scroll_content::TapExt;
@@ -66,6 +67,8 @@ pub struct ListRow {
     subtitle: Option<Cow<'static, str>>,
     leading: Option<Leading>,
     trailing: Option<Trailing>,
+    mark: Option<(Bytes, Cow<'static, str>)>,
+    explained: bool,
     below: Option<Element>,
     selected: bool,
     enabled: bool,
@@ -91,6 +94,8 @@ impl ListRow {
             subtitle: None,
             leading: None,
             trailing: None,
+            mark: None,
+            explained: false,
             below: None,
             selected: false,
             enabled: true,
@@ -132,16 +137,64 @@ impl ListRow {
         self
     }
 
-    /// A choice to make in the row: at its end, or under the text on
-    /// phones, where both do not fit side by side.
+    /// A choice to make in the row: at its end when it is short, under
+    /// the text when it is not and on phones.
     #[must_use]
-    pub fn choice(mut self, choice: Segmented) -> Self {
-        if width_class().is_compact() {
-            self.below = Some(choice.full_width().into_element());
-            self
+    pub fn choice(self, choice: Segmented) -> Self {
+        /// Widest choice that leaves room for its text beside it.
+        const BESIDE: f32 = 290.0;
+        if width_class().is_compact() || choice.natural_width() > BESIDE {
+            self.choice_under(choice)
         } else {
             self.trailing(Trailing::Element(choice.into_element()))
         }
+    }
+
+    /// A choice under the text whatever its length, for rows that sit
+    /// together and look alike.
+    #[must_use]
+    pub fn choice_under(self, choice: Segmented) -> Self {
+        let choice = if width_class().is_compact() {
+            choice.height(size::HIT)
+        } else {
+            choice
+        };
+        self.below(choice.full_width())
+    }
+
+    /// What does not fit beside the text, as wide as the row.
+    #[must_use]
+    pub fn below(mut self, below: impl IntoElement) -> Self {
+        self.below = Some(below.into_element());
+        self
+    }
+
+    /// A quiet line under the subtitle that says something about the row
+    /// itself, like where it applies.
+    #[must_use]
+    pub fn mark(mut self, icon: Bytes, text: impl Into<Cow<'static, str>>) -> Self {
+        self.mark = Some((icon, text.into()));
+        self
+    }
+
+    /// A button that asks twice: at the end of the row, or under the text
+    /// on phones, where its question is too long to sit beside it.
+    #[must_use]
+    pub fn confirm(self, button: ConfirmButton) -> Self {
+        if width_class().is_compact() {
+            self.below(button.full_width(true))
+        } else {
+            self.explained()
+                .trailing(Trailing::Element(button.into_element()))
+        }
+    }
+
+    /// Show the text whole. Rows of a list cut it so they stay even;
+    /// one that explains a setting does not.
+    #[must_use]
+    pub const fn explained(mut self) -> Self {
+        self.explained = true;
+        self
     }
 
     #[must_use]
@@ -241,8 +294,9 @@ impl Trailing {
 impl ListRow {
     /// Title and subtitle, at least `min_height` tall.
     fn text(&self, title_color: Color, min_height: f32) -> Rect {
-        let explained =
-            self.below.is_some() || matches!(self.trailing, Some(Trailing::Switch { .. }));
+        let explained = self.explained
+            || self.below.is_some()
+            || matches!(self.trailing, Some(Trailing::Switch { .. }));
         let column = rect()
             .width(Size::fill())
             .spacing(2.0)
@@ -252,7 +306,7 @@ impl ListRow {
                     .font_size(text::BODY)
                     .font_weight(FontWeight::MEDIUM)
                     .color(title_color)
-                    .max_lines(1)
+                    .max_lines(if explained { 2 } else { 1 })
                     .text_overflow(TextOverflow::Ellipsis),
             )
             .maybe_child(self.subtitle.clone().map(|sub| {
@@ -261,8 +315,24 @@ impl ListRow {
                     .font_size(text::LABEL)
                     .color(palette().t3)
                     // A setting is explained whole; a list stays even.
-                    .max_lines(if explained { 4 } else { 2 })
+                    .max_lines(if explained { 6 } else { 2 })
                     .text_overflow(TextOverflow::Ellipsis)
+            }))
+            .maybe_child(self.mark.clone().map(|(icon, about)| {
+                rect()
+                    .width(Size::fill())
+                    .padding((2.0, 0.0, 0.0, 0.0))
+                    .horizontal()
+                    .cross_align(Alignment::Center)
+                    .spacing(6.0)
+                    .child(Icon::new(icon).size(12.0).color(palette().t3))
+                    .child(
+                        label()
+                            .text(about)
+                            .font_size(text::CAPTION)
+                            .color(palette().t3)
+                            .max_lines(1),
+                    )
             }));
         rect()
             .width(Size::flex(1.0))
@@ -307,7 +377,10 @@ impl Component for ListRow {
         };
         let title_color = if self.danger { p.danger } else { p.t1 };
         let on_secondary = self.on_secondary.clone();
-        let height = if self.subtitle.is_some() {
+        let height = if self.below.is_some() {
+            // What is below holds the row open.
+            0.0
+        } else if self.subtitle.is_some() {
             if self.dense { 48.0 } else { 56.0 }
         } else if self.dense {
             size::ROW_DENSE

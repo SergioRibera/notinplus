@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use freya::prelude::*;
 use notin_i18n::tr;
 
+use super::button::Button;
 use super::field::TextField;
 use super::icon_button::IconButton;
 use super::list_row::{ListRow, Trailing};
@@ -48,6 +49,7 @@ pub struct InlineEdit {
     max_len: Option<usize>,
     allow_empty: bool,
     enabled: bool,
+    worded: bool,
     on_commit: EventHandler<String>,
 }
 
@@ -101,6 +103,7 @@ impl InlineEdit {
             max_len: None,
             allow_empty: false,
             enabled: true,
+            worded: false,
             on_commit,
         }
     }
@@ -138,6 +141,14 @@ impl InlineEdit {
     #[must_use]
     pub const fn allow_empty(mut self) -> Self {
         self.allow_empty = true;
+        self
+    }
+
+    /// A button with the edit label at the end of the row instead of the
+    /// pencil, with the hint shown whole (row look only).
+    #[must_use]
+    pub const fn worded(mut self) -> Self {
+        self.worded = true;
         self
     }
 
@@ -310,7 +321,11 @@ impl InlineEdit {
                 .spacing(6.0)
                 .child(Text::new(label.to_owned()).role(TextRole::Meta))
                 .child(self.field(editing))
-                .maybe_child(hint.map(|h| Text::new(h.clone()).role(TextRole::Hint)))
+                // One that only names the value is already above.
+                .maybe_child(
+                    hint.filter(|h| h.as_ref() != label)
+                        .map(|h| Text::new(h.clone()).role(TextRole::Hint)),
+                )
                 .into_element();
         }
         let mut row = ListRow::new(self.shown());
@@ -324,11 +339,19 @@ impl InlineEdit {
             return row.into_element();
         }
         let value = self.value.clone();
-        row.trailing(Trailing::Element(
-            self.pencil(editing, size::BUTTON_SM).into_element(),
-        ))
-        .on_press(move |_| editing.start(&value))
-        .into_element()
+        let edit = if self.worded {
+            row = row.explained();
+            let value = value.clone();
+            Button::new(self.pencil_label())
+                .in_row()
+                .on_press(move |_| editing.start(&value))
+                .into_element()
+        } else {
+            self.pencil(editing, size::BUTTON_SM).into_element()
+        };
+        row.trailing(Trailing::Element(edit))
+            .on_press(move |_| editing.start(&value))
+            .into_element()
     }
 }
 

@@ -10,6 +10,9 @@ use crate::theme::palette;
 use crate::tokens::{radius, size, text};
 use crate::width::width_class;
 
+/// Width of a letter of a label, on the generous side.
+const LETTER: f32 = 7.4;
+
 /// One segment of a [`Segmented`].
 #[derive(Clone, PartialEq, Eq)]
 pub struct Segment {
@@ -100,12 +103,23 @@ impl Segmented {
 }
 
 impl Segmented {
+    /// About how wide it is when nothing stretches it.
+    #[allow(clippy::cast_precision_loss, reason = "a handful of letters")]
+    pub(super) fn natural_width(&self) -> f32 {
+        self.segments
+            .iter()
+            .map(|segment| {
+                let letters = segment.label.as_ref().map_or(0, |l| l.chars().count());
+                let icon = if segment.icon.is_some() { 22.0 } else { 0.0 };
+                LETTER.mul_add(letters as f32, icon + 26.0)
+            })
+            .sum()
+    }
+
     /// Whether the longest label is cut when a phone splits its width
     /// between the segments.
     #[allow(clippy::cast_precision_loss, reason = "a handful of letters")]
     fn stacks(&self) -> bool {
-        /// Width of a letter of a label, on the generous side.
-        const LETTER: f32 = 7.4;
         /// What the groups and pages around it take from the window.
         const AROUND: f32 = 56.0;
         if !self.full_width || !width_class().is_compact() {
@@ -125,6 +139,70 @@ impl Segmented {
     }
 }
 
+impl Segmented {
+    /// An option of the ones that go one under another.
+    fn line(&self, index: usize, segment: &Segment) -> Element {
+        let p = palette();
+        let active = index == self.selected;
+        let color = if active { p.t1 } else { p.t2 };
+        // Between two options none of which is the filled one.
+        let divided = index > 0 && !active && index != self.selected + 1;
+        rect()
+            .key(index)
+            .width(Size::fill())
+            .child(
+                rect().width(Size::fill()).padding((0.0, 10.0)).child(
+                    rect()
+                        .width(Size::fill())
+                        .height(Size::px(1.0))
+                        .background(if divided { p.line } else { Color::TRANSPARENT }),
+                ),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(size::HIT))
+                    .padding((0.0, 12.0))
+                    .corner_radius(radius::SM)
+                    .map(active.then_some(p.s4), Rect::background)
+                    .horizontal()
+                    .cross_align(Alignment::Center)
+                    .content(Content::Flex)
+                    .spacing(8.0)
+                    .a11y_role(AccessibilityRole::RadioButton)
+                    .map(self.on_select.clone(), |r, handler| {
+                        r.on_tap(move |_| handler.call(index))
+                    })
+                    .maybe_child(
+                        segment
+                            .icon
+                            .clone()
+                            .map(|icon| Icon::new(icon).size(16.0).color(color)),
+                    )
+                    .child(
+                        label()
+                            .text(segment.label.clone().unwrap_or_default())
+                            .width(Size::flex(1.0))
+                            .font_size(text::BODY)
+                            .font_weight(if active {
+                                FontWeight::SEMI_BOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .color(color)
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis),
+                    )
+                    .maybe_child(active.then(|| {
+                        Icon::new(freya::icons::lucide::check())
+                            .size(16.0)
+                            .color(p.accent)
+                    })),
+            )
+            .into_element()
+    }
+}
+
 impl Component for Segmented {
     #[cfg_attr(feature = "sismo", sismo::function("kit::segmented"))]
     fn render(&self) -> impl IntoElement {
@@ -132,7 +210,6 @@ impl Component for Segmented {
         let inner = self.height - 6.0;
         let stacked = self.stacks();
         let full = self.full_width && !stacked;
-        let inner = if stacked { size::HIT } else { inner };
         rect()
             .maybe(!stacked, |r| r.height(Size::px(self.height)).horizontal())
             .maybe(stacked, |r| r.width(Size::fill()))
@@ -149,6 +226,9 @@ impl Component for Segmented {
             .spacing(2.0)
             .a11y_role(AccessibilityRole::RadioGroup)
             .children(self.segments.iter().enumerate().map(|(index, segment)| {
+                if stacked {
+                    return self.line(index, segment);
+                }
                 let active = index == self.selected;
                 let handler = self.on_select.clone();
                 let color = if active { p.t1 } else { p.t2 };
@@ -156,7 +236,6 @@ impl Component for Segmented {
                     .key(index)
                     .height(Size::px(inner))
                     .maybe(full, |r| r.width(Size::flex(1.0)))
-                    .maybe(stacked, |r| r.width(Size::fill()))
                     .padding((0.0, if full { 6.0 } else { 12.0 }))
                     .corner_radius(radius::SM)
                     .map(active.then_some(p.s4), Rect::background)

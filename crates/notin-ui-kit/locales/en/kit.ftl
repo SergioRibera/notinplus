@@ -40,3 +40,5 @@ kit-more = More
 kit-edit = Edit
 kit-edit-keep = Save
 kit-edit-cancel = Cancel
+kit-confirm-again = Sure? Tap again
+kit-confirm-again-short = Sure?

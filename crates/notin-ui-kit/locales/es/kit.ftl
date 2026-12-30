@@ -40,3 +40,5 @@ kit-more = Más
 kit-edit = Editar
 kit-edit-keep = Guardar
 kit-edit-cancel = Cancelar
+kit-confirm-again = ¿Seguro? Toca de nuevo
+kit-confirm-again-short = ¿Seguro?

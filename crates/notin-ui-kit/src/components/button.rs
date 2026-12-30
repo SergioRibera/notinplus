@@ -9,6 +9,7 @@ use super::scroll_content::TapExt;
 use super::spinner::Spinner;
 use crate::theme::{Palette, palette};
 use crate::tokens::{radius, size, text};
+use crate::width::width_class;
 
 /// Visual weight of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -24,6 +25,8 @@ pub enum ButtonVariant {
     Tonal,
     /// Destructive text action (Papelera, Terminar sesión).
     Danger,
+    /// Destructive action of a row, before it is confirmed.
+    DangerTonal,
     /// Destructive filled action (Borrar para siempre).
     DangerFill,
 }
@@ -33,6 +36,8 @@ pub enum ButtonVariant {
 pub enum ButtonSize {
     /// 32 px: inside rows and toasts.
     Small,
+    /// 44 px: inside rows on phones.
+    Touch,
     /// 40 px: sheets and bars.
     #[default]
     Medium,
@@ -44,6 +49,7 @@ impl ButtonSize {
     const fn height(self) -> f32 {
         match self {
             Self::Small => size::BUTTON_SM,
+            Self::Touch => size::HIT,
             Self::Medium => size::BUTTON,
             Self::Large => size::BUTTON_LG,
         }
@@ -52,13 +58,13 @@ impl ButtonSize {
     const fn padding(self) -> f32 {
         match self {
             Self::Small => 12.0,
-            Self::Medium | Self::Large => 16.0,
+            Self::Touch | Self::Medium | Self::Large => 16.0,
         }
     }
 
     const fn font_size(self) -> f32 {
         match self {
-            Self::Small => text::META,
+            Self::Small | Self::Touch => text::META,
             Self::Medium | Self::Large => text::BODY,
         }
     }
@@ -66,13 +72,14 @@ impl ButtonSize {
 
 impl ButtonVariant {
     /// `(background, foreground)` for this variant.
-    const fn colors(self, p: &Palette) -> (Option<Color>, Color) {
+    fn colors(self, p: &Palette) -> (Option<Color>, Color) {
         match self {
             Self::Primary => (Some(p.accent), p.on_accent),
             Self::Secondary => (Some(p.s3), p.t1),
             Self::Ghost => (None, p.t2),
             Self::Tonal => (Some(p.accent_soft), p.accent_text),
             Self::Danger => (None, p.danger),
+            Self::DangerTonal => (Some(p.danger.with_a(46)), p.danger),
             Self::DangerFill => (Some(p.danger), Color::WHITE),
         }
     }
@@ -162,6 +169,17 @@ impl Button {
     #[must_use]
     pub const fn small(self) -> Self {
         self.size(ButtonSize::Small)
+    }
+
+    /// Sized for the end of a [`super::ListRow`]: small, or tall enough
+    /// for a finger on phones.
+    #[must_use]
+    pub fn in_row(self) -> Self {
+        self.size(if width_class().is_compact() {
+            ButtonSize::Touch
+        } else {
+            ButtonSize::Small
+        })
     }
 
     #[must_use]

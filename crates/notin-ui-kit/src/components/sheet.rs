@@ -755,11 +755,56 @@ impl Component for Section {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Group {
     children: Vec<Element>,
+    divided: Option<f32>,
 }
 
 impl ChildrenExt for Group {
     fn children_mut(&mut self) -> &mut Vec<Element> {
         &mut self.children
+    }
+}
+
+impl Group {
+    /// A line between every two rows.
+    #[must_use]
+    pub const fn divided(mut self) -> Self {
+        self.divided = Some(12.0);
+        self
+    }
+
+    /// Like [`Self::divided`], for rows that open with an icon: the lines
+    /// start where their text does.
+    #[must_use]
+    pub const fn divided_after_icons(mut self) -> Self {
+        self.divided = Some(42.0);
+        self
+    }
+
+    /// The children, with the lines between them.
+    fn rows(&self) -> Vec<Element> {
+        let Some(inset) = self.divided else {
+            return self.children.clone();
+        };
+        let line = || {
+            rect()
+                .width(Size::fill())
+                .padding((3.0, 12.0, 3.0, inset))
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .height(Size::px(1.0))
+                        .background(palette().line),
+                )
+                .into_element()
+        };
+        let mut rows = Vec::with_capacity(self.children.len() * 2);
+        for child in &self.children {
+            if !rows.is_empty() {
+                rows.push(line());
+            }
+            rows.push(child.clone());
+        }
+        rows
     }
 }
 
@@ -772,7 +817,7 @@ impl Component for Group {
             .corner_radius(radius::XL)
             .background(p.s1)
             .padding(4.0)
-            .children(self.children.clone())
+            .children(self.rows())
     }
 }
 
