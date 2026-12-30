@@ -31,6 +31,8 @@ kit-sheet-back = Back
 kit-sheet-close = Close
 
 kit-color-hex = Hex
+kit-color-recent = Recent
+kit-color-other = Other color
 
 kit-more = More
 kit-edit = Edit

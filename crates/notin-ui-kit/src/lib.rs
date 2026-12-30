@@ -30,6 +30,7 @@ macro_rules! traced {
     };
 }
 
+pub mod color_picker;
 pub mod color_wheel;
 pub mod components;
 pub mod modal;
@@ -38,6 +39,7 @@ pub mod tokens;
 pub mod viewport;
 pub mod width;
 
+pub use color_picker::{ColorPicker, ContrastCheck, FirstColor, RecentColors, rainbow};
 pub use color_wheel::{ColorWheel, DEFAULT_SWATCHES, auto_color, color_swatch_strip};
 pub use components::*;
 pub use modal::{Modal, ModalChrome, ModalController, ModalDrag, ModalPlacement, ModalPortal};

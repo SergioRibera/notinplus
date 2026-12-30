@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use freya::prelude::*;
+use notin_i18n::tr;
 
 use super::icon::Icon;
 use crate::components::TapExt;
@@ -25,6 +26,9 @@ pub enum BarItem {
         active: Option<usize>,
         on_pick: EventHandler<usize>,
     },
+    /// The circle after the swatches, for any other colour. It reports
+    /// where it is, for what it opens.
+    OtherColor(EventHandler<Area>),
     /// Read-only caption ("3 seleccionados", "Romanos 8:16–17").
     Caption(Cow<'static, str>),
     Divider,
@@ -35,6 +39,7 @@ impl std::fmt::Debug for BarItem {
         match self {
             Self::Action { label, .. } => write!(f, "Action({label:?})"),
             Self::Swatches { active, .. } => write!(f, "Swatches({active:?})"),
+            Self::OtherColor(_) => f.write_str("OtherColor"),
             Self::Caption(c) => write!(f, "Caption({c})"),
             Self::Divider => f.write_str("Divider"),
         }
@@ -251,6 +256,28 @@ impl BarItem {
                         .into_element()
                 }))
                 .into_element(),
+            Self::OtherColor(on_press) => {
+                let handler = on_press.clone();
+                rect()
+                    .key(index)
+                    .margin((0.0, 8.0, 0.0, 0.0))
+                    .width(Size::px(24.0))
+                    .height(Size::px(24.0))
+                    .center()
+                    .corner_radius(radius::FULL)
+                    .background(crate::rainbow())
+                    .a11y_role(AccessibilityRole::Button)
+                    .a11y_alt(tr!("kit-color-other"))
+                    .on_tap(move |event: Event<PressEventData>| {
+                        handler.call(crate::press_anchor(&event));
+                    })
+                    .child(
+                        Icon::new(freya::icons::lucide::plus())
+                            .size(14.0)
+                            .color(Color::WHITE),
+                    )
+                    .into_element()
+            }
             Self::Caption(_) if level == Fit::Bare => rect().key(index).into_element(),
             Self::Caption(caption) => rect()
                 .key(index)

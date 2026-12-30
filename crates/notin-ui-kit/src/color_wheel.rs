@@ -130,6 +130,7 @@ pub struct ColorWheel {
     alpha: bool,
     bare: bool,
     width: f32,
+    square: f32,
     on_change: Option<Callback<Color, ()>>,
 }
 
@@ -159,6 +160,7 @@ impl Default for ColorWheel {
             alpha: true,
             bare: false,
             width: DEFAULT_WIDTH,
+            square: SV_HEIGHT,
             on_change: None,
         }
     }
@@ -209,6 +211,13 @@ impl ColorWheel {
     #[must_use]
     pub const fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    /// Height of the saturation and brightness area.
+    #[must_use]
+    pub const fn square_height(mut self, height: f32) -> Self {
+        self.square = height;
         self
     }
 
@@ -391,7 +400,7 @@ impl Component for ColorWheel {
                 .child(sv_pane(
                     tracks.sv,
                     current,
-                    inner_width,
+                    (inner_width, self.square),
                     press(DragTarget::Sv),
                 ))
                 .child(bar(
@@ -449,14 +458,14 @@ fn alpha_gradient(opaque: Color) -> LinearGradient {
 fn sv_pane(
     area: State<Area>,
     current: Hsva,
-    fallback_width: f32,
+    (fallback_width, square): (f32, f32),
     on_down: impl FnMut(Event<PointerEventData>) + 'static,
 ) -> Rect {
     let width = nonzero_or(area.read().width(), fallback_width);
-    let height = nonzero_or(area.read().height(), SV_HEIGHT);
+    let height = nonzero_or(area.read().height(), square);
     rect()
         .width(Size::fill())
-        .height(Size::px(SV_HEIGHT))
+        .height(Size::px(square))
         .corner_radius(8.0)
         .overflow(Overflow::Clip)
         .on_sized(track_area(area))
