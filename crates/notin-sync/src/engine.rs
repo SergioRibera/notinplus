@@ -5,7 +5,9 @@
 //! delivered: a lost answer is simply re-sent after the next
 //! announcement, and every import is idempotent.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use crate::error::SyncError;
 use crate::identity::DeviceId;
@@ -70,6 +72,31 @@ pub enum DocStatus {
     Pending,
 }
 
+/// The messages carrying `blobs`: the small ones first and together, then
+/// each big one alone, the smallest first.
+fn in_messages(blobs: Vec<Blob>) -> Vec<Message> {
+    let (small, mut big): (Vec<Blob>, Vec<Blob>) = blobs
+        .into_iter()
+        .partition(|blob| blob.bytes.len() <= SMALL_BLOB);
+    big.sort_by_key(|blob| blob.bytes.len());
+    let mut out = Vec::new();
+    let mut batch = Vec::new();
+    let mut held = 0;
+    for blob in small {
+        if held + blob.bytes.len() > SMALL_BATCH {
+            out.push(Message::Blobs(std::mem::take(&mut batch)));
+            held = 0;
+        }
+        held += blob.bytes.len();
+        batch.push(blob);
+    }
+    if !batch.is_empty() {
+        out.push(Message::Blobs(batch));
+    }
+    out.extend(big.into_iter().map(|blob| Message::Blobs(vec![blob])));
+    out
+}
+
 /// What applying one message did.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Handled {
@@ -91,12 +118,34 @@ struct Heard {
     sent: HashMap<DocId, Version>,
 }
 
+/// Blobs up to this size travel together, away from the bigger ones: a
+/// message lands whole or not at all, and a file must not hold back the
+/// records sent with it.
+const SMALL_BLOB: usize = 64 * 1024;
+/// Bytes of small blobs one message takes.
+const SMALL_BATCH: usize = 128 * 1024;
+/// How slow a link may be before a big blob is sent again without word
+/// of it, in bytes a second, on top of [`FLIGHT_GRACE`].
+const SLOWEST_LINK: u64 = 100 * 1024;
+const FLIGHT_GRACE: Duration = Duration::from_secs(30);
+
+/// A big blob on its way to a peer.
+#[derive(Clone, Copy, Debug)]
+struct Flight {
+    updated_at: u64,
+    /// When it counts as lost.
+    due: Instant,
+}
+
 /// One side of an exchange over one [`Scope`].
 #[derive(Debug)]
 pub struct SyncEngine<R> {
     replica: R,
     scope: Scope,
     heard: HashMap<DeviceId, Heard>,
+    /// Big blobs sent and not announced back yet: a round comes more
+    /// often than a slow link takes to carry them.
+    flights: RefCell<HashMap<DeviceId, HashMap<BlobKey, Flight>>>,
 }
 
 impl<R: Replica> SyncEngine<R> {
@@ -106,6 +155,7 @@ impl<R: Replica> SyncEngine<R> {
             replica,
             scope,
             heard: HashMap::new(),
+            flights: RefCell::default(),
         }
     }
 
@@ -130,6 +180,7 @@ impl<R: Replica> SyncEngine<R> {
     /// Forget everything heard from `peer`.
     pub fn forget_peer(&mut self, peer: DeviceId) {
         self.heard.remove(&peer);
+        self.flights.get_mut().remove(&peer);
     }
 
     /// The announcement that opens a round.
@@ -242,6 +293,7 @@ impl<R: Replica> SyncEngine<R> {
         let Some(heard) = self.heard.get(&peer) else {
             return Ok((Vec::new(), Vec::new()));
         };
+        let now = Instant::now();
         let mut out = Vec::new();
         let mut sent = Vec::new();
         let remote = &heard.docs;
@@ -280,6 +332,7 @@ impl<R: Replica> SyncEngine<R> {
             .into_iter()
             .filter(|head| self.scope.covers_blob(head.key()))
             .filter(|head| theirs.get(&head.key()).is_none_or(|&t| t < head.updated_at))
+            .filter(|head| !self.in_flight(peer, head, now))
             .map(|head| head.key())
             .collect();
         #[cfg(feature = "sismo")]
@@ -289,11 +342,47 @@ impl<R: Replica> SyncEngine<R> {
         }
         if !newer.is_empty() {
             let blobs = self.replica.blobs(&newer);
-            if !blobs.is_empty() {
-                out.push(Message::Blobs(blobs));
-            }
+            self.take_off(peer, &blobs, now);
+            out.extend(in_messages(blobs));
         }
         Ok((out, sent))
+    }
+
+    /// Whether this version of a blob is still on its way to `peer`.
+    fn in_flight(&self, peer: DeviceId, head: &BlobHead, now: Instant) -> bool {
+        self.flights
+            .borrow()
+            .get(&peer)
+            .and_then(|flights| flights.get(&head.key()))
+            .is_some_and(|flight| flight.updated_at == head.updated_at && now < flight.due)
+    }
+
+    /// Note the big ones among `blobs` as on their way to `peer`. They
+    /// leave one after another, so each waits for those ahead of it.
+    fn take_off(&self, peer: DeviceId, blobs: &[Blob], now: Instant) {
+        let mut flights = self.flights.borrow_mut();
+        let flights = flights.entry(peer).or_default();
+        flights.retain(|_, flight| now < flight.due);
+        let mut big: Vec<&Blob> = blobs
+            .iter()
+            .filter(|blob| blob.bytes.len() > SMALL_BLOB)
+            .collect();
+        big.sort_by_key(|blob| blob.bytes.len());
+        let mut due = flights
+            .values()
+            .map(|flight| flight.due)
+            .max()
+            .unwrap_or(now + FLIGHT_GRACE);
+        for blob in big {
+            due += Duration::from_secs(blob.bytes.len() as u64 / SLOWEST_LINK);
+            flights.insert(
+                blob.head.key(),
+                Flight {
+                    updated_at: blob.head.updated_at,
+                    due,
+                },
+            );
+        }
     }
 
     /// New changes of `doc` for `peer` since what it last announced, and
@@ -496,6 +585,56 @@ mod tests {
         round(&mut a, &mut b);
         assert_eq!(a.status(D1), DocStatus::Synced);
         assert_eq!(b.status(D2), DocStatus::Synced);
+    }
+
+    #[test]
+    fn a_big_file_holds_back_no_record_and_goes_out_once() {
+        let blob = |kind, id, updated_at, len| Blob {
+            head: BlobHead {
+                kind,
+                id: [id; 16],
+                updated_at,
+                gone: false,
+            },
+            bytes: vec![id; len],
+        };
+        let kinds = |messages: &[Message]| -> Vec<Vec<BlobKind>> {
+            messages
+                .iter()
+                .filter_map(|message| match message {
+                    Message::Blobs(blobs) => Some(blobs.iter().map(|b| b.head.kind).collect()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut a = SyncEngine::new(MemReplica::default(), Scope::All);
+        let b = SyncEngine::new(MemReplica::default(), Scope::All);
+        for blob in [
+            blob(BlobKind::Attachment, 1, 1, SMALL_BLOB + 1),
+            blob(BlobKind::Item, 2, 1, 10),
+            blob(BlobKind::Folder, 3, 1, 10),
+        ] {
+            a.replica_mut().blob_merge(blob).unwrap();
+        }
+        let replies = a.handle(B, b.inventory()).unwrap().replies;
+        let sent = kinds(&replies);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].len(), 2, "the records leave first");
+        assert_eq!(sent[1], [BlobKind::Attachment]);
+
+        // Not announced back yet: the file is still on its way.
+        let again = kinds(&a.push_for(B).unwrap());
+        assert_eq!(again.len(), 1);
+        assert!(!again[0].contains(&BlobKind::Attachment));
+
+        // A newer copy goes out, and so does all of it on a new channel.
+        a.replica_mut()
+            .blob_merge(blob(BlobKind::Attachment, 1, 2, SMALL_BLOB + 1))
+            .unwrap();
+        assert_eq!(kinds(&a.push_for(B).unwrap()).len(), 2);
+        a.forget_peer(B);
+        let replies = a.handle(B, b.inventory()).unwrap().replies;
+        assert_eq!(kinds(&replies).len(), 2);
     }
 
     #[test]

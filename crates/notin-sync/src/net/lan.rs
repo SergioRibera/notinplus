@@ -459,7 +459,9 @@ fn writer(
 struct Assembly {
     parts: Vec<Option<Vec<u8>>>,
     missing: usize,
-    started: Instant,
+    /// When its last part came; its first one for a stranger, who may not
+    /// hold room by sending slowly.
+    fed: Instant,
     /// Bytes held so far.
     bytes: usize,
     /// Where a stranger's parts come from; `None` for a device dealt with.
@@ -787,7 +789,7 @@ impl Node {
             .or_insert_with(|| Assembly {
                 parts: vec![None; total as usize],
                 missing: total as usize,
-                started: Instant::now(),
+                fed: Instant::now(),
                 bytes: 0,
                 stranger,
             });
@@ -798,6 +800,9 @@ impl Node {
             assembly.bytes += bytes.len();
             *slot = Some(bytes);
             assembly.missing -= 1;
+            if assembly.stranger.is_none() {
+                assembly.fed = Instant::now();
+            }
         }
         if assembly.missing > 0 {
             return;
@@ -1185,7 +1190,7 @@ impl Node {
     async fn on_tick(&mut self) {
         let now = Instant::now();
         self.assemblies
-            .retain(|_, assembly| now.duration_since(assembly.started) < ASSEMBLY_TIMEOUT);
+            .retain(|_, assembly| now.duration_since(assembly.fed) < ASSEMBLY_TIMEOUT);
         // A handshake that went through without a hello back: the far
         // side never saw our hello or chose to stay quiet.
         let unanswered: Vec<PeerAddr> = self
@@ -1524,7 +1529,7 @@ mod tests {
         Assembly {
             parts: Vec::new(),
             missing: 1,
-            started: Instant::now(),
+            fed: Instant::now(),
             bytes,
             stranger,
         }
