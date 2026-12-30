@@ -25,11 +25,14 @@ const SETTLE: Duration = Duration::from_millis(220);
 /// Below this ratio text is hard to read.
 const READABLE: f32 = 3.0;
 
+/// Stores the recent colours.
+type Save = Rc<dyn Fn(&[Color])>;
+
 /// The colours adjusted lately, shared by every picker of the app.
 #[derive(Clone)]
 pub struct RecentColors {
     colors: State<Vec<Color>>,
-    save: Rc<dyn Fn(&[Color])>,
+    save: Save,
 }
 
 impl PartialEq for RecentColors {
@@ -99,7 +102,7 @@ fn with_recent(colors: &[Color], color: Color) -> Vec<Color> {
 }
 
 /// The first circle: what the text has when no colour is chosen.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstColor {
     pub label: Cow<'static, str>,
     /// The colour that gives; `None` for no colour at all.
@@ -108,7 +111,7 @@ pub struct FirstColor {
 
 /// Something the colour is read against, and what to say when it can
 /// hardly be read.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContrastCheck {
     pub against: Color,
     pub warning: Cow<'static, str>,
@@ -149,6 +152,7 @@ pub struct ColorPicker {
     square: f32,
     open: bool,
     only_adjust: bool,
+    codeless: bool,
     on_pick: Option<OnPick>,
     on_adjust: Option<OnAdjust>,
     on_settle: Option<OnAdjust>,
@@ -186,6 +190,7 @@ impl ColorPicker {
             square: SQUARE,
             open: false,
             only_adjust: false,
+            codeless: false,
             on_pick: None,
             on_adjust: None,
             on_settle: None,
@@ -225,6 +230,14 @@ impl ColorPicker {
     pub const fn only_adjust(mut self) -> Self {
         self.only_adjust = true;
         self.open = true;
+        self
+    }
+
+    /// Leave out the field with the code of the colour: whoever shows the
+    /// picker has one.
+    #[must_use]
+    pub const fn codeless(mut self) -> Self {
+        self.codeless = true;
         self
     }
 
@@ -530,6 +543,7 @@ impl Component for ColorPicker {
                 .swatches(Vec::new())
                 .alpha(false)
                 .bare()
+                .maybe(self.codeless, ColorWheel::codeless)
                 .square_height(self.square)
                 .initial(start)
                 .width(self.width)

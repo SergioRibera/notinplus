@@ -123,12 +123,17 @@ enum DragTarget {
 
 /// Builder for the color picker.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "separate options of a builder"
+)]
 pub struct ColorWheel {
     swatches: Vec<Color>,
     initial: Color,
     allow_custom: bool,
     alpha: bool,
     bare: bool,
+    codeless: bool,
     width: f32,
     square: f32,
     on_change: Option<Callback<Color, ()>>,
@@ -159,6 +164,7 @@ impl Default for ColorWheel {
             allow_custom: true,
             alpha: true,
             bare: false,
+            codeless: false,
             width: DEFAULT_WIDTH,
             square: SV_HEIGHT,
             on_change: None,
@@ -197,6 +203,13 @@ impl ColorWheel {
     #[must_use]
     pub const fn alpha(mut self, alpha: bool) -> Self {
         self.alpha = alpha;
+        self
+    }
+
+    /// Leave out the field with the code of the colour.
+    #[must_use]
+    pub const fn codeless(mut self) -> Self {
+        self.codeless = true;
         self
     }
 
@@ -419,7 +432,9 @@ impl Component for ColorWheel {
                         press(DragTarget::Alpha),
                     )
                 }))
-                .child(hex_row(current.to_color(), hex_input, hex_submit));
+                .maybe_child(
+                    (!self.codeless).then(|| hex_row(current.to_color(), hex_input, hex_submit)),
+                );
         }
         root
     }
