@@ -47,13 +47,19 @@ jobs:
       - name: Build relay
         run: nix build -L .#relay -o result-relay
 
+      # The release ships it, and it builds the plugin crate without the app
+      # around, so features the app turns on can be missing here. While
+      # nothing it is made of changes, this is a download from the cache.
+      - name: Build notin-pack
+        run: nix build -L .#notin-pack -o result-pack
+
       - name: Push crates and results to attic
         if: always()
         uses: ./.github/actions/attic-push
         with:
           push-enabled: ${{ steps.nix.outputs.push-enabled }}
-          paths: result-app result-relay
-          closure-of: .#notinplus .#relay
+          paths: result-app result-relay result-pack
+          closure-of: .#notinplus .#relay .#notin-pack
 
   # Same cross build the release ships; catches Windows-only compile errors
   # without a Windows runner.
