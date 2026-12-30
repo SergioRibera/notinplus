@@ -254,7 +254,8 @@ pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEdi
             )
             .keyword("ref"),
         )
-        .slash_menu();
+        .slash_menu()
+        .mentions("ref");
     #[cfg(feature = "math")]
     let editor = editor.decorator(freya_markdown_math::TypstMath);
     #[cfg(feature = "diagrams")]

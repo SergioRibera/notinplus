@@ -38,8 +38,41 @@ pub fn show_soon() {
     }));
 }
 
+/// Put the soft keyboard away, leaving the focus where it is.
+#[allow(
+    clippy::missing_const_for_fn,
+    reason = "only the desktop stub of the Android call is const"
+)]
+#[sismo::function("soft_keyboard::hide")]
+pub fn hide() {
+    android::hide();
+}
+
+/// Whether writing here brings a soft keyboard up.
+#[must_use]
+#[allow(clippy::missing_const_for_fn, reason = "tests ask a thread local")]
+pub fn exists() -> bool {
+    #[cfg(test)]
+    if PRETENDED.get() {
+        return true;
+    }
+    cfg!(target_os = "android")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Screens are drawn as on a phone.
+    pub(crate) static PRETENDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[cfg(target_os = "android")]
 mod android {
+    pub(super) fn hide() {
+        if let Some(app) = istmo::android::android_app() {
+            app.hide_soft_input(false);
+        }
+    }
+
     pub(super) fn show() {
         let shown = istmo::plugins::SafeArea::acquire()
             .and_then(|safe_area| safe_area.current_or_default())
@@ -53,4 +86,5 @@ mod android {
 #[cfg(not(target_os = "android"))]
 mod android {
     pub(super) const fn show() {}
+    pub(super) const fn hide() {}
 }

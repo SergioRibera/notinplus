@@ -34,6 +34,8 @@ notes-imported-name = Nota importada
 notes-header-read-or-edit = Leer o editar
 notes-header-share = Enviar o copiar
 notes-editor-placeholder = Escribe tu nota… (/ para insertar)
+notes-editor-placeholder-touch = Escribe, o toca + para insertar y @ para citar.
+notes-write = Escribir
 notes-read-only-banner = Solo lectura: puedes mirar, no editar.
 
 notes-share-as-text = Compartir como texto

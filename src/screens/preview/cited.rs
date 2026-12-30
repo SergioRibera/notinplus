@@ -24,6 +24,7 @@ mod find;
 mod marks;
 mod once;
 mod opened;
+mod touch;
 mod visit;
 
 const DESKTOP: (f32, f32) = (900.0, 760.0);

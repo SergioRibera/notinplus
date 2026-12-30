@@ -8,8 +8,8 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use bytes::Bytes;
-use freya_markdown_editor::ColorChooser;
 use freya_markdown_editor::prelude::{EditorTheme, MarkdownEditor};
+use freya_markdown_editor::{ColorChooser, SoftKeyboard};
 
 use crate::bookmark::SourceRef;
 use crate::doc::DocId;
@@ -84,6 +84,13 @@ pub trait HostUi {
     /// a word about the ones hard to read. `None` leaves the bar with the
     /// palette of its theme.
     fn color_chooser(&self) -> Option<ColorChooser> {
+        None
+    }
+
+    /// The soft keyboard, for a formatting bar that shares its place with
+    /// it (see `CompactToolbar::keyboard`). `None` where people write with
+    /// a keyboard of their own.
+    fn soft_keyboard(&self) -> Option<SoftKeyboard> {
         None
     }
 

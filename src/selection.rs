@@ -36,15 +36,22 @@ fn sticky() -> State<Option<SelectionMenu>> {
         .0
 }
 
-/// The sticky bar on screen.
+#[cfg(test)]
+thread_local! {
+    static LAST: std::cell::RefCell<Option<SelectionMenu>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The bar shown last.
 #[cfg(test)]
 pub(crate) fn showing() -> Option<SelectionMenu> {
-    sticky().peek().clone()
+    LAST.with_borrow(Clone::clone)
 }
 
 /// Show the bar for `menu`.
 #[sismo::function("selection::show")]
 pub fn show(menu: SelectionMenu) {
+    #[cfg(test)]
+    LAST.set(Some(menu.clone()));
     if menu.sticky {
         sticky().set(Some(menu));
         return;

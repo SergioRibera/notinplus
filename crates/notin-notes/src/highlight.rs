@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 use freya_markdown_editor::document::{Document, Inline, MarkFamily, MarkKind, Rgba, TextTarget};
-use freya_markdown_editor::prelude::EditorController;
+use freya_markdown_editor::prelude::{EditorController, Highlighter};
 use notin_sdk::bookmark::SourceRef;
 use notin_sdk::doc::DocId;
 use notin_sdk::payload::Payload;
@@ -160,6 +160,42 @@ fn paint(controller: EditorController, pending: &Pending, ink: Option<[u8; 3]>) 
     );
 }
 
+/// What the bar under a narrow page does with the selected text: the same
+/// inks, and the rest of what [`menu`] offers behind its last button.
+pub(crate) fn highlighter(
+    controller: EditorController,
+    doc: DocId,
+    ui: &Ui,
+) -> Option<Highlighter> {
+    let selection = controller.selection()?;
+    let document = controller.document();
+    let pending = offered(&document, selection.target, &selection.range())?;
+    let current = ink_of(&document, &pending).map(|[r, g, b]| Rgba::rgb(r, g, b));
+    let inks = palette()
+        .highlighters
+        .iter()
+        .map(|c| Rgba::rgb(c.r(), c.g(), c.b()))
+        .collect();
+    let (painted, shell) = (pending.clone(), Rc::clone(ui));
+    let highlighter = Highlighter::new(inks, move |ink| {
+        paint(controller, &painted, ink.map(|ink| [ink.r, ink.g, ink.b]));
+    })
+    .current(current)
+    .on_more(move || {
+        let at = controller
+            .caret_area()
+            .map_or((0.0, 0.0), |caret| (caret.min_x(), caret.min_y()));
+        let menu = menu(controller, doc, &pending);
+        PENDING.with(|all| all.borrow_mut().insert(doc, pending.clone()));
+        shell.selection(SelectionMenu {
+            at,
+            sticky: false,
+            ..menu
+        });
+    });
+    Some(highlighter)
+}
+
 /// The bar for `pending`.
 fn menu(controller: EditorController, doc: DocId, pending: &Pending) -> SelectionMenu {
     let inks = palette().highlighters.map(|c| [c.r(), c.g(), c.b()]);
@@ -192,9 +228,9 @@ fn menu(controller: EditorController, doc: DocId, pending: &Pending) -> Selectio
 }
 
 /// Show the bar while text of `doc` is selected or the caret rests on a
-/// highlight, unless it got there by typing. A hook: call it from the
-/// page's render.
-pub(crate) fn use_bar(controller: EditorController, doc: DocId, ui: &Ui, locked: State<bool>) {
+/// highlight, unless it got there by typing, or never while `quiet`. A
+/// hook: call it from the page's render.
+pub(crate) fn use_bar(controller: EditorController, doc: DocId, ui: &Ui, quiet: Memo<bool>) {
     let showing = use_state(|| false);
     let mut waiting = use_state(|| None::<TaskHandle>);
     let mut seen = use_state(|| None::<(u64, Option<(TextTarget, Range<usize>)>)>);
@@ -215,7 +251,7 @@ pub(crate) fn use_bar(controller: EditorController, doc: DocId, ui: &Ui, locked:
             task.cancel();
         }
         let offer = selection
-            .filter(|_| !typed && !*locked.read())
+            .filter(|_| !typed && !*quiet.read())
             .and_then(|(target, range)| offered(&controller.document(), target, &range));
         let Some(pending) = offer else {
             hide(&shell, showing);

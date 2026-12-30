@@ -30,6 +30,13 @@ const COLUMN_WIDTH: f32 = 760.0;
 /// How long a jump waits for the note to be laid out.
 const JUMP_ATTEMPTS: u32 = 40;
 const JUMP_RETRY: Duration = Duration::from_millis(25);
+/// Room at the sides of a page with the one line bar over it.
+const BAR_PADDING: f32 = 16.0;
+/// Narrower pages are read and written with a finger, or beside something
+/// else: bigger targets and less indent.
+const NARROW: f32 = 600.0;
+/// Side of the button that starts writing.
+const PENCIL: f32 = 56.0;
 /// Room kept between the line being typed and the viewport edges.
 const CARET_MARGIN: f32 = 24.0;
 /// Wait for the edit to be laid out before following it.
@@ -195,13 +202,61 @@ impl Component for NotePage {
                 HistoryStep::Redo => controller.redo(),
             }
         });
-        crate::highlight::use_bar(controller, doc, &ctx.ui, locked);
+        let panels = use_compact_panels();
+        let mut width = use_state(|| 0.0_f32);
+        let mut opened = use_state(|| false);
+        let compact = use_memo(move || {
+            let width = *width.read();
+            width > 0.0 && width < 2.0f32.mul_add(BAR_PADDING, MarkdownToolbar::ONE_LINE)
+        });
+        let keyboard = ctx.ui.soft_keyboard();
+        // Where a finger scrolls and a keyboard covers half the page, a
+        // note opens to be read; an empty one, to be written.
+        use_side_effect({
+            let keyboard = keyboard.clone();
+            move || {
+                if !*compact.read() || *opened.peek() {
+                    return;
+                }
+                opened.set(true);
+                let Some(keyboard) = keyboard.as_ref().filter(|_| !*locked.peek()) else {
+                    return;
+                };
+                if markdown.peek().trim().is_empty() {
+                    controller.focus_end();
+                    keyboard.show();
+                } else {
+                    controller.set_reading(true);
+                }
+            }
+        });
+        // Write where the text ends, or go back to reading.
+        let switch = {
+            let keyboard = keyboard.clone();
+            move || match &keyboard {
+                Some(keyboard) if *compact.peek() => {
+                    if controller.is_reading() {
+                        controller.set_reading(false);
+                        controller.focus_end();
+                        keyboard.show();
+                    } else {
+                        panels.close();
+                        controller.set_reading(true);
+                        keyboard.hide();
+                    }
+                }
+                _ => controller.toggle_read_only(),
+            }
+        };
+        let quiet = use_memo(move || *locked.read() || *compact.read());
+        crate::highlight::use_bar(controller, doc, &ctx.ui, quiet);
         let host = Arc::clone(&ctx.host);
+        let pressed_switch = switch.clone();
         ctx.use_header_presses(move |press| {
             #[cfg(feature = "sismo")]
             sismo::scope!("notes::header_press");
             match press.action.as_str() {
-                "reading" if !*locked.peek() => controller.toggle_read_only(),
+                "reading" if !*locked.peek() => pressed_switch(),
                 "share" => {
                     let window = viewport_area.map(|area| *area.0.peek());
                     let title = host.doc_name(doc).unwrap_or_default();
@@ -215,6 +270,10 @@ impl Component for NotePage {
 
         #[cfg(feature = "sismo")]
         sismo::scope!("notes::page_tree");
+        let compact = *compact.read();
+        let narrow = compact && (keyboard.is_some() || *width.read() < NARROW);
+        let docked = controller.docked_suggestions();
+        let reading = controller.is_reading();
         let editor = ctx
             .ui
             .editor_for(
@@ -224,17 +283,41 @@ impl Component for NotePage {
             .remote_carets(peers.read().iter().filter_map(remote_caret).collect())
             .found(found.read().clone())
             .reorderable(true)
-            .placeholder(tr!("notes-editor-placeholder"))
+            .placeholder(if compact {
+                tr!("notes-editor-placeholder-touch")
+            } else {
+                tr!("notes-editor-placeholder")
+            })
+            .maybe(narrow, |editor| {
+                editor.theme(ctx.ui.editor_theme().for_touch())
+            })
+            .dock_suggestions(viewport.read().filter(|_| compact))
             .width(Size::fill())
             .max_width(Size::px(COLUMN_WIDTH))
-            .padding((24., 20., 160., 20.));
+            .padding((24., 20., 160. + docked, 20.));
 
+        let leaves_writing = compact && keyboard.is_some() && !read_only;
         rect()
             .expanded()
             .background(notin_ui_kit::theme::palette().bg)
             .content(Content::flex())
             .maybe_child(locked_now.then(|| banner(tr!("notes-read-only-banner"))))
-            .maybe_child((!read_only).then(|| toolbar(&ctx.ui, controller)))
+            .on_sized(move |event: Event<SizedEventData>| {
+                width.set_if_modified(event.area.width());
+            })
+            .on_global_key_down(move |event: Event<KeyboardEventData>| {
+                if event.key != Key::Named(NamedKey::BrowserBack)
+                    || !leaves_writing
+                    || notin_ui_kit::ModalController::get().is_open()
+                {
+                    return;
+                }
+                event.stop_propagation();
+                if !panels.back() {
+                    controller.set_reading(true);
+                }
+            })
+            .maybe_child((!read_only && !compact).then(|| toolbar(&ctx.ui, controller)))
             .child(
                 ScrollView::new_controlled(scroll)
                     .width(Size::fill())
@@ -253,6 +336,11 @@ impl Component for NotePage {
                             .child(editor),
                     )),
             )
+            .maybe_child(
+                (!read_only && compact)
+                    .then(|| compact_toolbar(&ctx.ui, controller, panels, doc, keyboard)),
+            )
+            .maybe_child((reading && !locked_now).then(|| pencil(switch)))
     }
 }
 
@@ -452,7 +540,11 @@ fn use_follow_typing(
         use_side_effect(move || {
             let revision = controller.local_revision();
             let focused = controller.has_focus();
+            let docked = controller.docked_suggestions();
             let viewport = *viewport.read();
+            // Suggestions stuck under the text leave less of it to see.
+            let viewport = viewport
+                .map(|area| Area::new(area.origin, (area.width(), area.height() - docked).into()));
             let height = viewport.map_or(0.0, |area| area.height());
             let (last_revision, last_height, was_focused) =
                 seen.replace((revision, height, focused));
@@ -553,5 +645,61 @@ fn toolbar(ui: &Ui, controller: EditorController) -> Rect {
                 .map(ui.color_chooser(), MarkdownToolbar::colors)
                 .mode_toggle(false)
                 .popup_area(notin_ui_kit::safe_frame()),
+        )
+}
+
+/// The bar at the foot of a narrow page, in the place of the keyboard
+/// when one of its panels is open.
+#[cfg_attr(feature = "sismo", sismo::function("notes::compact_toolbar"))]
+fn compact_toolbar(
+    ui: &Ui,
+    controller: EditorController,
+    panels: CompactPanels,
+    doc: DocId,
+    keyboard: Option<SoftKeyboard>,
+) -> CompactToolbar {
+    let window = *Platform::get().current_window().root_size.read();
+    let covered = window.height - notin_ui_kit::safe_frame().max_y();
+    CompactToolbar::new(controller, panels)
+        .theme(ui.editor_theme())
+        .map(ui.color_chooser(), CompactToolbar::colors)
+        .map(
+            crate::highlight::highlighter(controller, doc, ui),
+            CompactToolbar::highlighter,
+        )
+        .map(keyboard, |bar, keyboard| {
+            bar.keyboard(keyboard.covered(covered))
+        })
+        .on_finish(move |()| controller.set_reading(true))
+}
+
+/// The button that starts writing where the text ends.
+fn pencil(write: impl Fn() + 'static) -> Rect {
+    let p = notin_ui_kit::theme::palette();
+    rect()
+        .position(Position::new_absolute().right(20.).bottom(20.))
+        .layer(Layer::Relative(4))
+        .width(Size::px(PENCIL))
+        .height(Size::px(PENCIL))
+        .center()
+        .corner_radius(16.)
+        .background(p.accent)
+        .shadow(
+            Shadow::new()
+                .y(4.)
+                .blur(14.)
+                .color(Color::from_argb(70, 0, 0, 0)),
+        )
+        .cursor(CursorIcon::Pointer)
+        .a11y_role(AccessibilityRole::Button)
+        .a11y_alt(tr!("notes-write"))
+        .on_press(move |event: Event<PressEventData>| {
+            event.stop_propagation();
+            write();
+        })
+        .child(
+            notin_ui_kit::Icon::new(freya::icons::lucide::pencil())
+                .size(24.)
+                .color(p.on_accent),
         )
 }

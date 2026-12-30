@@ -504,15 +504,25 @@ fn text_of_a_note_is_kept_as_a_live_piece() {
     let (mut runner, ()) = TestingRunner::new(app, size.into(), |_| (), 1.0);
     runner.poll_n(Duration::from_millis(40), 12);
     runner.sync_and_update();
-    let line = (127.0, 112.0);
+    let line = (127.0, 40.0);
     runner.press_cursor(line);
     runner.sync_and_update();
-    runner.move_cursor((212.0, 112.0));
+    runner.move_cursor((212.0, 40.0));
     runner.sync_and_update();
-    runner.release_cursor((212.0, 112.0));
+    runner.release_cursor((212.0, 40.0));
     runner.poll_n(Duration::from_millis(40), 20);
     runner.sync_and_update();
     runner.render_to_file(out("collections-note-bar"));
+    // The page is narrow: the rest of what a selection does is behind the
+    // last button of its row.
+    let more = runner
+        .find(|node, element| {
+            (element.accessibility().builder.label()? == "More actions")
+                .then(|| node.layout().area.center())
+        })
+        .expect("the row of a selection");
+    runner.click_cursor((f64::from(more.x), f64::from(more.y)));
+    runner.sync_and_update();
     let menu = runner
         .run_in(crate::selection::showing)
         .expect("the bar over the selection");

@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use freya::prelude::Area;
-use freya_markdown_editor::ColorChooser;
 use freya_markdown_editor::prelude::{EditorTheme, MarkdownEditor};
+use freya_markdown_editor::{ColorChooser, SoftKeyboard};
 use notin_plugin::bookmark::SourceRef;
 use notin_plugin::doc::DocId;
 use notin_plugin::ui::{HostUi, SelectionMenu, Ui};
@@ -30,6 +30,11 @@ impl HostUi for ShellUi {
 
     fn color_chooser(&self) -> Option<ColorChooser> {
         Some(crate::colors::chooser())
+    }
+
+    fn soft_keyboard(&self) -> Option<SoftKeyboard> {
+        crate::soft_keyboard::exists()
+            .then(|| SoftKeyboard::new(crate::soft_keyboard::show_soon, crate::soft_keyboard::hide))
     }
 
     fn selection(&self, menu: SelectionMenu) {
