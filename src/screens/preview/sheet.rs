@@ -342,14 +342,8 @@ fn copies_go_through_the_clipboard_to_another_canvas() {
     letter(&mut runner, "a", Modifiers::CONTROL);
     letter(&mut runner, "c", Modifiers::CONTROL);
     close(&mut runner);
-    drop(board);
-    runner.run_in(|| {
-        let mut open = OPEN.get().expect("mounted");
-        open.set(true);
-    });
-    settle(&mut runner);
-    let board = crate::active_boards::get(MOUNT.get().expect("mounted")).expect("its board");
-    runner.render_to_surface();
+    drop((board, runner));
+    let (mut runner, board) = self::runner(DESKTOP);
     assert_eq!(strokes(&board), 0);
     runner.move_cursor((600.0, 500.0));
     letter(&mut runner, "v", Modifiers::CONTROL);

@@ -122,6 +122,8 @@ impl Desk {
         };
         desk.runner.run_in(|| {
             GlobalContexts::get().insert_context(freya::clipboard::Clipboard::create(None));
+            // What is opened lands on the mesa on screen.
+            let _ = crate::app::global_router().push(crate::route::Route::Space { id: mesa });
         });
         desk.settle();
         desk
@@ -241,6 +243,10 @@ impl Drop for Desk {
     fn drop(&mut self) {
         let mut lib = library_beside(&mut self.runner);
         pollster::block_on(lib.set_active_workspace(None)).ok();
+        drop(lib);
+        self.runner.run_in(|| {
+            let _ = crate::app::global_router().push(crate::route::Route::Home);
+        });
     }
 }
 
