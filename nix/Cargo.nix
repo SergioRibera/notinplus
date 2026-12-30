@@ -17707,6 +17707,7 @@ rec {
             name = "freya-markdown-editor";
             packageId = "freya-markdown-editor";
             usesDefaultFeatures = false;
+            features = [ "toolbar" ];
           }
           {
             name = "istmo-core";
