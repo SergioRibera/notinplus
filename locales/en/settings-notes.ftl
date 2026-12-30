@@ -19,4 +19,4 @@ settings-notes-preview-bold = bold
 # $word: settings-notes-preview-bold, between markdown bold marks.
 settings-notes-preview-marked = **{ $word }**
 settings-notes-preview-quote = Let there be light.
-settings-notes-preview-source = — Genesis 1:3
+settings-notes-preview-source = Genesis 1:3

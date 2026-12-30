@@ -6,23 +6,35 @@ mod appearance;
 mod apps;
 mod brushes;
 mod devices;
+mod find;
 mod library;
+mod nav;
 mod notes;
 mod pen;
 mod plugins;
 pub(crate) use plugins::review_package;
 pub(crate) mod schema;
-mod sessions;
+mod sharing;
+mod shortcuts;
 
 use freya::prelude::*;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    DialogHeader, ListRow, Modal, ModalController, SearchField, Text, TextRole, tokens, width_class,
+    DialogHeader, Group, IconButton, ListRow, Modal, ModalController, SearchField, Text, TextRole,
+    tokens, width_class,
 };
 
 use notin_i18n::tr;
+use notin_plugin::fold;
+
+use crate::settings::{EntryRolePref, FingerDraw, SettingsStore};
+
+use crate::sync::SyncSnapshot;
+use nav::{Nav, Page};
 
 pub use devices::{open_link_sheet, open_pairing};
+pub(crate) use find::Setting;
+pub(crate) use nav::spot;
 
 /// A section of Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -33,12 +45,31 @@ pub enum Section {
     Notes,
     Library,
     Devices,
-    Sessions,
+    Sharing,
     Plugins,
     /// What other programs may do; there are none to do it on phones.
     Apps,
     About,
 }
+
+/// The sections as the list shows them, under the name of their group.
+type SectionGroup = (Option<fn() -> String>, &'static [Section]);
+
+const GROUPS: &[SectionGroup] = &[
+    (
+        Some(|| tr!("settings-group-app")),
+        &[Section::Appearance, Section::Pen, Section::Notes],
+    ),
+    (
+        Some(|| tr!("settings-group-data")),
+        &[Section::Library, Section::Devices, Section::Sharing],
+    ),
+    (
+        Some(|| tr!("settings-group-extend")),
+        &[Section::Plugins, Section::Apps],
+    ),
+    (None, &[Section::About]),
+];
 
 impl Section {
     pub const ALL: &[Self] = &[
@@ -47,7 +78,7 @@ impl Section {
         Self::Notes,
         Self::Library,
         Self::Devices,
-        Self::Sessions,
+        Self::Sharing,
         Self::Plugins,
         Self::Apps,
         Self::About,
@@ -61,7 +92,7 @@ impl Section {
             Self::Notes => tr!("settings-section-notes"),
             Self::Library => tr!("settings-section-library"),
             Self::Devices => tr!("settings-section-devices"),
-            Self::Sessions => tr!("settings-section-sessions"),
+            Self::Sharing => tr!("settings-section-sessions"),
             Self::Plugins => tr!("settings-section-plugins"),
             Self::Apps => tr!("settings-section-apps"),
             Self::About => tr!("settings-section-about"),
@@ -76,7 +107,7 @@ impl Section {
             Self::Notes => lucide::notebook_text(),
             Self::Library => lucide::library(),
             Self::Devices => lucide::monitor_smartphone(),
-            Self::Sessions => lucide::users(),
+            Self::Sharing => lucide::users(),
             Self::Plugins => lucide::puzzle(),
             Self::Apps => lucide::blocks(),
             Self::About => lucide::info(),
@@ -92,7 +123,7 @@ impl Section {
             Self::Notes => tr!("settings-keywords-notes"),
             Self::Library => tr!("settings-keywords-library"),
             Self::Devices => tr!("settings-keywords-devices"),
-            Self::Sessions => tr!("settings-keywords-sessions"),
+            Self::Sharing => tr!("settings-keywords-sessions"),
             Self::Plugins => tr!("settings-keywords-plugins"),
             Self::Apps => tr!("settings-keywords-apps"),
             Self::About => tr!("settings-keywords-about"),
@@ -100,13 +131,62 @@ impl Section {
     }
 
     fn matches(self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
-        query.is_empty()
-            || self.label().to_lowercase().contains(&query)
-            || self
-                .keywords()
+        let query = fold(query.trim());
+        fold(&self.label()).contains(&query)
+            || fold(&self.keywords())
                 .split(',')
-                .any(|k| k.trim().to_lowercase().contains(&query))
+                .any(|word| word.trim().contains(&query))
+    }
+
+    /// How the section is now, in a few words.
+    fn summary(self, sync: &SyncSnapshot, space: Option<library::Usage>) -> String {
+        let settings = SettingsStore::get().read();
+        match self {
+            Self::Appearance => tr!(
+                "settings-summary-appearance",
+                "theme" => settings.appearance.theme.label(),
+                "size" => settings.appearance.text_size.label().to_lowercase(),
+            ),
+            Self::Pen => match settings.pen.finger_draws {
+                FingerDraw::Automatic => tr!("settings-summary-pen-automatic"),
+                FingerDraw::Always => tr!("settings-summary-pen-always"),
+                FingerDraw::Never => tr!("settings-summary-pen-never"),
+            },
+            Self::Notes if settings.notes.show_markdown_marks => tr!("settings-notes-format-marks"),
+            Self::Notes => tr!("settings-notes-format-rich"),
+            Self::Library => space.map_or_else(
+                || tr!("settings-library-usage-measuring"),
+                |space| {
+                    tr!(
+                        "settings-summary-library",
+                        "size" => crate::format::size(space.total()),
+                    )
+                },
+            ),
+            Self::Devices => tr!("settings-summary-devices", "count" => sync.trusted.len()),
+            Self::Sharing => match settings.sessions.entry_role {
+                EntryRolePref::Viewer => tr!("settings-summary-sharing-viewer"),
+                EntryRolePref::Editor => tr!("settings-summary-sharing-editor"),
+                EntryRolePref::CoOrganizer => tr!("settings-summary-sharing-co-organizer"),
+            },
+            Self::Plugins => {
+                let catalog = crate::plugins::catalog();
+                let active = catalog.plugins().iter().filter(|p| p.is_active()).count();
+                drop(catalog);
+                tr!("settings-summary-plugins", "count" => active)
+            }
+            Self::Apps if crate::app_actions::Switches::load().enabled => {
+                tr!("settings-summary-apps-on")
+            }
+            Self::Apps => tr!("settings-summary-apps-off"),
+            Self::About => crate::update::Updates::get()
+                .read()
+                .announced()
+                .map_or_else(
+                    || tr!("settings-about-version", "version" => crate::update::INSTALLED),
+                    |release| tr!("update-newer", "version" => release.version.as_str()),
+                ),
+        }
     }
 
     #[sismo::function("settings::body")]
@@ -117,25 +197,12 @@ impl Section {
             Self::Notes => notes::Notes.into_element(),
             Self::Library => library::Library.into_element(),
             Self::Devices => devices::Devices.into_element(),
-            Self::Sessions => sessions::Sessions.into_element(),
+            Self::Sharing => sharing::Sharing.into_element(),
             Self::Plugins => plugins::Plugins.into_element(),
             Self::Apps => apps::Apps.into_element(),
             Self::About => about::About.into_element(),
         }
     }
-}
-
-/// A page a section opened inside itself (one plugin's settings): the
-/// header shows its title and the way back to the section.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Subpage {
-    pub(super) key: String,
-    pub(super) title: String,
-}
-
-/// The open subpage, shared by the headers and the sections.
-pub(super) fn use_subpage() -> State<Option<Subpage>> {
-    use_consume::<State<Option<Subpage>>>()
 }
 
 /// Open Settings: on its list on phones, on its first section elsewhere.
@@ -167,203 +234,429 @@ struct Settings {
     start: Option<Section>,
 }
 
-/// The searchable list of sections.
-#[sismo::function("settings::section_list")]
-fn section_list(
-    mut open: State<Option<Section>>,
-    mut sub: State<Option<Subpage>>,
-    query: State<String>,
-    compact: bool,
-) -> Rect {
-    let text = query.read().clone();
-    let current = *open.read();
-    let nav: Vec<Element> = Section::ALL
-        .iter()
-        .copied()
-        .filter(|s| s.matches(&text))
-        .map(|section| {
-            let row = ListRow::new(section.label())
-                .icon(section.icon())
-                .dense(!compact)
-                .selected(!compact && current == Some(section))
-                .on_press(move |_| {
-                    sub.set(None);
-                    open.set(Some(section));
-                });
-            if compact { row.chevron() } else { row }.into_element()
-        })
-        .collect();
-    let none = nav.is_empty();
-    rect()
-        .width(Size::fill())
-        .spacing(10.0)
-        .child(SearchField::new(query, tr!("settings-search-placeholder")).height(38.0))
-        .child(notin_ui_kit::Group::default().children(nav))
-        .maybe_child(none.then(|| {
-            Text::new(tr!("settings-search-empty", "query" => text.trim())).role(TextRole::Hint)
-        }))
-}
-
-/// Phones: the list, or one section with back; the whole screen.
-#[sismo::function("settings::phone_layout")]
-fn phone_layout(
-    mut open: State<Option<Section>>,
-    mut sub: State<Option<Subpage>>,
-    list: Rect,
-) -> Element {
-    let size = *Platform::get().current_window().root_size.read();
-    let insets = *crate::hooks::use_safe_area_insets().read();
-    let header = |title: String, back: bool| {
-        let back = back.then(|| {
-            EventHandler::new(move |()| {
-                if sub.peek().is_some() {
-                    sub.set(None);
-                } else {
-                    open.set(None);
-                }
-            })
-        });
-        rect()
-            .width(Size::fill())
-            .height(Size::px(tokens::size::BAR))
-            .cross_align(Alignment::Center)
-            .main_align(Alignment::Center)
-            .child(DialogHeader::new(title).maybe_back(back))
-    };
-    let page = sub.read().clone();
-    let (head, content) = open.read().map_or_else(
-        || (header(tr!("common-settings"), false), list.into_element()),
-        |section| {
-            let title = page
-                .as_ref()
-                .map_or_else(|| section.label(), |p| p.title.clone());
-            (header(title, true), section.body())
-        },
-    );
-    rect()
-        .position(Position::new_absolute().top(0.0).left(0.0))
-        .width(Size::px(size.width))
-        .height(Size::px(size.height))
-        .background(palette().bg)
-        .padding((
-            insets.top,
-            insets.right + 12.0,
-            insets.bottom,
-            insets.left + 12.0,
-        ))
-        .content(Content::Flex)
-        .on_global_key_down(move |e: Event<KeyboardEventData>| {
-            if e.key == Key::Named(NamedKey::BrowserBack) && open.peek().is_some() {
-                e.stop_propagation();
-                if sub.peek().is_some() {
-                    sub.set(None);
-                } else {
-                    open.set(None);
-                }
-            }
-        })
-        .child(head)
-        .child(
-            ScrollView::new()
-                .width(Size::fill())
-                .height(Size::flex(1.0))
-                .child(notin_ui_kit::ScrollContent::new(
-                    rect()
-                        .width(Size::fill())
-                        .padding((8.0, 0.0, 32.0, 0.0))
-                        .child(content),
-                )),
-        )
-        .into_element()
-}
-
-/// Wider screens: the list beside the open section.
-#[sismo::function("settings::wide_layout")]
-fn wide_layout(section: Section, mut sub: State<Option<Subpage>>, list: Rect) -> Element {
-    let p = palette();
-    let page = sub.read().clone();
-    let title = page
-        .as_ref()
-        .map_or_else(|| section.label(), |p| p.title.clone());
-    // Tall enough to browse, never past the system bars or the keyboard.
-    let window = notin_ui_kit::safe_frame().height();
-    let height = (window * 0.82).clamp(420.0, 760.0).min(window - 32.0);
-    // The panes sit 1px inside the frame so neither covers its border.
-    let inner = tokens::radius::XL - 1.0;
-    rect()
-        .width(Size::fill())
-        .height(Size::px(height))
-        .corner_radius(tokens::radius::XL)
-        .overflow(Overflow::Clip)
-        .background(p.bg)
-        .border(
-            Border::new()
-                .fill(p.line_strong)
-                .width(1.0)
-                .alignment(BorderAlignment::Inner),
-        )
-        .padding(1.0)
-        .horizontal()
-        .content(Content::Flex)
-        .child(
-            rect()
-                .width(Size::px(260.0))
-                .height(Size::fill())
-                .padding(16.0)
-                .spacing(12.0)
-                .corner_radius(CornerRadius::new(inner, 0.0, 0.0, inner))
-                .background(p.s1)
-                .child(Text::new(tr!("common-settings")).role(TextRole::Heading))
-                .child(list),
-        )
-        .child(
-            rect()
-                .width(Size::flex(1.0))
-                .height(Size::fill())
-                .content(Content::Flex)
-                .child(
-                    rect()
-                        .width(Size::fill())
-                        .height(Size::px(tokens::size::BAR))
-                        .padding((0.0, 12.0, 0.0, 24.0))
-                        .main_align(Alignment::Center)
-                        .child(
-                            DialogHeader::new(title).maybe_back(
-                                page.is_some()
-                                    .then(|| EventHandler::new(move |()| sub.set(None))),
-                            ),
-                        ),
-                )
-                .child(
-                    ScrollView::new()
-                        .width(Size::fill())
-                        .height(Size::flex(1.0))
-                        .child(notin_ui_kit::ScrollContent::new(
-                            rect()
-                                .width(Size::fill())
-                                .padding((4.0, 24.0, 32.0, 24.0))
-                                .child(section.body()),
-                        )),
-                ),
-        )
-        .into_element()
-}
-
 impl Component for Settings {
     #[sismo::function("settings::settings")]
     fn render(&self) -> impl IntoElement {
-        let start = self.start;
-        let open = use_state(move || start);
-        let sub: State<Option<Subpage>> = use_state(|| None);
-        provide_context(sub);
-        let query = use_state(String::new);
-        let compact = width_class().is_compact();
-        let list = section_list(open, sub, query, compact);
-        if compact {
-            phone_layout(open, sub, list)
+        let nav = Nav::start(self.start);
+        use_provide_context(|| nav);
+        library::provide_space();
+        if width_class().is_compact() {
+            Phone { nav }.into_element()
         } else {
-            let section = open.read().unwrap_or_default();
-            wide_layout(section, sub, list)
+            Wide { nav }.into_element()
+        }
+    }
+}
+
+/// What the search found: settings, then sections.
+#[sismo::function("settings::results")]
+fn results(nav: Nav, query: &str, compact: bool) -> Rect {
+    let settings = find::settings(query);
+    let sections: Vec<Section> = Section::ALL
+        .iter()
+        .copied()
+        .filter(|section| section.matches(query))
+        .collect();
+    if settings.is_empty() && sections.is_empty() {
+        return rect()
+            .width(Size::fill())
+            .padding((8.0, 12.0))
+            .child(Text::new(tr!("settings-search-empty", "query" => query)).role(TextRole::Hint));
+    }
+    let sought = nav.sought.read().clone();
+    let rows = |rows: Vec<Element>| {
+        if compact {
+            Group::default()
+                .divided_after_icons()
+                .children(rows)
+                .into_element()
+        } else {
+            rect().width(Size::fill()).children(rows).into_element()
+        }
+    };
+    let row = |row: ListRow| {
+        if compact {
+            row.chevron()
+        } else {
+            row.dense(true)
+        }
+    };
+    let settings_count = settings.len();
+    let found: Vec<Element> = settings
+        .into_iter()
+        .map(|found| {
+            let section = found.section.label();
+            let about = match (compact, found.value.clone()) {
+                (true, Some(value)) => {
+                    tr!("settings-search-now", "section" => section, "value" => value)
+                }
+                (false, Some(value)) => value,
+                (_, None) => section,
+            };
+            row(ListRow::new(found.title.clone()).subtitle(about))
+                .icon(found.section.icon())
+                .selected(!compact && sought.as_ref() == Some(&found.place))
+                .on_press(move |_| nav.seek(found.section, found.sub.clone(), found.place.clone()))
+                .into_element()
+        })
+        .collect();
+    let sections_count = sections.len();
+    let pages: Vec<Element> = sections
+        .into_iter()
+        .map(|section| {
+            row(ListRow::new(section.label()))
+                .icon(section.icon())
+                .on_press(move |_| nav.go(section))
+                .into_element()
+        })
+        .collect();
+    let block = |title: String, list: Vec<Element>| {
+        (!list.is_empty()).then(|| {
+            rect()
+                .width(Size::fill())
+                .spacing(if compact { 10.0 } else { 6.0 })
+                .child(caption(&title, compact))
+                .child(rows(list))
+        })
+    };
+    rect()
+        .width(Size::fill())
+        .spacing(16.0)
+        .maybe_child(block(
+            tr!("settings-search-settings", "count" => settings_count),
+            found,
+        ))
+        .maybe_child(block(
+            tr!("settings-search-sections", "count" => sections_count),
+            pages,
+        ))
+}
+
+/// The name of a group of the list.
+fn caption(title: &str, compact: bool) -> Rect {
+    rect()
+        .width(Size::fill())
+        .padding((0.0, if compact { 0.0 } else { 12.0 }))
+        .child(
+            label()
+                .text(title.to_uppercase())
+                .font_size(tokens::text::CAPTION)
+                .font_weight(FontWeight::BOLD)
+                .letter_spacing(tokens::text::LABEL_TRACKING)
+                .color(palette().t3)
+                .max_lines(1),
+        )
+}
+
+/// The sections in their groups, each with how it is now.
+#[derive(Clone, Copy, PartialEq)]
+struct Overview {
+    nav: Nav,
+}
+
+impl Component for Overview {
+    #[sismo::function("settings::overview")]
+    fn render(&self) -> impl IntoElement {
+        let nav = self.nav;
+        let sync = crate::sync::use_sync();
+        let space = library::use_space();
+        rect()
+            .width(Size::fill())
+            .spacing(20.0)
+            .children(GROUPS.iter().map(|(title, sections)| {
+                rect()
+                    .width(Size::fill())
+                    .spacing(10.0)
+                    .maybe_child(title.map(|title| caption(&title(), true)))
+                    .child(
+                        Group::default()
+                            .divided_after_icons()
+                            .children(sections.iter().map(|section| {
+                                let section = *section;
+                                ListRow::new(section.label())
+                                    .subtitle(section.summary(&sync.read(), *space.read()))
+                                    .icon(section.icon())
+                                    .chevron()
+                                    .on_press(move |_| nav.go(section))
+                                    .into_element()
+                            })),
+                    )
+                    .into_element()
+            }))
+    }
+}
+
+/// Phones: the list, or one section with back; the whole screen.
+#[derive(Clone, Copy, PartialEq)]
+struct Phone {
+    nav: Nav,
+}
+
+impl Phone {
+    /// The list under its search, which takes the place of the title
+    /// once it is used.
+    fn list(self) -> [Element; 2] {
+        let nav = self.nav;
+        let query = nav.query.read().clone();
+        let searching = *nav.searching.read() || !query.trim().is_empty();
+        let field = SearchField::new(nav.query, tr!("settings-search-placeholder"))
+            .height(tokens::size::HIT)
+            .on_focus(move |()| {
+                let mut searching = nav.searching;
+                searching.set_if_modified(true);
+            });
+        let head = rect()
+            .width(Size::fill())
+            .maybe_child(
+                (!searching)
+                    .then(|| header_row(DialogHeader::new(tr!("common-settings"))).key("title")),
+            )
+            .child(
+                rect()
+                    .key("search")
+                    .width(Size::fill())
+                    .padding((if searching { 6.0 } else { 0.0 }, 0.0, 8.0, 0.0))
+                    .horizontal()
+                    .content(Content::Flex)
+                    .cross_align(Alignment::Center)
+                    .spacing(4.0)
+                    .maybe_child(searching.then(|| {
+                        IconButton::new(freya::icons::lucide::chevron_left(), tr!("kit-sheet-back"))
+                            .size(tokens::size::BUTTON)
+                            .key("back")
+                            .on_press(move |_| {
+                                nav.back();
+                            })
+                    }))
+                    .child(rect().key("field").width(Size::flex(1.0)).child(field)),
+            );
+        let list = if query.trim().is_empty() {
+            Overview { nav }.into_element()
+        } else {
+            results(nav, query.trim(), true).into_element()
+        };
+        let scroll = ScrollView::new()
+            .width(Size::fill())
+            .height(Size::flex(1.0))
+            .child(notin_ui_kit::ScrollContent::new(
+                rect()
+                    .width(Size::fill())
+                    .padding((8.0, 0.0, 32.0, 0.0))
+                    .child(list),
+            ));
+        [head.key("list-head").into_element(), scroll.into_element()]
+    }
+}
+
+fn header_row(header: DialogHeader) -> Rect {
+    rect()
+        .width(Size::fill())
+        .height(Size::px(tokens::size::BAR))
+        .cross_align(Alignment::Center)
+        .main_align(Alignment::Center)
+        .child(header)
+}
+
+/// The open page, starting over when what it shows is another.
+fn page(nav: Nav, section: Section, padding: impl Into<Gaps>) -> Page {
+    Page {
+        section,
+        padding: padding.into(),
+        key: DiffKey::None,
+    }
+    .key((
+        section as u8,
+        nav.sub.read().as_ref().map(|page| page.key.clone()),
+        format!("{:?}", nav.sought.read()),
+    ))
+}
+
+impl Component for Phone {
+    #[sismo::function("settings::phone")]
+    fn render(&self) -> impl IntoElement {
+        let nav = self.nav;
+        let size = *Platform::get().current_window().root_size.read();
+        let insets = *crate::hooks::use_safe_area_insets().read();
+        let section = *nav.open.read();
+        let content = section.map_or_else(
+            || self.list(),
+            |section| {
+                let title = nav
+                    .sub
+                    .read()
+                    .as_ref()
+                    .map_or_else(|| section.label(), |page| page.title.clone());
+                let back = EventHandler::new(move |()| {
+                    nav.back();
+                });
+                [
+                    header_row(DialogHeader::new(title).back(back))
+                        .key("page-head")
+                        .into_element(),
+                    page(nav, section, (8.0, 0.0, 32.0, 0.0)).into_element(),
+                ]
+            },
+        );
+        rect()
+            .position(Position::new_absolute().top(0.0).left(0.0))
+            .width(Size::px(size.width))
+            .height(Size::px(size.height))
+            .background(palette().bg)
+            .padding((
+                insets.top,
+                insets.right + 12.0,
+                insets.bottom,
+                insets.left + 12.0,
+            ))
+            .content(Content::Flex)
+            .on_global_key_down(move |e: Event<KeyboardEventData>| {
+                if e.key == Key::Named(NamedKey::BrowserBack) && nav.back() {
+                    e.stop_propagation();
+                }
+            })
+            .children(content)
+    }
+}
+
+/// Wider screens: the list beside the open section.
+#[derive(Clone, Copy, PartialEq)]
+struct Wide {
+    nav: Nav,
+}
+
+impl Wide {
+    fn list(self) -> Rect {
+        let nav = self.nav;
+        let current = nav.open.read().unwrap_or_default();
+        rect()
+            .width(Size::fill())
+            .spacing(14.0)
+            .children(GROUPS.iter().map(|(title, sections)| {
+                rect()
+                    .width(Size::fill())
+                    .spacing(4.0)
+                    .maybe_child(title.map(|title| caption(&title(), false)))
+                    .children(sections.iter().map(|section| {
+                        let section = *section;
+                        ListRow::new(section.label())
+                            .icon(section.icon())
+                            .dense(true)
+                            .selected(current == section)
+                            .on_press(move |_| nav.go(section))
+                            .into_element()
+                    }))
+                    .into_element()
+            }))
+    }
+}
+
+impl Component for Wide {
+    #[sismo::function("settings::wide")]
+    fn render(&self) -> impl IntoElement {
+        let p = palette();
+        let nav = self.nav;
+        let section = nav.open.read().unwrap_or_default();
+        let sub = nav.sub.read().clone();
+        let title = sub
+            .as_ref()
+            .map_or_else(|| section.label(), |page| page.title.clone());
+        let query = nav.query.read().clone();
+        let list = if query.trim().is_empty() {
+            self.list()
+        } else {
+            results(nav, query.trim(), false)
+        };
+        // Tall enough to browse, never past the system bars or the keyboard.
+        let window = notin_ui_kit::safe_frame().height();
+        let height = (window * 0.82).clamp(420.0, 760.0).min(window - 32.0);
+        // The panes sit 1px inside the frame so neither covers its border.
+        let inner = tokens::radius::XL - 1.0;
+        rect()
+            .width(Size::fill())
+            .height(Size::px(height))
+            .corner_radius(tokens::radius::XL)
+            .overflow(Overflow::Clip)
+            .background(p.bg)
+            .border(
+                Border::new()
+                    .fill(p.line_strong)
+                    .width(1.0)
+                    .alignment(BorderAlignment::Inner),
+            )
+            .padding(1.0)
+            .horizontal()
+            .content(Content::Flex)
+            .child(
+                rect()
+                    .width(Size::px(260.0))
+                    .height(Size::fill())
+                    .padding((16.0, 16.0, 0.0, 16.0))
+                    .spacing(12.0)
+                    .content(Content::Flex)
+                    .corner_radius(CornerRadius::new(inner, 0.0, 0.0, inner))
+                    .background(p.s1)
+                    .child(Text::new(tr!("common-settings")).role(TextRole::Heading))
+                    .child(
+                        SearchField::new(nav.query, tr!("settings-search-placeholder"))
+                            .height(38.0),
+                    )
+                    .child(
+                        ScrollView::new()
+                            .width(Size::fill())
+                            .height(Size::flex(1.0))
+                            .child(notin_ui_kit::ScrollContent::new(
+                                rect()
+                                    .width(Size::fill())
+                                    .padding((4.0, 0.0, 16.0, 0.0))
+                                    .child(list),
+                            )),
+                    ),
+            )
+            .child(
+                rect()
+                    .width(Size::flex(1.0))
+                    .height(Size::fill())
+                    .content(Content::Flex)
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .height(Size::px(tokens::size::BAR))
+                            .padding((0.0, 12.0, 0.0, 24.0))
+                            .main_align(Alignment::Center)
+                            .child(DialogHeader::new(title).maybe_back(sub.is_some().then(|| {
+                                EventHandler::new(move |()| {
+                                    nav.back();
+                                })
+                            }))),
+                    )
+                    .child(page(nav, section, (4.0, 24.0, 32.0, 24.0))),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find::Setting;
+    use super::{GROUPS, Section};
+
+    #[test]
+    fn every_section_is_in_one_group() {
+        for section in Section::ALL {
+            let groups = GROUPS
+                .iter()
+                .filter(|(_, sections)| sections.contains(section))
+                .count();
+            assert_eq!(groups, 1, "{section:?}");
+        }
+    }
+
+    #[test]
+    fn every_section_has_a_setting_to_find() {
+        for section in Section::ALL {
+            assert!(
+                Setting::ALL.iter().any(|s| s.section() == *section),
+                "{section:?}"
+            );
         }
     }
 }

@@ -4,10 +4,9 @@ settings-plugins-status-off = Desactivado
 settings-plugins-status-builtin = Incluido
 settings-plugins-status-third-party = De terceros
 # $status: uno de los valores settings-plugins-status-*; $description: la descripción propia del plugin.
-settings-plugins-summary = { $status } · { $description }
+settings-plugins-summary = { $status }. { $description }
 # $reason: por qué no se cargó el plugin.
-settings-plugins-failed = No se pudo cargar · { $reason }
-settings-plugins-all = Todos los plugins
+settings-plugins-failed = No se pudo cargar. { $reason }
 settings-plugins-install = Instalar plugin…
 settings-plugins-install-hint = Desde un archivo .ntp
 settings-plugins-install-pick = Instalar plugin
@@ -53,7 +52,6 @@ settings-plugins-field-choose-file = Elegir…
 settings-plugins-field-pick-file = Elegir archivo
 # $error: a sentence explaining why.
 settings-plugins-field-save-failed = No se pudo guardar el archivo. { $error }
-settings-plugins-field-confirm = ¿Seguro? Toca de nuevo
 # $section: nombre de la sección de Ajustes con las opciones del plugin.
 settings-plugins-settings-in = Sus ajustes están en { $section }
 settings-plugins-settings-in-hint = Los plugins integrados tienen sus opciones en su propia sección.

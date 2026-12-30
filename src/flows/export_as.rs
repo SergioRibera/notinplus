@@ -245,6 +245,7 @@ impl ExportSheet {
             sheet = sheet.child(above);
         }
         sheet = sheet.child(crate::screens::settings::schema::SchemaForm {
+            plugin: None,
             settings: self.chosen.values as Arc<dyn PluginSettings>,
         });
         if let Some(below) = self.below {

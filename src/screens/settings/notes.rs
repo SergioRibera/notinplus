@@ -6,6 +6,8 @@ use notin_ui_kit::{ChoiceCard, Group, ListRow, Section, Trailing, tokens};
 
 use notin_i18n::tr;
 
+use super::find::Setting;
+use super::nav::spot;
 use crate::settings::SettingsStore;
 
 /// The Notes section.
@@ -157,7 +159,8 @@ impl Component for Notes {
             .width(Size::fill())
             .spacing(24.0)
             .child(
-                Section::new(tr!("settings-notes-format")).child(
+                Section::new(tr!("settings-notes-format")).child(spot(
+                    Setting::Format,
                     rect()
                         .width(Size::fill())
                         .horizontal()
@@ -173,10 +176,11 @@ impl Component for Notes {
                             tr!("settings-notes-format-marks"),
                             tr!("settings-notes-format-marks-hint"),
                         )),
-                ),
+                )),
             )
             .child(
-                Section::new(tr!("settings-notes-quoting")).child(
+                Section::new(tr!("settings-notes-quoting")).child(spot(
+                    Setting::Quoting,
                     rect()
                         .width(Size::fill())
                         .horizontal()
@@ -192,11 +196,12 @@ impl Component for Notes {
                             tr!("settings-notes-quoting-copy"),
                             tr!("settings-notes-quoting-copy-hint"),
                         )),
-                ),
+                )),
             )
             .child(
                 Section::new(tr!("settings-notes-references")).child(
-                    Group::default().child(
+                    Group::default().child(spot(
+                        Setting::ReferencesBeside,
                         ListRow::new(tr!("settings-notes-references-beside"))
                             .subtitle(tr!("settings-notes-references-beside-hint"))
                             .trailing(Trailing::Switch {
@@ -206,7 +211,7 @@ impl Component for Notes {
                                     store.update(|s| s.notes.open_refs_beside = on);
                                 }),
                             }),
-                    ),
+                    )),
                 ),
             )
             .into_element()

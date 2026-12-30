@@ -1,6 +1,6 @@
 ## Ajustes › Biblioteca (src/screens/settings/library.rs).
 
-settings-library-trash-hint = Cuánto tiempo se guarda lo que borras antes de borrarse solo.
+settings-library-trash-hint = Después se borra solo y no se puede recuperar.
 settings-library-trash-open = Ver papelera
 settings-library-trash-count = { $count ->
     [one] { $count } elemento
@@ -18,17 +18,18 @@ settings-library-usage-total = { $size } de NotIn Plus
 settings-library-usage-on-device = En este dispositivo
 # $free, $total: tamaños con formato.
 settings-library-usage-disk = { $free } libres de { $total }
-settings-library-usage-documents = Documentos { $size }
-settings-library-usage-pdfs = PDF originales { $size }
-settings-library-usage-trash = Papelera { $size }
-settings-library-usage-others = Otras apps y archivos { $size }
-settings-library-usage-free = Libre { $size }
+settings-library-usage-documents = Documentos
+settings-library-usage-pdfs = PDF originales
+settings-library-usage-trash = Papelera
+settings-library-usage-others = Otras apps y archivos
+settings-library-usage-free = Libre
 settings-library-recents = Archivos abiertos
-settings-library-recents-hint = Archivos abiertos desde fuera de la biblioteca que Inicio te ofrece para continuar.
 settings-library-recents-clear = Borrar recientes
 settings-library-recents-count = { $count ->
-    [0] Ninguno
-    [one] { $count } archivo
-   *[other] { $count } archivos
+    [0] No hay ninguno.
+    [one] El archivo que abriste desde fuera de la biblioteca. El archivo no se borra.
+   *[other] Los { $count } archivos que abriste desde fuera de la biblioteca. Los archivos no se borran.
 }
 settings-library-recents-cleared = Recientes borrados
+settings-library-trash-keep = Guardar lo que borras
+settings-library-recents-clear-action = Borrar

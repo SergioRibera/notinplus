@@ -21,8 +21,13 @@ settings-pen-snap-shapes-hint = Hold the pen still at the end of a line, arrow, 
 
 ## The brushes of new documents (src/screens/settings/brushes.rs).
 settings-brushes = Brushes of new documents
-settings-brushes-hint = What a new document starts with. After that each one remembers its own, and the ones you already drew on do not change. All of it stays on this device and does not sync.
+settings-brushes-hint = What a new document starts with. After that each one remembers its own.
 # $tool: name of a tool, such as Pen.
 settings-brushes-sample = How { $tool } looks
 settings-brushes-reset = Back to the original values
 settings-brushes-reset-all = All back to the original values
+settings-pen-drawing = While drawing
+settings-pen-new-documents = New documents
+settings-brushes-row-hint = The stroke each tool starts with. The ones you already drew on do not change.
+settings-brushes-reset-all-hint = The documents you already drew on do not change.
+settings-brushes-reset-all-action = Reset

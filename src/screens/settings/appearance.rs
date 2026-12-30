@@ -5,15 +5,16 @@ use notin_ui_kit::TapExt;
 use notin_ui_kit::theme::{ACCENT_SWATCHES, Palette, ThemeKind, palette, try_theme};
 use notin_ui_kit::{
     Button, ColorWheel, Group, Icon, ListRow, ModalController, Notice, NoticeTone, Popover,
-    PopoverAlign, Section, Segmented, Text, TextRole, Trailing, tokens,
+    PopoverAlign, Section, Segmented, Trailing, tokens, width_class,
 };
 
 use notin_i18n::{Lang, tr};
 
+use super::find::Setting;
+use super::nav::{spot, stays_here};
 use crate::settings::{SettingsStore, TextSizePref, ThemePref};
 
-const THUMB_W: f32 = 116.0;
-const THUMB_H: f32 = 78.0;
+const THUMB_H: f32 = 62.0;
 
 #[sismo::function("settings::appearance_thumbnail")]
 fn thumbnail(pal: Palette) -> Rect {
@@ -99,7 +100,7 @@ fn theme_card(
         ThemePref::Oled => thumbnail(paint(ThemeKind::Oled)),
     };
     rect()
-        .width(Size::px(THUMB_W))
+        .width(Size::flex(1.0))
         .spacing(6.0)
         .a11y_role(AccessibilityRole::RadioButton)
         .a11y_alt(pref.label())
@@ -107,35 +108,56 @@ fn theme_card(
         .on_tap(move |_| on_pick())
         .child(
             rect()
-                .width(Size::px(THUMB_W))
+                .width(Size::fill())
                 .height(Size::px(THUMB_H))
-                .corner_radius(tokens::radius::LG)
+                .corner_radius(tokens::radius::MD)
                 .overflow(Overflow::Clip)
                 .border(
                     Border::new()
-                        .fill(if chosen { p.accent } else { p.line })
+                        .fill(if chosen { p.accent } else { p.line_strong })
                         .width(if chosen { 2.5 } else { 1.0 })
                         .alignment(BorderAlignment::Outer),
                 )
                 .child(preview),
         )
         .child(
-            rect()
-                .horizontal()
-                .cross_align(Alignment::Center)
-                .spacing(4.0)
-                .maybe_child(chosen.then(|| {
-                    Icon::new(freya::icons::lucide::check())
-                        .size(14.0)
-                        .color(p.accent)
-                }))
-                .child(Text::new(pref.label()).role(if chosen {
-                    TextRole::Strong
+            label()
+                .text(pref.label())
+                .width(Size::fill())
+                .text_align(TextAlign::Center)
+                .font_size(tokens::text::LABEL)
+                .font_weight(if chosen {
+                    FontWeight::BOLD
                 } else {
-                    TextRole::Body
-                })),
+                    FontWeight::MEDIUM
+                })
+                .color(if chosen { p.t1 } else { p.t2 })
+                .max_lines(2),
         )
         .into_element()
+}
+
+/// The themes, side by side: all in a line, or three by three on phones.
+#[sismo::function("settings::appearance_themes")]
+fn themes(chosen: ThemePref, accent: Option<Color>) -> Rect {
+    let columns = if width_class().is_compact() { 3 } else { 6 };
+    rect()
+        .width(Size::fill())
+        .spacing(14.0)
+        .children(ThemePref::ALL.chunks(columns).map(|line| {
+            rect()
+                .width(Size::fill())
+                .horizontal()
+                .content(Content::Flex)
+                .spacing(12.0)
+                .children(line.iter().map(|pref| {
+                    let pref = *pref;
+                    theme_card(pref, chosen == pref, accent, move || {
+                        SettingsStore::get().update(|s| s.appearance.theme = pref);
+                    })
+                }))
+                .into_element()
+        }))
 }
 
 fn rgb(color: Color) -> [u8; 3] {
@@ -309,8 +331,8 @@ impl Component for AccentPicker {
 }
 
 /// "Device" first, then every language in its own name.
-#[sismo::function("settings::appearance_language_section")]
-fn language_section(chosen: Option<Lang>) -> Section {
+#[sismo::function("settings::appearance_language_row")]
+fn language_row(chosen: Option<Lang>) -> ListRow {
     let options: Vec<Option<Lang>> = std::iter::once(None)
         .chain(Lang::ALL.into_iter().map(Some))
         .collect();
@@ -324,126 +346,161 @@ fn language_section(chosen: Option<Lang>) -> Section {
             )
         })
         .collect();
-    Section::new(tr!("settings-appearance-language"))
-        .child(
-            Segmented::new(labels, selected)
-                .full_width()
-                .on_select(move |i: usize| {
-                    let language = options.get(i).copied().flatten();
-                    SettingsStore::get().update(|s| s.appearance.language = language);
-                }),
-        )
-        .child(Text::new(tr!("settings-appearance-language-hint")).role(TextRole::Meta))
+    ListRow::new(tr!("settings-appearance-language"))
+        .subtitle(tr!("settings-appearance-language-hint"))
+        .explained()
+        .choice(Segmented::new(labels, selected).on_select(move |i: usize| {
+            let language = options.get(i).copied().flatten();
+            SettingsStore::get().update(|s| s.appearance.language = language);
+        }))
 }
 
 /// Swatches, the picker, and a note when the theme had to adjust it.
-#[sismo::function("settings::appearance_accent_section")]
-fn accent_section(accent: Option<Color>, custom: State<Area>) -> Section {
+#[sismo::function("settings::appearance_accent_row")]
+fn accent_row(accent: Option<Color>, custom: State<Area>) -> ListRow {
     let p = palette();
     let resolved = try_theme().map(|t| t.resolved());
     let theme_accent = resolved.map_or(p.accent, |r| r.kind.base().accent);
-    Section::new(tr!("settings-appearance-accent"))
-        .child(Text::new(tr!("settings-appearance-accent-hint")).role(TextRole::Hint))
-        .child(
+    let swatches = rect()
+        .width(Size::fill())
+        .horizontal()
+        .content(Content::wrap_spacing(12.0))
+        .spacing(12.0)
+        .child(accent_swatch(
+            None,
+            tr!("settings-appearance-accent-theme"),
+            accent,
+            theme_accent,
+        ))
+        .children(
+            // The theme's own accent is already the first swatch.
+            ACCENT_SWATCHES
+                .into_iter()
+                .filter(|c| *c != theme_accent)
+                .map(|c| {
+                    accent_swatch(
+                        Some(c),
+                        tr!("settings-appearance-accent-swatch"),
+                        accent,
+                        theme_accent,
+                    )
+                }),
+        )
+        .child(custom_swatch(accent, theme_accent, custom));
+    let adjusted = resolved.filter(|r| r.accent_adjusted).map(|r| {
+        let theme = r.kind.label();
+        let note = if r.palette.dark {
+            tr!("settings-appearance-accent-lightened", "theme" => theme)
+        } else {
+            tr!("settings-appearance-accent-darkened", "theme" => theme)
+        };
+        Notice::new(NoticeTone::Info, note)
+    });
+    ListRow::new(tr!("settings-appearance-accent"))
+        .subtitle(tr!("settings-appearance-accent-hint"))
+        .below(
             rect()
                 .width(Size::fill())
-                .horizontal()
-                .content(Content::wrap_spacing(10.0))
-                .spacing(10.0)
-                .child(accent_swatch(
-                    None,
-                    tr!("settings-appearance-accent-theme"),
-                    accent,
-                    theme_accent,
-                ))
-                .children(
-                    // The theme's own accent is already the first swatch.
-                    ACCENT_SWATCHES
-                        .into_iter()
-                        .filter(|c| *c != theme_accent)
-                        .map(|c| {
-                            accent_swatch(
-                                Some(c),
-                                tr!("settings-appearance-accent-swatch"),
-                                accent,
-                                theme_accent,
-                            )
-                        }),
-                )
-                .child(custom_swatch(accent, theme_accent, custom)),
+                .padding(2.0)
+                .spacing(14.0)
+                .child(swatches)
+                .maybe_child(adjusted),
         )
-        .maybe_child(resolved.filter(|r| r.accent_adjusted).map(|r| {
-            let theme = r.kind.label();
-            let note = if r.palette.dark {
-                tr!("settings-appearance-accent-lightened", "theme" => theme)
-            } else {
-                tr!("settings-appearance-accent-darkened", "theme" => theme)
-            };
-            Notice::new(NoticeTone::Info, note)
-        }))
+}
+
+/// The sizes and a piece of a note, which changes with them.
+#[sismo::function("settings::appearance_text_size_row")]
+fn text_size_row(now: TextSizePref) -> ListRow {
+    let p = palette();
+    let selected = TextSizePref::ALL
+        .iter()
+        .position(|size| *size == now)
+        .unwrap_or(1);
+    let compact = width_class().is_compact();
+    let sizes = Segmented::new(TextSizePref::ALL.map(TextSizePref::label), selected)
+        .height(if compact {
+            tokens::size::HIT
+        } else {
+            tokens::size::HIT_DESKTOP
+        })
+        .full_width()
+        .on_select(move |i: usize| {
+            SettingsStore::get().update(|s| s.appearance.text_size = TextSizePref::ALL[i]);
+        });
+    let sample = rect()
+        .width(Size::fill())
+        .padding((12.0, 14.0))
+        .spacing(4.0)
+        .corner_radius(tokens::radius::MD)
+        .background(p.bg)
+        .child(
+            label()
+                .text(tr!("settings-appearance-text-sample-title"))
+                .font_size(tokens::text::TITLE)
+                .font_weight(FontWeight::BOLD)
+                .color(p.t1),
+        )
+        .child(
+            label()
+                .text(tr!("settings-appearance-text-sample"))
+                .width(Size::fill())
+                .font_size(tokens::text::BODY)
+                .line_height(tokens::text::LINE_BODY)
+                .color(p.t2),
+        );
+    stays_here(ListRow::new(tr!("settings-appearance-text-size"))).below(
+        rect()
+            .width(Size::fill())
+            .spacing(10.0)
+            .child(sizes)
+            .child(sample),
+    )
 }
 
 impl Component for Appearance {
     #[sismo::function("settings::appearance")]
     fn render(&self) -> impl IntoElement {
-        let store = SettingsStore::get();
-        let settings = store.read().appearance;
+        let settings = SettingsStore::get().read().appearance;
         let custom = use_state(Area::default);
         let accent = settings.accent.map(|[r, g, b]| Color::from_rgb(r, g, b));
-        let themes = ThemePref::ALL.into_iter().map(|pref| {
-            theme_card(pref, settings.theme == pref, accent, move || {
-                SettingsStore::get().update(|s| s.appearance.theme = pref);
-            })
-        });
-        let size_index = TextSizePref::ALL
-            .iter()
-            .position(|s| *s == settings.text_size)
-            .unwrap_or(1);
         rect()
             .width(Size::fill())
             .spacing(24.0)
             .child(
-                Section::new(tr!("settings-appearance-theme")).child(
-                    rect()
-                        .width(Size::fill())
-                        .horizontal()
-                        .content(Content::wrap_spacing(14.0))
-                        .spacing(12.0)
-                        .children(themes),
+                Section::new(tr!("settings-appearance-colors")).child(
+                    Group::default()
+                        .divided()
+                        .child(spot(
+                            Setting::Theme,
+                            ListRow::new(tr!("settings-appearance-theme"))
+                                .below(rect().padding(2.0).child(themes(settings.theme, accent))),
+                        ))
+                        .child(spot(Setting::Accent, accent_row(accent, custom))),
                 ),
             )
-            .child(language_section(settings.language))
-            .child(accent_section(accent, custom))
             .child(
-                Section::new(tr!("settings-appearance-text-size"))
-                    .child(
-                        Segmented::new(
-                            [
-                                tr!("settings-appearance-text-small"),
-                                tr!("settings-appearance-text-normal"),
-                                tr!("settings-appearance-text-large"),
-                                tr!("settings-appearance-text-larger"),
-                            ],
-                            size_index,
-                        )
-                        .full_width()
-                        .on_select(move |i: usize| {
-                            SettingsStore::get()
-                                .update(|s| s.appearance.text_size = TextSizePref::ALL[i]);
-                        }),
-                    )
-                    .child(Text::new(tr!("settings-appearance-text-sample")).role(TextRole::Meta)),
+                Section::new(tr!("settings-appearance-text")).child(
+                    Group::default()
+                        .divided()
+                        .child(spot(Setting::TextSize, text_size_row(settings.text_size)))
+                        .child(spot(Setting::Language, language_row(settings.language))),
+                ),
             )
             .child(
-                Group::default().child(
-                    ListRow::new(tr!("settings-appearance-reduce-motion"))
-                        .subtitle(tr!("settings-appearance-reduce-motion-hint"))
+                Section::new(tr!("settings-appearance-motion")).child(
+                    Group::default().child(spot(
+                        Setting::ReduceMotion,
+                        stays_here(
+                            ListRow::new(tr!("settings-appearance-reduce-motion"))
+                                .subtitle(tr!("settings-appearance-reduce-motion-hint")),
+                        )
                         .trailing(Trailing::Switch {
                             on: settings.reduce_motion,
                             on_toggle: EventHandler::new(move |on| {
                                 SettingsStore::get().update(|s| s.appearance.reduce_motion = on);
                             }),
                         }),
+                    )),
                 ),
             )
             .into_element()

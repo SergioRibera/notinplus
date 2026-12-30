@@ -4,10 +4,9 @@ settings-plugins-status-off = Off
 settings-plugins-status-builtin = Built in
 settings-plugins-status-third-party = Third party
 # $status: one of the settings-plugins-status-* values; $description: the plugin's own description.
-settings-plugins-summary = { $status } · { $description }
+settings-plugins-summary = { $status }. { $description }
 # $reason: why the plugin did not load.
-settings-plugins-failed = Couldn't load · { $reason }
-settings-plugins-all = All plugins
+settings-plugins-failed = Couldn't load. { $reason }
 settings-plugins-install = Install plugin…
 settings-plugins-install-hint = From a .ntp file
 settings-plugins-install-pick = Install plugin
@@ -53,7 +52,6 @@ settings-plugins-field-choose-file = Choose…
 settings-plugins-field-pick-file = Choose file
 # $error: a sentence explaining why.
 settings-plugins-field-save-failed = Couldn't save the file. { $error }
-settings-plugins-field-confirm = Sure? Tap again
 # $section: name of the Settings section holding the plugin's options.
 settings-plugins-settings-in = Its settings are in { $section }
 settings-plugins-settings-in-hint = Built-in plugins keep their options in their own section.

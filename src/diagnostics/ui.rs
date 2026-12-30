@@ -1,6 +1,5 @@
 //! Settings › About › Remote diagnostics.
 
-use freya::icons::lucide;
 use freya::prelude::*;
 use notin_i18n::tr;
 use notin_plugin::UserMessage;
@@ -8,6 +7,7 @@ use notin_ui_kit::{Button, Group, ListRow, Section, Toast, ToastTone, Toasts, Tr
 
 use super::{DiagnosticsSettings, MOBILE};
 use crate::persist::Persisted;
+use crate::screens::settings::{Setting, spot};
 
 fn remember(remote: bool) {
     let settings = DiagnosticsSettings {
@@ -62,8 +62,12 @@ pub fn announce_crash() {
 
 /// The remote diagnostics switch, the pairing code while it runs and,
 /// on desktop, the export.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DiagnosticsSection;
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct DiagnosticsSection {
+    pub(crate) title: String,
+    /// The row that closes the section.
+    pub(crate) after: Element,
+}
 
 impl Component for DiagnosticsSection {
     fn render(&self) -> impl IntoElement {
@@ -92,21 +96,22 @@ impl Component for DiagnosticsSection {
         };
         let current = code.read().clone();
         let crash_count = *crashes.read();
-        Section::new(tr!("settings-diagnostics")).child(
+        Section::new(self.title.clone()).child(
             Group::default()
-                .child(
+                .divided()
+                .child(spot(
+                    Setting::Diagnostics,
                     ListRow::new(tr!("settings-diagnostics-remote"))
                         .subtitle(tr!("settings-diagnostics-remote-hint"))
-                        .icon(lucide::activity())
                         .trailing(Trailing::Switch {
                             on,
                             on_toggle: EventHandler::new(toggle),
                         }),
-                )
+                ))
                 .maybe_child(current.map(|code| {
                     ListRow::new(tr!("settings-diagnostics-code"))
                         .subtitle(tr!("settings-diagnostics-code-hint"))
-                        .icon(lucide::key_round())
+                        .explained()
                         .trailing(Trailing::Text(code.into()))
                 }))
                 .maybe_child((crash_count > 0).then(|| {
@@ -115,11 +120,9 @@ impl Component for DiagnosticsSection {
                             "settings-diagnostics-crashes-hint",
                             "count" => crash_count
                         ))
-                        .icon(lucide::bug())
                         .trailing(Trailing::Element(
                             Button::new(tr!("settings-diagnostics-crashes-delete"))
-                                .ghost()
-                                .small()
+                                .in_row()
                                 .on_press(move |_| {
                                     super::delete_crash_reports();
                                     crashes.set(super::crash_reports().len());
@@ -130,15 +133,15 @@ impl Component for DiagnosticsSection {
                 .maybe_child((on && !MOBILE).then(|| {
                     ListRow::new(tr!("settings-diagnostics-export"))
                         .subtitle(tr!("settings-diagnostics-export-hint"))
-                        .icon(lucide::file_down())
+                        .explained()
                         .trailing(Trailing::Element(
                             Button::new(tr!("settings-diagnostics-export-action"))
-                                .ghost()
-                                .small()
+                                .in_row()
                                 .on_press(|_| export())
                                 .into_element(),
                         ))
-                })),
+                }))
+                .child(self.after.clone()),
         )
     }
 }

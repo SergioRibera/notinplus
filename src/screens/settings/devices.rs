@@ -6,20 +6,21 @@ use std::time::{Duration, Instant};
 use freya::prelude::*;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Button, ButtonVariant, Group, Icon, InlineEdit, ListRow, ModalController, Notice, NoticeTone,
-    Section, Segmented, Sheet, Text, TextField, TextRole, Trailing, tokens,
+    Button, ButtonVariant, ConfirmButton, Group, Icon, InlineEdit, ListRow, ModalController,
+    Notice, NoticeTone, Section, Segmented, Sheet, Text, TextField, TextRole, Trailing, tokens,
+    width_class,
 };
 
 use notin_i18n::tr;
 use notin_plugin::UserMessage;
 
+use super::find::Setting;
+use super::nav::spot;
 use crate::sync::{LinkTarget, SyncSnapshot};
 use notin_sync::TrustedDevice;
 
 /// A pairing code is renewed after this long.
 const CODE_LIFETIME: Duration = Duration::from_secs(5 * 60);
-/// A second tap within this long confirms a destructive row action.
-const CONFIRM_WINDOW: Duration = Duration::from_secs(3);
 /// Side of the QR code.
 const QR: f32 = 208.0;
 
@@ -40,76 +41,73 @@ fn qr_svg(text: &str) -> Option<Bytes> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Devices;
 
-/// This device's name, renamed in place.
+/// The name other people see, changed in place. Cleared, the device
+/// name stands in for it.
+#[sismo::function("settings::devices_your_name")]
+fn your_name(snapshot: &SyncSnapshot) -> InlineEdit {
+    InlineEdit::row(
+        tr!("settings-sessions-name"),
+        snapshot.user_name.clone().unwrap_or_default(),
+        |text: String| crate::sync::set_user_name((!text.is_empty()).then_some(text)),
+    )
+    .placeholder(if snapshot.name.is_empty() {
+        tr!("settings-devices-this-device")
+    } else {
+        snapshot.name.clone()
+    })
+    .edit_label(tr!("common-change"))
+    .worded()
+    .allow_empty()
+    .icon(freya::icons::lucide::user_round())
+    .hint(tr!("settings-sessions-name"))
+}
+
+/// This device's name, changed in place.
 #[sismo::function("settings::devices_this_device")]
 fn this_device(snapshot: &SyncSnapshot) -> InlineEdit {
-    use freya::icons::lucide;
     InlineEdit::row(
         tr!("settings-devices-this-device"),
         snapshot.name.clone(),
         |text: String| crate::sync::set_device_name(text),
     )
     .placeholder(tr!("settings-devices-this-device"))
-    .edit_label(tr!("common-rename"))
+    .edit_label(tr!("common-change"))
+    .worded()
     .max_len(40)
-    .icon(lucide::monitor_smartphone())
-    .hint(tr!("settings-devices-this-device-hint"))
+    .icon(freya::icons::lucide::monitor_smartphone())
+    .hint(tr!("settings-devices-this-device"))
 }
 
 /// A linked device; Remove asks for a second tap.
 #[sismo::function("settings::devices_linked_device")]
-fn linked_device(
-    snapshot: &SyncSnapshot,
-    device: &TrustedDevice,
-    mut confirm: State<Option<(String, Instant)>>,
-) -> Element {
-    let p = palette();
-    let online = snapshot.online.contains(&device.id);
+fn linked_device(snapshot: &SyncSnapshot, device: &TrustedDevice) -> Element {
     let id = device.id;
-    let key = format!("{id:?}");
-    let armed = confirm
-        .read()
-        .as_ref()
-        .is_some_and(|(k, at)| *k == key && at.elapsed() < CONFIRM_WINDOW);
     let since = crate::format::day(device.since, crate::format::now());
+    let state = if snapshot.online.contains(&id) {
+        match snapshot.paths.get(&id) {
+            None | Some(notin_sync::Path::Direct) => {
+                tr!("settings-devices-linked-lan", "since" => since)
+            }
+            Some(notin_sync::Path::Punched) => {
+                tr!("settings-devices-linked-direct", "since" => since)
+            }
+            Some(notin_sync::Path::Relay) => {
+                tr!("settings-devices-linked-relay", "since" => since)
+            }
+        }
+    } else {
+        tr!("settings-devices-linked-offline", "since" => since)
+    };
     ListRow::new(device.name.clone())
-        .subtitle(if online {
-            let path = snapshot.paths.get(&id).map_or_else(
-                || tr!("collab-path-lan"),
-                |p| crate::screens::collab::path_label(*p),
-            );
-            tr!("settings-devices-linked-online", "path" => path, "since" => since)
-        } else {
-            tr!("settings-devices-linked-offline", "since" => since)
-        })
-        .leading(notin_ui_kit::Leading::Element(
-            rect()
-                .width(Size::px(10.0))
-                .height(Size::px(10.0))
-                .corner_radius(tokens::radius::FULL)
-                .background(if online { p.ok } else { p.t3 })
-                .into_element(),
-        ))
+        .subtitle(state)
+        .explained()
+        .icon(freya::icons::lucide::monitor_smartphone())
         .trailing(Trailing::Element(
-            Button::new(if armed {
-                tr!("settings-devices-confirm")
-            } else {
-                tr!("settings-devices-remove")
+            ConfirmButton::new(tr!("settings-devices-remove"), move |()| {
+                crate::sync::revoke(id);
             })
-            .variant(if armed {
-                ButtonVariant::DangerFill
-            } else {
-                ButtonVariant::Ghost
-            })
-            .small()
-            .on_press(move |_| {
-                if armed {
-                    confirm.set(None);
-                    crate::sync::revoke(id);
-                } else {
-                    confirm.set(Some((key.clone(), Instant::now())));
-                }
-            })
+            .variant(ButtonVariant::Secondary)
+            .short(width_class().is_compact())
             .into_element(),
         ))
         .into_element()
@@ -150,7 +148,8 @@ fn server_row(snapshot: &SyncSnapshot) -> InlineEdit {
     )
     .shown_as(tr!("settings-devices-server"))
     .placeholder(tr!("settings-devices-server-placeholder"))
-    .edit_label(tr!("settings-devices-change"))
+    .edit_label(tr!("common-change"))
+    .worded()
     .allow_empty()
     .icon(lucide::server())
     .hint(status)
@@ -161,42 +160,60 @@ impl Component for Devices {
     fn render(&self) -> impl IntoElement {
         use freya::icons::lucide;
         let snapshot = crate::sync::use_sync().read().clone();
-        let confirm = use_state(|| None::<(String, Instant)>);
-        let linked: Vec<Element> = snapshot
-            .trusted
-            .iter()
-            .map(|device| linked_device(&snapshot, device, confirm))
-            .collect();
-        let none_linked = linked.is_empty();
+        let none_linked = snapshot.trusted.is_empty();
+        // Empty until the service is up.
+        let device = snapshot.name.as_str();
+        let seen_as = (!device.is_empty()).then(|| {
+            snapshot.user_name.as_ref().map_or_else(
+                || tr!("settings-devices-seen-as-device", "device" => device),
+                |name| tr!("settings-devices-seen-as", "name" => name.as_str(), "device" => device),
+            )
+        });
         rect()
             .width(Size::fill())
             .spacing(24.0)
-            .child(Group::default().child(this_device(&snapshot)))
             .child(
-                Section::new(tr!("settings-devices-linked"))
-                    .maybe_child(none_linked.then(|| {
-                        Text::new(tr!("settings-devices-linked-empty")).role(TextRole::Hint)
-                    }))
-                    .maybe_child((!none_linked).then(|| Group::default().children(linked)))
+                Section::new(tr!("settings-devices-you"))
                     .child(
                         Group::default()
-                            .child(
+                            .divided_after_icons()
+                            .child(spot(Setting::YourName, your_name(&snapshot)))
+                            .child(spot(Setting::DeviceName, this_device(&snapshot))),
+                    )
+                    .maybe_child(seen_as.map(|as_who| Text::new(as_who).role(TextRole::Hint))),
+            )
+            .child(
+                Section::new(tr!("settings-devices-linked"))
+                    .child(
+                        Group::default()
+                            .divided_after_icons()
+                            .children(
+                                snapshot
+                                    .trusted
+                                    .iter()
+                                    .map(|device| linked_device(&snapshot, device)),
+                            )
+                            .child(spot(
+                                Setting::LinkDevice,
                                 ListRow::new(tr!("settings-devices-link-another"))
-                                    .icon(lucide::link())
+                                    .icon(lucide::plus())
                                     .chevron()
                                     .on_press(|_| open_pairing()),
-                            )
+                            ))
                             .child(
                                 ListRow::new(tr!("settings-devices-scan-or-paste"))
                                     .icon(lucide::scan_qr_code())
                                     .chevron()
                                     .on_press(|_| open_link_sheet()),
                             ),
-                    ),
+                    )
+                    .maybe_child(none_linked.then(|| {
+                        Text::new(tr!("settings-devices-linked-empty")).role(TextRole::Hint)
+                    })),
             )
             .child(
                 Section::new(tr!("settings-devices-sync"))
-                    .child(Group::default().child(server_row(&snapshot))),
+                    .child(Group::default().child(spot(Setting::Server, server_row(&snapshot)))),
             )
             .maybe_child(
                 snapshot

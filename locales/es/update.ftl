@@ -7,10 +7,10 @@ update-release-title = NotIn Plus { $version }
 # $installed: versión que tiene este dispositivo.
 update-release-installed = Tienes la { $installed }
 # $day: cuándo se publicó, ya con formato.
-update-release-installed-published = Tienes la { $installed } · publicada { $day }
+update-release-installed-published = Tienes la { $installed }. Publicada: { $day }
 update-release-full-notes = Ver la versión completa en GitHub
 # $format: formato del archivo; $size: tamaño con formato.
-update-file = { $format } · { $size }
+update-file = { $format }, { $size }
 update-file-hint-android = Android te pide confirmar la instalación; tus documentos no se tocan.
 update-file-hint-install = Al terminar se abre el instalador.
 update-file-hint-reveal = Se guarda en Descargas; lo instalas tú.
@@ -50,10 +50,12 @@ update-last-checked = Última búsqueda: { $ago }
 update-checking = Buscando…
 update-newer = Hay una versión nueva: { $version }
 # $last: update-last-checked o update-never-checked.
-update-up-to-date = Estás al día · { $last }
+update-up-to-date = Estás al día
 update-check-now = Buscar ahora
-update-whats-new = Ver novedades de la { $version }
 update-skipped = Versión omitida
 update-skipped-hint = No te avisará de la { $version }. Te avisará de la siguiente.
 update-unskip = Mostrar de nuevo
 update-unskipped-toast = Se te volverá a avisar
+update-available = NotIn Plus { $version } disponible
+update-news = Ver novedades
+update-installed-here = La versión que tienes

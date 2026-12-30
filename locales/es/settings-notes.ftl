@@ -19,4 +19,4 @@ settings-notes-preview-bold = negrita
 # $word: settings-notes-preview-bold, entre marcas de negrita de markdown.
 settings-notes-preview-marked = **{ $word }**
 settings-notes-preview-quote = Sea la luz.
-settings-notes-preview-source = — Génesis 1:3
+settings-notes-preview-source = Génesis 1:3

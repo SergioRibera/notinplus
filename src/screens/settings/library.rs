@@ -1,16 +1,18 @@
-//! Settings › Library: trash retention, copies in and out, space.
+//! Settings › Library: space, trash, shortcuts, copies in and out.
 
 use std::sync::Arc;
 
 use freya::prelude::*;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Group, ListRow, ModalController, Section, Segmented, Text, TextRole, Toast, Toasts, tokens,
-    width_class,
+    ConfirmButton, Group, ListRow, ModalController, Section, Segmented, Text, TextRole, Toast,
+    Toasts, tokens,
 };
 
 use notin_i18n::tr;
 
+use super::find::Setting;
+use super::nav::spot;
 use crate::flows::transfer::{self, ExportScope};
 use crate::library::{ItemId, LibraryData, bodies};
 use crate::settings::{SettingsStore, TrashRetention};
@@ -18,7 +20,7 @@ use crate::state::LibraryView;
 
 /// Bytes on disk, by what holds them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Usage {
+pub(super) struct Usage {
     documents: u64,
     pdfs: u64,
     trash: u64,
@@ -76,7 +78,7 @@ impl Usage {
         })
     }
 
-    const fn total(self) -> u64 {
+    pub(super) const fn total(self) -> u64 {
         self.documents + self.pdfs + self.trash
     }
 }
@@ -84,6 +86,21 @@ impl Usage {
 /// The Library section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Library;
+
+/// The space the library takes, for every page of Settings.
+#[derive(Clone, Copy)]
+struct Space(State<Option<Usage>>);
+
+/// Measure the space once, for [`use_space`] below.
+pub(super) fn provide_space() {
+    let usage = use_usage(LibraryView::get().data());
+    use_provide_context(|| Space(usage));
+}
+
+/// The space the library takes; `None` while it is measured.
+pub(super) fn use_space() -> State<Option<Usage>> {
+    use_consume::<Space>().0
+}
 
 /// Measure the space the library takes, off the UI thread, once.
 #[sismo::function("settings::library_use_usage")]
@@ -131,11 +148,14 @@ fn usage_view(u: Usage) -> Element {
             .height(Size::fill())
             .background(color)
     };
-    let legend = |color: Color, label: String| {
+    let size = crate::format::size;
+    let legend = |color: Color, name: String, bytes: u64| {
         rect()
+            .width(Size::fill())
             .horizontal()
+            .content(Content::Flex)
             .cross_align(Alignment::Center)
-            .spacing(6.0)
+            .spacing(8.0)
             .child(
                 rect()
                     .width(Size::px(10.0))
@@ -143,9 +163,13 @@ fn usage_view(u: Usage) -> Element {
                     .corner_radius(3.0)
                     .background(color),
             )
-            .child(Text::new(label).role(TextRole::Meta))
+            .child(
+                rect()
+                    .width(Size::flex(1.0))
+                    .child(Text::new(name).role(TextRole::Meta)),
+            )
+            .child(Text::new(size(bytes)).role(TextRole::Meta))
     };
-    let size = crate::format::size;
     let others = p.t3.with_a(120);
     let summary = u.disk.map_or_else(
         || tr!("settings-library-usage-on-device"),
@@ -159,18 +183,15 @@ fn usage_view(u: Usage) -> Element {
     );
     rect()
         .width(Size::fill())
-        .spacing(10.0)
+        .padding((8.0, 12.0, 10.0, 12.0))
+        .spacing(12.0)
         .child(
             rect()
                 .width(Size::fill())
-                .horizontal()
-                .cross_align(Alignment::End)
-                .content(Content::Flex)
-                .spacing(8.0)
+                .spacing(2.0)
                 .child(
                     Text::new(tr!("settings-library-usage-total", "size" => size(u.total())))
-                        .role(TextRole::Title)
-                        .fill(),
+                        .role(TextRole::Title),
                 )
                 .child(Text::new(summary).role(TextRole::Meta)),
         )
@@ -187,57 +208,31 @@ fn usage_view(u: Usage) -> Element {
                 .child(part(u.trash, p.warn))
                 .child(part(u.others(), others)),
         )
-        .child(legend_rows(&[
-            Some(legend(
-                p.accent,
-                tr!("settings-library-usage-documents", "size" => size(u.documents)),
-            )),
-            Some(legend(
-                p.kinds.pdf,
-                tr!("settings-library-usage-pdfs", "size" => size(u.pdfs)),
-            )),
-            Some(legend(
-                p.warn,
-                tr!("settings-library-usage-trash", "size" => size(u.trash)),
-            )),
-            u.disk.map(|_| {
-                legend(
-                    others,
-                    tr!("settings-library-usage-others", "size" => size(u.others())),
-                )
-            }),
-            u.disk.map(|d| {
-                legend(
-                    p.s3,
-                    tr!("settings-library-usage-free", "size" => size(d.available)),
-                )
-            }),
-        ]))
-        .into_element()
-}
-
-/// The entries of the bar in columns: two, or one on phones.
-fn legend_rows(entries: &[Option<Rect>]) -> Rect {
-    let columns = if width_class().is_compact() { 1 } else { 2 };
-    let entries: Vec<&Rect> = entries.iter().flatten().collect();
-    rect()
-        .width(Size::fill())
-        .spacing(8.0)
-        .children(entries.chunks(columns).enumerate().map(|(at, line)| {
+        .child(
             rect()
-                .key(at)
                 .width(Size::fill())
-                .horizontal()
-                .content(Content::Flex)
-                .children(line.iter().enumerate().map(|(at, entry)| {
-                    rect()
-                        .key(at)
-                        .width(Size::flex(1.0))
-                        .child((*entry).clone())
-                        .into_element()
-                }))
-                .into_element()
-        }))
+                .spacing(8.0)
+                .child(legend(
+                    p.accent,
+                    tr!("settings-library-usage-documents"),
+                    u.documents,
+                ))
+                .child(legend(
+                    p.kinds.pdf,
+                    tr!("settings-library-usage-pdfs"),
+                    u.pdfs,
+                ))
+                .child(legend(p.warn, tr!("settings-library-usage-trash"), u.trash))
+                .maybe_child(
+                    u.disk
+                        .map(|_| legend(others, tr!("settings-library-usage-others"), u.others())),
+                )
+                .maybe_child(
+                    u.disk
+                        .map(|d| legend(p.s3, tr!("settings-library-usage-free"), d.available)),
+                ),
+        )
+        .into_element()
 }
 
 /// The files opened from outside the library that Home offers, and the
@@ -246,18 +241,20 @@ fn legend_rows(entries: &[Option<Rect>]) -> Rect {
 fn recents_section(count: usize) -> Section {
     let row = ListRow::new(tr!("settings-library-recents-clear"))
         .subtitle(tr!("settings-library-recents-count", "count" => count))
-        .icon(freya::icons::lucide::history());
+        .explained();
     let row = if count == 0 {
         row
     } else {
-        row.on_press(|_| {
-            crate::external_files::clear_recents();
-            Toasts::get().show(Toast::new(tr!("settings-library-recents-cleared")));
-        })
+        row.danger(true).confirm(ConfirmButton::new(
+            tr!("settings-library-recents-clear-action"),
+            |()| {
+                crate::external_files::clear_recents();
+                Toasts::get().show(Toast::new(tr!("settings-library-recents-cleared")));
+            },
+        ))
     };
     Section::new(tr!("settings-library-recents"))
-        .child(Text::new(tr!("settings-library-recents-hint")).role(TextRole::Hint))
-        .child(Group::default().child(row))
+        .child(Group::default().child(spot(Setting::Recents, row)))
 }
 
 /// How long the trash keeps things, and the way to it.
@@ -267,46 +264,73 @@ fn trash_section(retention: TrashRetention, trash_count: usize) -> Section {
         .iter()
         .position(|r| *r == retention)
         .unwrap_or(1);
-    Section::new(tr!("common-trash"))
-        .child(Text::new(tr!("settings-library-trash-hint")).role(TextRole::Hint))
-        .child(
-            Segmented::new(TrashRetention::ALL.map(TrashRetention::label), index)
-                .full_width()
-                .on_select(move |i: usize| {
+    let keep = ListRow::new(tr!("settings-library-trash-keep"))
+        .subtitle(tr!("settings-library-trash-hint"))
+        .choice_under(
+            Segmented::new(TrashRetention::ALL.map(TrashRetention::label), index).on_select(
+                move |i: usize| {
                     SettingsStore::get()
                         .update(|s| s.library.trash_retention = TrashRetention::ALL[i]);
-                }),
-        )
-        .child(
-            Group::default().child(
+                },
+            ),
+        );
+    Section::new(tr!("common-trash")).child(
+        Group::default()
+            .divided()
+            .child(spot(Setting::TrashTime, keep))
+            .child(
                 ListRow::new(tr!("settings-library-trash-open"))
                     .subtitle(tr!("settings-library-trash-count", "count" => trash_count))
-                    .icon(freya::icons::lucide::trash_2())
                     .chevron()
                     .on_press(|_| {
                         ModalController::get().close();
                         crate::screens::trash::open();
                     }),
             ),
-        )
+    )
+}
+
+/// Copies out of the library and into it.
+#[sismo::function("settings::library_copies_section")]
+fn copies_section() -> Section {
+    use freya::icons::lucide;
+    Section::new(tr!("settings-library-copies")).child(
+        Group::default()
+            .divided_after_icons()
+            .child(spot(
+                Setting::Export,
+                ListRow::new(tr!("settings-library-export"))
+                    .subtitle(tr!("settings-library-export-hint"))
+                    .icon(lucide::download())
+                    .chevron()
+                    .on_press(|_| transfer::export(ExportScope::Library)),
+            ))
+            .child(spot(
+                Setting::Import,
+                ListRow::new(tr!("settings-library-import"))
+                    .subtitle(tr!("settings-library-import-hint"))
+                    .icon(lucide::upload())
+                    .chevron()
+                    .on_press(|_| transfer::import()),
+            )),
+    )
 }
 
 impl Component for Library {
     #[sismo::function("settings::library")]
     fn render(&self) -> impl IntoElement {
-        use freya::icons::lucide;
         let retention = SettingsStore::get().read().library.trash_retention;
-        let data = LibraryView::get().data();
-        let trash_count = data
+        let trash_count = LibraryView::get()
+            .data()
             .as_deref()
             .map_or(0, |d| crate::screens::trash::groups(d).len());
-        let usage = use_usage(data);
         let recents = crate::external_files::use_recents();
         let recents = recents.read().len();
-        let space = (*usage.read()).map_or_else(
+        let space = (*use_space().read()).map_or_else(
             || {
-                Text::new(tr!("settings-library-usage-measuring"))
-                    .role(TextRole::Meta)
+                rect()
+                    .padding(12.0)
+                    .child(Text::new(tr!("settings-library-usage-measuring")).role(TextRole::Meta))
                     .into_element()
             },
             usage_view,
@@ -314,28 +338,14 @@ impl Component for Library {
         rect()
             .width(Size::fill())
             .spacing(24.0)
-            .child(trash_section(retention, trash_count))
             .child(
-                Section::new(tr!("settings-library-copies")).child(
-                    Group::default()
-                        .child(
-                            ListRow::new(tr!("settings-library-export"))
-                                .subtitle(tr!("settings-library-export-hint"))
-                                .icon(lucide::download())
-                                .chevron()
-                                .on_press(|_| transfer::export(ExportScope::Library)),
-                        )
-                        .child(
-                            ListRow::new(tr!("settings-library-import"))
-                                .subtitle(tr!("settings-library-import-hint"))
-                                .icon(lucide::upload())
-                                .chevron()
-                                .on_press(|_| transfer::import()),
-                        ),
-                ),
+                Section::new(tr!("settings-library-usage"))
+                    .child(Group::default().child(spot(Setting::Space, space))),
             )
+            .child(trash_section(retention, trash_count))
+            .child(super::shortcuts::section())
+            .child(copies_section())
             .child(recents_section(recents))
-            .child(Section::new(tr!("settings-library-usage")).child(space))
             .into_element()
     }
 }

@@ -346,8 +346,8 @@ fn settings_list() -> Element {
     home()
 }
 
-fn settings_sessions() -> Element {
-    settings_at(crate::screens::settings::Section::Sessions)
+fn settings_sharing() -> Element {
+    settings_at(crate::screens::settings::Section::Sharing)
 }
 
 fn settings_appearance() -> Element {
@@ -368,6 +368,10 @@ fn settings_library() -> Element {
 
 fn settings_devices() -> Element {
     settings_at(crate::screens::settings::Section::Devices)
+}
+
+fn settings_apps() -> Element {
+    settings_at(crate::screens::settings::Section::Apps)
 }
 
 fn settings_plugins() -> Element {
@@ -391,8 +395,19 @@ fn settings_renders() {
     render("settings-plugins", (1280.0, 860.0), settings_plugins);
     render("settings-phone", (390.0, 844.0), settings_list);
     render("settings-pen-phone", (390.0, 844.0), settings_pen);
-    render("settings-sessions-phone", (390.0, 844.0), settings_sessions);
-    render("settings-library-phone", (390.0, 1100.0), settings_library);
+    render("settings-sharing", (1280.0, 860.0), settings_sharing);
+    render("settings-apps", (1280.0, 860.0), settings_apps);
+    render(
+        "settings-appearance-phone",
+        (390.0, 844.0),
+        settings_appearance,
+    );
+    render("settings-notes-phone", (390.0, 844.0), settings_notes);
+    render("settings-library-phone", (390.0, 1200.0), settings_library);
+    render("settings-devices-phone", (390.0, 844.0), settings_devices);
+    render("settings-sharing-phone", (390.0, 844.0), settings_sharing);
+    render("settings-plugins-phone", (390.0, 844.0), settings_plugins);
+    render("settings-apps-phone", (390.0, 844.0), settings_apps);
 }
 
 #[test]
@@ -937,6 +952,7 @@ fn update_renders() {
     render("update-card-desktop", (1440.0, 900.0), release_card);
     render("update-card-phone", (390.0, 844.0), release_card);
     render("update-settings", (1280.0, 860.0), settings_about);
+    render("update-settings-phone", (390.0, 900.0), settings_about);
 }
 
 fn incompatible() -> Element {

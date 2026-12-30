@@ -30,7 +30,7 @@ app-actions-cannot-go-back = No se pudo volver atrás
 
 settings-apps-access = Acceso
 settings-apps-enabled = Dejar que otras apps usen la biblioteca
-settings-apps-enabled-hint = Lanzadores, scripts y asistentes como Claude pueden buscar documentos, leerlos y cambiarlos. Te piden permiso para cada documento, para una carpeta o para todo.
+settings-apps-enabled-hint = Lanzadores, scripts y asistentes como Claude pueden buscar, leer y cambiar documentos. Antes te piden permiso.
 settings-apps-command-line = Dejar que la línea de comandos use todo
 # $command: cómo se ejecuta.
 settings-apps-command-line-hint = Sin preguntar. Cualquier programa que ejecutes puede usarla con «{ $command }».
@@ -44,3 +44,5 @@ settings-apps-edited-empty = Ninguna otra app cambió una nota ni una colección
 settings-apps-edited-meta = { $client }, { $when }
 settings-apps-keep = Dejar así
 settings-apps-save-failed = No se pudo guardar el cambio
+settings-apps-permissions = Permisos
+settings-apps-forget-action = Olvidar

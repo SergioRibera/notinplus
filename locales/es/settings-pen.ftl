@@ -21,8 +21,13 @@ settings-pen-snap-shapes-hint = Mantén el lápiz quieto al final de una línea,
 
 ## Los pinceles de los documentos nuevos (src/screens/settings/brushes.rs).
 settings-brushes = Pinceles de los documentos nuevos
-settings-brushes-hint = Con lo que empieza un documento nuevo. Después cada uno recuerda los suyos, y los que ya dibujaste no cambian. Todo queda en este dispositivo y no se sincroniza.
+settings-brushes-hint = Con lo que empieza un documento nuevo. Después cada uno recuerda los suyos.
 # $tool: nombre de una herramienta, como Pluma.
 settings-brushes-sample = Cómo se ve { $tool }
 settings-brushes-reset = Volver a los valores originales
 settings-brushes-reset-all = Todos a los valores originales
+settings-pen-drawing = Al dibujar
+settings-pen-new-documents = Documentos nuevos
+settings-brushes-row-hint = Con qué trazo empieza cada herramienta. Los que ya dibujaste no cambian.
+settings-brushes-reset-all-hint = Los documentos que ya dibujaste no cambian.
+settings-brushes-reset-all-action = Restablecer

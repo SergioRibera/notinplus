@@ -2,14 +2,9 @@
 ## (src/screens/settings/devices.rs).
 
 settings-devices-this-device = This device
-settings-devices-this-device-hint = This device · how others see you
 settings-devices-linked = Linked
 settings-devices-linked-empty = You haven't linked another device yet. Your documents sync between linked devices.
-# $since: the day it was linked, already formatted.
-# $path: same network, direct or via server.
-settings-devices-linked-online = Connected · { $path } · linked { $since }
-settings-devices-linked-offline = Offline · linked { $since }
-settings-devices-confirm = Sure? Tap again
+settings-devices-linked-offline = Offline. Linked: { $since }.
 settings-devices-remove = Remove
 settings-devices-link-another = Link another device
 settings-devices-scan-or-paste = Scan or paste link
@@ -17,12 +12,11 @@ settings-devices-sync = Sync
 settings-devices-server = Server
 settings-devices-server-placeholder = relay.example.com:7400/key
 # $address: host and port of the relay server.
-settings-devices-server-online = { $address } · connected
-settings-devices-server-offline = { $address } · offline
-settings-devices-server-unresolved = { $address } · that name was not found
-settings-devices-server-no-answer = { $address } · not answering
-settings-devices-server-none = None · same network only
-settings-devices-change = Change
+settings-devices-server-online = { $address }, connected
+settings-devices-server-offline = { $address }, offline
+settings-devices-server-unresolved = { $address }: that name was not found
+settings-devices-server-no-answer = { $address }: not answering
+settings-devices-server-none = None, same network only. With a server they also sync from different networks.
 
 settings-devices-pairing-title = Link device
 settings-devices-pairing-show-code = Show my code
@@ -63,3 +57,9 @@ settings-devices-paste-label = Or paste the link
 settings-devices-link-unknown = That link isn't from NotIn Plus or it has expired.
 settings-devices-link-unknown-hint = Ask for a new one: invitations and codes last a few minutes.
 settings-devices-link-already-in = You are already in this session
+settings-devices-you = How others see you
+settings-devices-seen-as = In a session you show up as “{ $name }, { $device }”.
+settings-devices-seen-as-device = In a session you show up as “{ $device }”.
+settings-devices-linked-lan = Connected on the same network. Linked: { $since }.
+settings-devices-linked-direct = Connected directly from another network. Linked: { $since }.
+settings-devices-linked-relay = Connected through the server. Linked: { $since }.

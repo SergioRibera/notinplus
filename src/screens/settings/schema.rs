@@ -2,7 +2,6 @@
 //! control per field kind.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 use notin_plugin::UserMessage;
@@ -11,18 +10,19 @@ use notin_plugin::plugin::PluginSettings;
 use notin_ui_kit::TapExt;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
-    Action, ActionEntry, ActionList, Button, ButtonVariant, ColorWheel, Group, ListRow, Popover,
-    PopoverAlign, PopoverSide, Segmented, Stepper, Switch, Text, TextField, TextRole, Trailing,
+    Action, ActionEntry, ActionList, Button, ButtonVariant, ColorWheel, ConfirmButton, Group,
+    ListRow, Popover, PopoverAlign, PopoverSide, Segmented, Stepper, Switch, Text, TextField,
+    TextRole, Trailing,
 };
 
 use notin_i18n::tr;
+
+use super::nav::{Place, spot_at};
 
 /// Widest integer range drawn as a stepper; wider ranges get a field.
 const STEPPER_RANGE: i64 = 50;
 /// Most enum options drawn as a segmented control.
 const SEGMENTED_OPTIONS: usize = 4;
-/// Time a destructive action waits for its second tap.
-const CONFIRM_WINDOW: Duration = Duration::from_secs(3);
 
 const fn rgba(packed: u32) -> Color {
     let [r, g, b, a] = packed.to_be_bytes();
@@ -37,6 +37,8 @@ fn packed(color: Color) -> u32 {
 /// The settings form of one plugin.
 #[derive(Clone)]
 pub(crate) struct SchemaForm {
+    /// The plugin they are the settings of, on its page of Settings.
+    pub(crate) plugin: Option<String>,
     pub(crate) settings: Arc<dyn PluginSettings>,
 }
 
@@ -64,12 +66,19 @@ impl Component for SchemaForm {
             .into_iter()
             .filter(|field| field.shown(|key| settings.get(key)))
             .map(|field| {
-                FieldRow {
+                let place = self.plugin.clone().map(|plugin| Place::Plugin {
+                    plugin,
+                    key: field.key.clone(),
+                });
+                let row = FieldRow {
                     settings: Arc::clone(&self.settings),
                     field,
                     revision,
+                };
+                match place {
+                    Some(place) => spot_at(place, row),
+                    None => row.into_element(),
                 }
-                .into_element()
             })
             .collect();
         if rows.is_empty() {
@@ -77,7 +86,7 @@ impl Component for SchemaForm {
                 .role(TextRole::Hint)
                 .into_element();
         }
-        Group::default().children(rows).into_element()
+        Group::default().divided().children(rows).into_element()
     }
 }
 
@@ -224,20 +233,20 @@ impl FieldRow {
         options: &[ConfigEnumOption],
         current: &ConfigValue,
         mut error: State<Option<String>>,
-    ) -> Element {
+    ) -> Segmented {
         let set = self.setter();
         let selected = match current {
             ConfigValue::String(v) => options.iter().position(|o| o.value == *v).unwrap_or(0),
             _ => 0,
         };
         let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
-        Segmented::new(options.iter().map(|o| o.label.clone()), selected)
-            .on_select(move |i: usize| {
+        Segmented::new(options.iter().map(|o| o.label.clone()), selected).on_select(
+            move |i: usize| {
                 if let Some(v) = values.get(i) {
                     error.set(set(ConfigValue::String(v.clone())));
                 }
-            })
-            .into_element()
+            },
+        )
     }
 
     /// A button opening the options as a menu, for long lists.
@@ -396,31 +405,48 @@ impl FieldRow {
         button_label: &str,
         needs_confirm: bool,
         mut error: State<Option<String>>,
-        mut armed: State<Option<Instant>>,
     ) -> Element {
         let set = self.setter();
-        let is_armed = armed.read().is_some_and(|at| at.elapsed() < CONFIRM_WINDOW);
-        let label = if is_armed {
-            tr!("settings-plugins-field-confirm")
-        } else {
-            button_label.to_owned()
-        };
-        Button::new(label)
-            .variant(if is_armed {
-                ButtonVariant::DangerFill
-            } else {
-                ButtonVariant::Tonal
-            })
-            .small()
-            .on_press(move |_| {
-                if needs_confirm && !is_armed {
-                    armed.set(Some(Instant::now()));
-                    return;
-                }
-                armed.set(None);
+        if needs_confirm {
+            return ConfirmButton::new(button_label.to_owned(), move |()| {
                 error.set(set(ConfigValue::Trigger));
             })
+            .variant(ButtonVariant::Tonal)
+            .into_element();
+        }
+        Button::new(button_label.to_owned())
+            .tonal()
+            .in_row()
+            .on_press(move |_| error.set(set(ConfigValue::Trigger)))
             .into_element()
+    }
+
+    /// What changes the value, at the end of the row.
+    fn control(
+        &self,
+        current: &ConfigValue,
+        text: State<String>,
+        error: State<Option<String>>,
+        wheel_open: State<bool>,
+    ) -> Element {
+        match &self.field.kind {
+            ConfigFieldKind::Bool => self.switch(current, error),
+            ConfigFieldKind::Int { min, max } if max - min <= STEPPER_RANGE => {
+                self.stepper(current, (*min, *max), error)
+            }
+            ConfigFieldKind::Int { min, max } => self.int_text(text, (*min, *max), error),
+            ConfigFieldKind::Float { min, max, step } => {
+                self.slider(current, (*min, *max, *step), error)
+            }
+            ConfigFieldKind::String { max_len } => self.text(text, *max_len, error),
+            ConfigFieldKind::Enum { options } => self.menu(options, current, error),
+            ConfigFieldKind::Color => self.color(current, error, wheel_open),
+            ConfigFieldKind::FilePath { extensions } => self.file(extensions, current, error),
+            ConfigFieldKind::Action {
+                button_label,
+                confirm,
+            } => self.action(button_label, confirm.is_some(), error),
+        }
     }
 }
 
@@ -430,7 +456,6 @@ impl Component for FieldRow {
         let p = palette();
         let current = self.current();
         let error = use_state(|| None::<String>);
-        let armed = use_state(|| None::<Instant>);
         let text = use_state({
             let current = current.clone();
             move || match current {
@@ -443,34 +468,20 @@ impl Component for FieldRow {
             }
         });
         let wheel_open = use_state(|| false);
-        let control = match &self.field.kind {
-            ConfigFieldKind::Bool => self.switch(&current, error),
-            ConfigFieldKind::Int { min, max } if max - min <= STEPPER_RANGE => {
-                self.stepper(&current, (*min, *max), error)
-            }
-            ConfigFieldKind::Int { min, max } => self.int_text(text, (*min, *max), error),
-            ConfigFieldKind::Float { min, max, step } => {
-                self.slider(&current, (*min, *max, *step), error)
-            }
-            ConfigFieldKind::String { max_len } => self.text(text, *max_len, error),
+        let row = ListRow::new(self.field.label.clone())
+            .subtitle(self.field.help.clone())
+            .explained();
+        let row = match &self.field.kind {
             ConfigFieldKind::Enum { options } if options.len() <= SEGMENTED_OPTIONS => {
-                self.segmented(options, &current, error)
+                row.choice(self.segmented(options, &current, error))
             }
-            ConfigFieldKind::Enum { options } => self.menu(options, &current, error),
-            ConfigFieldKind::Color => self.color(&current, error, wheel_open),
-            ConfigFieldKind::FilePath { extensions } => self.file(extensions, &current, error),
-            ConfigFieldKind::Action {
-                button_label,
-                confirm,
-            } => self.action(button_label, confirm.is_some(), error, armed),
+            _ => row.trailing(Trailing::Element(
+                self.control(&current, text, error, wheel_open),
+            )),
         };
         rect()
             .width(Size::fill())
-            .child(
-                ListRow::new(self.field.label.clone())
-                    .subtitle(self.field.help.clone())
-                    .trailing(Trailing::Element(control)),
-            )
+            .child(row)
             .maybe_child(error.read().clone().map(|why| {
                 rect()
                     .padding((0.0, 16.0, 10.0, 16.0))

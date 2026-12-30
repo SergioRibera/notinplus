@@ -1,6 +1,5 @@
 ## Ajustes › Acerca de › Diagnóstico remoto (src/diagnostics/ui.rs).
 
-settings-diagnostics = Diagnóstico
 settings-diagnostics-remote = Diagnóstico remoto
 settings-diagnostics-remote-hint = Permite que el perfilador sismo, en una computadora de esta red, vea cómo rinde NotIn Plus y lo que registra. Tus notas no se envían.
 settings-diagnostics-code = Código de vinculación

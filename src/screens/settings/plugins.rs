@@ -15,6 +15,8 @@ use notin_ui_kit::{
 
 use notin_i18n::tr;
 
+use super::find::Setting;
+use super::nav::{Nav, Subpage, spot};
 use super::schema::SchemaForm;
 use crate::plugins::dynamic::{self, Staged};
 use crate::references::kind_color;
@@ -56,9 +58,9 @@ impl Component for Plugins {
         let _disabled = SettingsStore::get().read().plugins;
         // One plugin's page: the settings header carries its name and
         // the way back.
-        let mut sub = super::use_subpage();
+        let nav = Nav::get();
         let catalog = crate::plugins::catalog();
-        if let Some(id) = sub.read().as_ref().map(|page| page.key.clone())
+        if let Some(id) = nav.sub.read().as_ref().map(|page| page.key.clone())
             && let Some(plugin) = catalog.plugin(&id)
         {
             let plugin = plugin.clone();
@@ -88,10 +90,10 @@ impl Component for Plugins {
                         on_toggle: EventHandler::new(move |on| set_enabled(&toggle_id, on)),
                     })
                     .on_press(move |_| {
-                        sub.set(Some(super::Subpage {
+                        nav.enter(Subpage {
                             key: id.clone(),
                             title: name.clone(),
-                        }));
+                        });
                     })
                     .into_element()
             })
@@ -112,17 +114,18 @@ impl Component for Plugins {
             .width(Size::fill())
             .spacing(20.0)
             .child(
-                Group::default().child(
+                Group::default().child(spot(
+                    Setting::InstallPlugin,
                     ListRow::new(tr!("settings-plugins-install"))
                         .subtitle(tr!("settings-plugins-install-hint"))
                         .icon(lucide::package_plus())
                         .chevron()
                         .on_press(|_| install()),
-                ),
+                )),
             )
             .child(
                 Section::new(tr!("settings-plugins-installed"))
-                    .child(Group::default().children(rows)),
+                    .child(Group::default().divided_after_icons().children(rows)),
             )
             .maybe_child((!failed.is_empty()).then(|| {
                 Section::new(tr!("settings-plugins-with-problems"))
@@ -199,18 +202,20 @@ impl Detail {
     /// a row that goes there; otherwise the plain "no settings" line.
     #[sismo::function("settings::plugins_settings_elsewhere")]
     fn settings_elsewhere(&self) -> Element {
-        let section = match &*self.plugin.info.id {
-            notin_notes::KIND_ID => Some(super::Section::Notes),
-            "io.notein.canvas" => Some(super::Section::Pen),
+        let nav = Nav::get();
+        let first = match &*self.plugin.info.id {
+            notin_notes::KIND_ID => Some(Setting::Format),
+            "io.notein.canvas" => Some(Setting::Finger),
             _ => None,
         };
-        section.map_or_else(
+        first.map_or_else(
             || {
                 Text::new(tr!("settings-plugins-no-settings"))
                     .role(TextRole::Hint)
                     .into_element()
             },
-            |section| {
+            |setting| {
+                let section = setting.section();
                 Group::default()
                     .child(
                         ListRow::new(
@@ -220,8 +225,7 @@ impl Detail {
                         .icon(section.icon())
                         .chevron()
                         .on_press(move |_| {
-                            ModalController::get().close();
-                            super::open_at(section);
+                            nav.show(setting);
                         }),
                     )
                     .into_element()
@@ -283,13 +287,14 @@ impl Component for Detail {
             .child(self.header())
             .child(
                 Section::new(tr!("settings-plugins-adds"))
-                    .child(Group::default().children(self.adds())),
+                    .child(Group::default().divided_after_icons().children(self.adds())),
             )
             .child(Section::new(tr!("common-settings")).child(
                 self.plugin.settings.as_ref().map_or_else(
                     || self.settings_elsewhere(),
                     |settings| {
                         SchemaForm {
+                            plugin: Some(self.plugin.info.id.to_string()),
                             settings: Arc::clone(settings),
                         }
                         .into_element()
@@ -373,7 +378,6 @@ fn incompatible(name: &str, why: String) {
         .push();
 }
 
-#[sismo::function("settings::plugins_review_sheet")]
 /// What the manifest says the plugin adds. Installing checks the plugin
 /// adds exactly that; a manifest that says nothing only gets a hint.
 fn declared_adds(declared: Option<&Declared>) -> Element {
@@ -412,6 +416,7 @@ fn declared_adds(declared: Option<&Declared>) -> Element {
         .into_element()
 }
 
+#[sismo::function("settings::plugins_review_sheet")]
 fn review_sheet(staged: Arc<Staged>, manifest: &PluginManifest) {
     use freya::icons::lucide;
     let name = manifest.name.clone();

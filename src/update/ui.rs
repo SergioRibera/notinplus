@@ -13,11 +13,13 @@ use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
     Action, ActionEntry, ActionList, Button, Group, IconButton, ListRow, ModalController, Notice,
     NoticeTone, Popover, PopoverAlign, ProgressBar, Section, Sheet, SheetFooter, Tag, Text,
-    TextRole, Toast, ToastTone, Toasts, Trailing, press_anchor,
+    TextRole, Toast, ToastTone, Toasts, Trailing, press_anchor, tokens, width_class,
 };
 
 use notin_i18n::tr;
 use notin_plugin::UserMessage;
+
+use crate::screens::settings::{Setting, spot};
 
 use super::download::{self, Finish, Progress};
 use super::{Asset, CheckStatus, Device, INSTALLED, Release, UpdateFailure, Updates};
@@ -169,7 +171,7 @@ fn file_row(asset: &Asset, all: &[Asset], chosen: State<usize>) -> Element {
                     chosen.set(index);
                 })
                 .subtitle(format!(
-                    "{} · {}",
+                    "{}, {}",
                     other.arch,
                     crate::format::size(other.size)
                 ))
@@ -467,6 +469,88 @@ fn reveal(path: &std::path::Path) {
     crate::external::open_url(&format!("file://{}", folder.display()));
 }
 
+/// The version at the top of Settings › About: the new one with the way
+/// to get it, or the installed one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VersionCard;
+
+impl Component for VersionCard {
+    fn render(&self) -> impl IntoElement {
+        let snapshot = Updates::get().read();
+        let Some(release) = snapshot.announced().map(Arc::clone) else {
+            return Group::default()
+                .child(
+                    ListRow::new(tr!("update-release-title", "version" => INSTALLED))
+                        .subtitle(tr!("update-installed-here")),
+                )
+                .into_element();
+        };
+        let p = palette();
+        let version = release.version.clone();
+        let asset = release
+            .assets_for(&Device::current())
+            .first()
+            .map(|asset| (*asset).clone());
+        let page = release.url.clone();
+        let get = asset.map_or_else(
+            || {
+                Button::new(tr!("update-open-github"))
+                    .on_press(move |_| crate::external::open_url(&page))
+            },
+            |asset| {
+                let version = version.clone();
+                Button::new(tr!("update-download"))
+                    .on_press(move |_| start_download(&version, asset.clone()))
+            },
+        );
+        let news = Button::new(tr!("update-news")).on_press(move |_| open_release(None, &release));
+        let compact = width_class().is_compact();
+        let slot = |button: Button| {
+            let button = button.in_row();
+            if compact {
+                rect().width(Size::flex(1.0)).child(button.full_width())
+            } else {
+                rect().child(button)
+            }
+        };
+        rect()
+            .width(Size::fill())
+            .padding(16.0)
+            .spacing(14.0)
+            .corner_radius(tokens::radius::XL)
+            .background(p.accent_soft)
+            .border(
+                Border::new()
+                    .fill(p.accent)
+                    .width(1.0)
+                    .alignment(BorderAlignment::Inner),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .spacing(2.0)
+                    .child(
+                        Text::new(tr!("update-available", "version" => version.as_str()))
+                            .role(TextRole::Title),
+                    )
+                    .child(
+                        Text::new(tr!("update-release-installed", "installed" => INSTALLED))
+                            .role(TextRole::Meta),
+                    ),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .horizontal()
+                    .content(Content::Flex)
+                    .spacing(10.0)
+                    .child(slot(news))
+                    .child(slot(get.primary())),
+            )
+            .into_element()
+    }
+}
+
 /// Settings › About › Updates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UpdatesSection;
@@ -485,69 +569,62 @@ impl Component for UpdatesSection {
                     .to_lowercase(),
             )
         };
-        let state = match (&snapshot.newer, snapshot.status) {
-            (_, CheckStatus::Checking) => tr!("update-checking"),
-            (_, CheckStatus::Failed(failure)) => {
-                tr!("errors-update-check", "reason" => failure.user_message())
+        let (state, detail) = match snapshot.status {
+            CheckStatus::Checking => (tr!("update-checking"), None),
+            CheckStatus::Failed(failure) => (
+                last,
+                Some(tr!("errors-update-check", "reason" => failure.user_message())),
+            ),
+            CheckStatus::UpToDate if snapshot.newer.is_none() => {
+                (tr!("update-up-to-date"), Some(last))
             }
-            (Some(release), _) => tr!("update-newer", "version" => release.version.as_str()),
-            (None, CheckStatus::UpToDate) => tr!("update-up-to-date", "last" => last),
-            (None, CheckStatus::Idle) => last,
+            CheckStatus::UpToDate | CheckStatus::Idle => (last, None),
         };
-        let mut group = Group::default()
-            .child(
-                ListRow::new(tr!("update-automatic"))
-                    .subtitle(tr!("update-automatic-hint"))
-                    .icon(lucide::refresh_cw())
-                    .trailing(Trailing::Switch {
-                        on: !snapshot.record.manual_only,
-                        on_toggle: EventHandler::new(move |on| updates.set_automatic(on)),
-                    }),
-            )
-            .child(
-                ListRow::new(tr!("update-release-title", "version" => INSTALLED))
-                    .subtitle(state)
-                    .icon(lucide::package())
-                    .trailing(Trailing::Element(
+        let state = ListRow::new(state).explained();
+        let state = match detail {
+            Some(detail) => state.subtitle(detail),
+            None => state,
+        };
+        Section::new(tr!("update-section")).child(
+            Group::default()
+                .divided()
+                .child(spot(
+                    Setting::CheckUpdates,
+                    ListRow::new(tr!("update-automatic"))
+                        .subtitle(tr!("update-automatic-hint"))
+                        .trailing(Trailing::Switch {
+                            on: !snapshot.record.manual_only,
+                            on_toggle: EventHandler::new(move |on| updates.set_automatic(on)),
+                        }),
+                ))
+                .child(
+                    state.trailing(Trailing::Element(
                         Button::new(tr!("update-check-now"))
-                            .ghost()
-                            .small()
+                            .in_row()
                             .loading(checking)
                             .enabled(!checking)
                             .on_press(move |_| updates.check(true))
                             .into_element(),
                     )),
-            );
-        if let Some(release) = snapshot.newer.clone() {
-            group = group.child(
-                ListRow::new(tr!("update-whats-new", "version" => release.version.as_str()))
-                    .icon(lucide::sparkles())
-                    .chevron()
-                    .on_press(move |_| open_release(None, &release)),
-            );
-        }
-        if let Some(skipped) = snapshot.record.skipped {
-            group = group.child(
-                ListRow::new(tr!("update-skipped"))
-                    .subtitle(tr!(
-                        "update-skipped-hint", "version" => skipped.as_str()
-                    ))
-                    .icon(lucide::eye_off())
-                    .trailing(Trailing::Element(
-                        Button::new(tr!("update-unskip"))
-                            .ghost()
-                            .small()
-                            .on_press(move |_| {
-                                updates.unskip();
-                                Toasts::get().show(
-                                    Toast::new(tr!("update-unskipped-toast")).tone(ToastTone::Info),
-                                );
-                            })
-                            .into_element(),
-                    )),
-            );
-        }
-        Section::new(tr!("update-section")).child(group)
+                )
+                .maybe_child(snapshot.record.skipped.map(|skipped| {
+                    ListRow::new(tr!("update-skipped"))
+                        .subtitle(tr!("update-skipped-hint", "version" => skipped.as_str()))
+                        .explained()
+                        .trailing(Trailing::Element(
+                            Button::new(tr!("update-unskip"))
+                                .in_row()
+                                .on_press(move |_| {
+                                    updates.unskip();
+                                    Toasts::get().show(
+                                        Toast::new(tr!("update-unskipped-toast"))
+                                            .tone(ToastTone::Info),
+                                    );
+                                })
+                                .into_element(),
+                        ))
+                })),
+        )
     }
 }
 

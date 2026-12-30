@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 use freya_testing::prelude::*;
+use notin_i18n::tr;
 use notin_sync::{DeviceId, Member, Role, ShareId, ShareMode};
 
 use super::{out, render, sandbox, shell};
@@ -172,13 +173,70 @@ fn settings_row_renames_in_place() {
             runner.click_cursor(row);
             settle(&mut runner);
         }
-        let pencil = center_of(&runner, "Renombrar")
-            .or_else(|| center_of(&runner, "Rename"))
-            .expect("this device's name has a pencil");
+        let pencil = center_of(&runner, "Cambiar")
+            .or_else(|| center_of(&runner, "Change"))
+            .expect("the name has its button");
         runner.click_cursor(pencil);
         settle(&mut runner);
         runner.render_to_file(out(name));
     }
+}
+
+/// Looking for a setting opens the page it is on, with it in sight.
+#[test]
+fn settings_search_opens_the_setting() {
+    let title = tr!("settings-library-recents-clear");
+    for (name, size) in [("desktop", (1280.0, 700.0)), ("phone", (390.0, 700.0))] {
+        sandbox();
+        let app = shell(settings_list, size, notin_ui_kit::Gutters::default());
+        let (mut runner, ()) = TestingRunner::new(app, size.into(), |_| (), 1.0);
+        settle(&mut runner);
+        settle(&mut runner);
+        let field = runner
+            .find(|node, element| {
+                (element.accessibility().builder.role() == AccessibilityRole::TextInput
+                    && node.is_visible())
+                .then(|| node.layout().area.center())
+            })
+            .expect("the search");
+        runner.click_cursor((f64::from(field.x), f64::from(field.y)));
+        settle(&mut runner);
+        runner.write_text(&title);
+        settle(&mut runner);
+        runner.render_to_file(out(&format!("settings-search-{name}")));
+        // The field says it too; the result is under it.
+        let found = runner
+            .find_many(|node, element| {
+                let a11y = element.accessibility();
+                (a11y.builder.label()? == title).then(|| node.layout().area.center())
+            })
+            .into_iter()
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .expect("found");
+        runner.click_cursor((f64::from(found.x), f64::from(found.y)));
+        settle(&mut runner);
+        settle(&mut runner);
+        runner.render_to_file(out(&format!("settings-found-{name}")));
+        // On its page it comes with what it is about, and on the screen.
+        let action = center_of(&runner, &tr!("settings-library-trash-open"));
+        assert!(action.is_some(), "{name}: the page of the library");
+        let rows = runner.find_many(|node, element| {
+            let a11y = element.accessibility();
+            (a11y.builder.label()? == title).then(|| node.layout().area)
+        });
+        let row = rows.last().expect("its row");
+        assert!(
+            row.min_y() > 0.0 && row.max_y() <= size.1,
+            "{name}: {row:?}"
+        );
+    }
+}
+
+fn settings_list() -> Element {
+    use_hook(|| {
+        spawn(async { crate::screens::settings::open() });
+    });
+    crate::screens::home::Home.into_element()
 }
 
 fn pairing() -> Element {

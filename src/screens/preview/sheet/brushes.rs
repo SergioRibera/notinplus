@@ -122,7 +122,6 @@ fn new_documents_start_with_the_brushes_of_settings() {
         if size.0 < 600.0 {
             press(&mut runner, &tr!("settings-section-pen"));
         }
-        // Down to the section, then to the options that open under it.
         for _ in 0..3 {
             runner.scroll(
                 (f64::from(size.0) / 2.0, f64::from(size.1) / 2.0),
@@ -130,6 +129,7 @@ fn new_documents_start_with_the_brushes_of_settings() {
             );
             settle(&mut runner);
         }
+        press(&mut runner, &tr!("settings-brushes"));
         runner.render_to_file(out(&format!("settings-brushes-{name}")));
         press(&mut runner, &tr!("ink-tool-marker"));
         settle(&mut runner);

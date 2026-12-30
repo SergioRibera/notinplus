@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use freya::prelude::*;
 use notin_i18n::tr;
 use notin_ui_kit::theme::palette;
-use notin_ui_kit::{Button, Group, Icon, ListRow, Section, Text, TextRole, Trailing, tokens};
+use notin_ui_kit::{Button, Group, Icon, ListRow, Text, TextRole, Trailing, tokens};
 
 use crate::brush::{BrushKind, ShapeMode};
 use crate::brushes::{BrushSet, defaults, set_defaults};
@@ -21,6 +21,11 @@ const TOOLS: [BrushKind; 6] = [
     BrushKind::Shape(ShapeMode::Line),
     BrushKind::Eraser,
 ];
+
+/// What the tools are called.
+pub(super) fn names() -> [String; 6] {
+    TOOLS.map(name)
+}
 
 /// Widest the options of a tool get.
 const OPTIONS_WIDTH: f32 = 420.0;
@@ -130,7 +135,7 @@ impl Component for NewDocumentBrushes {
         let changed = *changes.read();
         let opened = *open.read();
         let set = tuning.set();
-        let mut group = Group::default();
+        let mut group = Group::default().divided();
         for kind in TOOLS {
             let shown = match kind {
                 BrushKind::Shape(_) => BrushKind::Shape(set.figure.unwrap_or_default()),
@@ -193,14 +198,41 @@ impl Component for NewDocumentBrushes {
             );
         }
         let factory = TOOLS.iter().all(|kind| set.is_factory(*kind));
-        Section::new(tr!("settings-brushes"))
-            .child(Text::new(tr!("settings-brushes-hint")).role(TextRole::Hint))
+        rect()
+            .width(Size::fill())
+            .spacing(16.0)
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .spacing(6.0)
+                    .child(Text::new(tr!("settings-brushes-hint")).role(TextRole::Hint))
+                    .child(
+                        rect()
+                            .horizontal()
+                            .cross_align(Alignment::Center)
+                            .spacing(6.0)
+                            .child(
+                                Icon::new(freya::icons::lucide::monitor_smartphone())
+                                    .size(12.0)
+                                    .color(palette().t3),
+                            )
+                            .child(Text::new(tr!("settings-stays-here")).role(TextRole::Meta)),
+                    ),
+            )
             .child(group)
             .child(
-                Button::new(tr!("settings-brushes-reset-all"))
-                    .small()
-                    .enabled(!factory)
-                    .on_press(move |_| tuning.put_back(&TOOLS)),
+                Group::default().child(
+                    ListRow::new(tr!("settings-brushes-reset-all"))
+                        .subtitle(tr!("settings-brushes-reset-all-hint"))
+                        .explained()
+                        .trailing(Trailing::Element(
+                            Button::new(tr!("settings-brushes-reset-all-action"))
+                                .in_row()
+                                .enabled(!factory)
+                                .on_press(move |_| tuning.put_back(&TOOLS))
+                                .into_element(),
+                        )),
+                ),
             )
     }
 }

@@ -1,6 +1,5 @@
 ## Settings › About › Remote diagnostics (src/diagnostics/ui.rs).
 
-settings-diagnostics = Diagnostics
 settings-diagnostics-remote = Remote diagnostics
 settings-diagnostics-remote-hint = Lets the sismo profiler on a computer in this network see how NotIn Plus performs and what it logs. Your notes are not sent.
 settings-diagnostics-code = Pairing code

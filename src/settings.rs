@@ -74,6 +74,16 @@ pub enum TextSizePref {
 
 impl TextSizePref {
     pub const ALL: [Self; 4] = [Self::Small, Self::Default, Self::Large, Self::Larger];
+
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::Small => tr!("settings-appearance-text-small"),
+            Self::Default => tr!("settings-appearance-text-normal"),
+            Self::Large => tr!("settings-appearance-text-large"),
+            Self::Larger => tr!("settings-appearance-text-larger"),
+        }
+    }
 }
 
 impl From<TextSizePref> for TextSize {

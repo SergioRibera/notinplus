@@ -2,14 +2,9 @@
 ## (src/screens/settings/devices.rs).
 
 settings-devices-this-device = Este dispositivo
-settings-devices-this-device-hint = Este dispositivo · así te ven los demás
 settings-devices-linked = Vinculados
 settings-devices-linked-empty = Todavía no has vinculado otro dispositivo. Tus documentos se sincronizan entre los dispositivos vinculados.
-# $since: el día en que se vinculó, ya con formato.
-# $path: misma red, directo o por servidor.
-settings-devices-linked-online = Conectado · { $path } · vinculado el { $since }
-settings-devices-linked-offline = Sin conexión · vinculado el { $since }
-settings-devices-confirm = ¿Seguro? Toca de nuevo
+settings-devices-linked-offline = Sin conexión. Vinculado: { $since }.
 settings-devices-remove = Quitar
 settings-devices-link-another = Vincular otro dispositivo
 settings-devices-scan-or-paste = Escanear o pegar enlace
@@ -17,12 +12,11 @@ settings-devices-sync = Sincronización
 settings-devices-server = Servidor
 settings-devices-server-placeholder = relay.ejemplo.com:7400/clave
 # $address: host y puerto del servidor de retransmisión.
-settings-devices-server-online = { $address } · conectado
-settings-devices-server-offline = { $address } · sin conexión
-settings-devices-server-unresolved = { $address } · no se encontró ese nombre
-settings-devices-server-no-answer = { $address } · no responde
-settings-devices-server-none = Ninguno · solo en la misma red
-settings-devices-change = Cambiar
+settings-devices-server-online = { $address }, conectado
+settings-devices-server-offline = { $address }, sin conexión
+settings-devices-server-unresolved = { $address }: no se encontró ese nombre
+settings-devices-server-no-answer = { $address }: no responde
+settings-devices-server-none = Ninguno, solo en la misma red. Con un servidor también se sincronizan desde redes distintas.
 
 settings-devices-pairing-title = Vincular dispositivo
 settings-devices-pairing-show-code = Mostrar mi código
@@ -63,3 +57,9 @@ settings-devices-paste-label = O pega el enlace
 settings-devices-link-unknown = Ese enlace no es de NotIn Plus o ya venció.
 settings-devices-link-unknown-hint = Pide uno nuevo: las invitaciones y los códigos duran unos minutos.
 settings-devices-link-already-in = Ya estás en esta sesión
+settings-devices-you = Cómo te ven
+settings-devices-seen-as = En una sesión apareces como «{ $name }, { $device }».
+settings-devices-seen-as-device = En una sesión apareces como «{ $device }».
+settings-devices-linked-lan = Conectado en la misma red. Vinculado: { $since }.
+settings-devices-linked-direct = Conectado directo desde otra red. Vinculado: { $since }.
+settings-devices-linked-relay = Conectado por el servidor. Vinculado: { $since }.

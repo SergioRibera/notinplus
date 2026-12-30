@@ -30,7 +30,7 @@ app-actions-cannot-go-back = It could not go back
 
 settings-apps-access = Access
 settings-apps-enabled = Let other apps use the library
-settings-apps-enabled-hint = Launchers, scripts and assistants such as Claude can look for documents, read them and change them. They ask you for each document, folder or for everything.
+settings-apps-enabled-hint = Launchers, scripts and assistants such as Claude can look for documents, read them and change them. They ask you first.
 settings-apps-command-line = Let the command line use everything
 # $command: how it is run.
 settings-apps-command-line-hint = Without a question. Any program that you run can use it with “{ $command }”.
@@ -44,3 +44,5 @@ settings-apps-edited-empty = No other app changed a note or a collection.
 settings-apps-edited-meta = { $client }, { $when }
 settings-apps-keep = Keep it
 settings-apps-save-failed = The change could not be saved
+settings-apps-permissions = Permissions
+settings-apps-forget-action = Forget
