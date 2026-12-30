@@ -156,8 +156,9 @@ pub fn use_library_root() {
     use_hook(move || {
         spawn_in_window(traced!("task::state::library_view", async move {
             let handle = view.open().await;
-            view.refresh(&handle).await;
+            // Before the first read: sync may already be changing it.
             let changes = library::changes();
+            view.refresh(&handle).await;
             while changes.recv_async().await.is_ok() {
                 while changes.try_recv().is_ok() {}
                 sismo::instant!("state::library_changed");
@@ -257,4 +258,84 @@ where
             Toasts::get().show(Toast::new(text).tone(ToastTone::Error));
         }
     }));
+}
+
+#[cfg(all(test, not(feature = "hotreload")))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use freya::prelude::*;
+    use freya_testing::prelude::*;
+
+    use super::{LibraryView, use_library_root};
+    use crate::library::graveyard::Graveyard;
+    use crate::library::sync::SyncRecord;
+    use crate::library::{Folder, FolderId, ROOT_FOLDER, scratch};
+
+    #[derive(PartialEq)]
+    struct Names;
+
+    impl Component for Names {
+        fn render(&self) -> impl IntoElement {
+            let names = LibraryView::get().data().map_or_else(String::new, |data| {
+                data.live_folders()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            });
+            label().text(names)
+        }
+    }
+
+    fn app() -> impl IntoElement {
+        use_library_root();
+        rect().expanded().child(Names)
+    }
+
+    #[test]
+    fn what_another_device_sends_shows_without_reopening() {
+        let handle = scratch::enter();
+        let (mut runner, ()) = TestingRunner::new(app, (300.0, 200.0).into(), |_| (), 1.0);
+        runner.poll_n(Duration::from_millis(10), 5);
+        let name = "Llegada de otro dispositivo";
+        std::thread::spawn(move || {
+            let mut lib = pollster::block_on(handle.lock());
+            let folder = Folder {
+                id: FolderId([77; 16]),
+                parent: ROOT_FOLDER,
+                name: name.to_owned(),
+                color: None,
+                icon: None,
+                created_at: 9,
+                updated_at: 9,
+                trashed: None,
+            };
+            let record = SyncRecord::Folder(folder);
+            let head = notin_sync::BlobHead {
+                kind: notin_sync::BlobKind::Folder,
+                id: [77; 16],
+                updated_at: 9,
+                gone: false,
+            };
+            assert!(
+                pollster::block_on(lib.apply_sync_record(head, record, &mut Graveyard::default()))
+                    .expect("applied")
+            );
+        })
+        .join()
+        .expect("sync thread");
+        let since = Instant::now();
+        loop {
+            runner.poll_n(Duration::from_millis(5), 2);
+            let shown = runner.find(|_, element| {
+                Label::try_downcast(element)
+                    .filter(|l| l.text.contains(name))
+                    .map(|_| ())
+            });
+            if shown.is_some() {
+                break;
+            }
+            assert!(since.elapsed() < Duration::from_secs(5), "never shown");
+        }
+    }
 }
