@@ -37,6 +37,7 @@ pub fn open(item: ItemId, then: impl FnOnce(SourceRef) + 'static) {
     let then: OnChosen = Rc::new(RefCell::new(Some(Box::new(then))));
     Sheet::titled(tr!("ink-choose-title"))
         .subtitle(name)
+        .whole()
         .width(860.0)
         .child(Stage {
             board: Arc::clone(&board),

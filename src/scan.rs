@@ -92,6 +92,7 @@ type Outcome = Result<Option<String>, ScanError>;
 pub fn scan_qr(prompt: &str) -> impl Future<Output = Outcome> + use<> {
     let (tx, rx) = flume::bounded(1);
     Sheet::titled(tr!("scan-title"))
+        .whole()
         .child(Scanner {
             prompt: prompt.to_owned(),
             reply: Reply(Rc::new(RefCell::new(Some(tx)))),

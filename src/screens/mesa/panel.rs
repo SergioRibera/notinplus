@@ -85,6 +85,7 @@ impl Component for Panel {
 pub(super) fn open_sheet(data: Arc<LibraryData>, focus: Option<&Focus>, start: PanelTab) {
     let tab = State::create_in_scope(start, ScopeId::ROOT);
     Sheet::titled(tr!("mesa-panel-sheet-title"))
+        .whole()
         .child(PanelBody {
             data,
             item: focus.and_then(Focus::item),

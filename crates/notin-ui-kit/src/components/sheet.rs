@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use freya::prelude::*;
+use notin_i18n::tr;
 
 use super::dialog_header::{DialogHeader, HeaderAction, HeaderTitle};
 use super::divider::Divider;
@@ -16,11 +17,11 @@ use super::icon::Icon;
 use super::lazy::Lazy;
 use super::list_row::strut;
 use super::scroll_content::ScrollContent;
-use super::sheet_drag::{SheetContent, SheetDrag};
+use super::sheet_drag::{SheetContent, SheetDrag, Stops};
 use crate::modal::{Modal, ModalController};
 use crate::theme::palette;
 use crate::tokens::{radius, size, text};
-use crate::viewport::{Held, Side, held_at, rooms, safe_frame};
+use crate::viewport::{Held, Side, covered_bottom, held_at, rooms, safe_frame};
 use crate::width::{WidthClass, width_class};
 
 /// A dialog body: header, scrollable content and a footer that stays
@@ -39,6 +40,7 @@ pub struct Sheet {
     footer: Option<Element>,
     dismissable: bool,
     lazy: bool,
+    whole: bool,
 }
 
 impl std::fmt::Debug for Sheet {
@@ -70,6 +72,7 @@ impl Default for Sheet {
             footer: None,
             dismissable: true,
             lazy: false,
+            whole: false,
         }
     }
 }
@@ -136,6 +139,15 @@ impl Sheet {
     #[must_use]
     pub const fn sticky(mut self) -> Self {
         self.dismissable = false;
+        self
+    }
+
+    /// Open with all of it in sight on phones, as far as it fits, instead of
+    /// part of the way: for content a finger works on, like a canvas or a
+    /// camera, which is of no use cut.
+    #[must_use]
+    pub const fn whole(mut self) -> Self {
+        self.whole = true;
         self
     }
 
@@ -246,9 +258,7 @@ impl Component for SheetCard {
         let mut body_height = use_state(|| 0.0_f32);
         let mut content_height = use_state(|| 0.0_f32);
         let scroll = use_scroll_controller(ScrollConfig::default);
-        // A sheet on a phone drags down to close, unless it must end with
-        // a button.
-        let drag = SheetDrag::use_new(self.compact && sheet.dismissable, card_height, scroll);
+        let drag = SheetDrag::use_new(self.compact, sheet.dismissable, scroll);
         // The whole card fits in the visible window: a sheet leaves a strip
         // of backdrop above it, a dialog a margin all round. Only the body
         // scrolls, so it gets what the header, subtitle and footer leave.
@@ -257,16 +267,38 @@ impl Component for SheetCard {
             (card, body) if card > 0.0 => card - body,
             _ => 220.0,
         };
-        let max_body = (room - around).max(120.0);
+        let content = *content_height.read();
+        let room = room.max(around + 120.0);
+        let below = if self.compact { covered_bottom() } else { 0.0 };
+        let (tall, sunk) = if self.compact && content > 0.0 {
+            let stops = if sheet.whole {
+                Stops::whole(around + content, room)
+            } else {
+                Stops::new(around + content, room)
+            };
+            drag.place(stops, room, below)
+        } else {
+            (room, 0.0)
+        };
+        let max_body = tall - around;
         let pad = if self.compact { 20.0 } else { 24.0 };
-        let card = drag
-            .sheet(rect())
+        let sides = if self.compact {
+            // It goes on under the system bar.
+            BorderWidth {
+                bottom: 0.0,
+                ..BorderWidth::from(1.0)
+            }
+        } else {
+            BorderWidth::from(1.0)
+        };
+        let handle = drag.clone();
+        let card = rect()
             .width(Size::fill())
             .background(p.s2)
             .border(
                 Border::new()
                     .fill(p.line_strong)
-                    .width(1.0)
+                    .width(sides)
                     .alignment(BorderAlignment::Inner),
             )
             .corner_radius(if self.compact {
@@ -275,15 +307,25 @@ impl Component for SheetCard {
                 CornerRadius::new_all(radius::SHEET)
             })
             .shadow(Shadow::new().y(16.0).blur(48.0).color(p.shadow))
-            .padding((if self.compact { 8.0 } else { pad }, pad, pad, pad))
+            .padding((if self.compact { 0.0 } else { pad }, pad, pad, pad))
             .spacing(16.0)
             .a11y_role(AccessibilityRole::Dialog)
             .on_sized(move |e: Event<SizedEventData>| card_height.set_if_modified(e.area.height()))
             .maybe_child(self.compact.then(|| {
                 rect()
                     .width(Size::fill())
-                    .height(Size::px(12.0))
+                    .height(Size::px(20.0))
+                    .padding((7.0, 0.0, 0.0, 0.0))
                     .center()
+                    .map(handle.expanded(), |r, expanded| {
+                        r.a11y_role(AccessibilityRole::Button)
+                            .a11y_alt(if expanded {
+                                tr!("kit-sheet-shrink")
+                            } else {
+                                tr!("kit-sheet-expand")
+                            })
+                            .on_press(move |_| handle.toggle())
+                    })
                     .child(
                         rect()
                             .width(Size::px(36.0))
@@ -308,8 +350,10 @@ impl Component for SheetCard {
                     })
                     .child(
                         ScrollView::new_controlled(scroll)
+                            // On a phone the sheet scrolls it.
+                            .drag_scrolling(!self.compact)
                             .width(Size::fill())
-                            .height(scroll_height(*content_height.read(), max_body))
+                            .height(scroll_height(content, max_body))
                             .max_height(Size::px(max_body))
                             .child(ScrollContent::new(SheetContent {
                                 drag: drag.clone(),
@@ -339,10 +383,22 @@ impl Component for SheetCard {
             }));
         // An offset moves what is inside a rect, not the rect: the card
         // moves inside one that stays.
-        rect()
+        drag.sheet(rect())
             .width(Size::fill())
-            .offset_y(drag.offset())
+            .offset_y(sunk)
             .child(card)
+            .maybe_child((below > 0.0).then(|| {
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(below))
+                    .background(p.s2)
+                    .border(
+                        Border::new()
+                            .fill(p.line_strong)
+                            .width(BorderWidth { top: 0.0, ..sides })
+                            .alignment(BorderAlignment::Inner),
+                    )
+            }))
     }
 }
 

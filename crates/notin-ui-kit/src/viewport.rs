@@ -186,6 +186,15 @@ pub fn safe_frame() -> Area {
         .inside(window)
 }
 
+/// How much of the window's bottom the system bar or the keyboard covers.
+/// Subscribes the caller to it.
+pub(crate) fn covered_bottom() -> f32 {
+    try_consume_context::<ModalChrome>()
+        .unwrap_or_default()
+        .gutters()
+        .bottom
+}
+
 /// Between a popup and its trigger.
 const GAP: f32 = 8.0;
 

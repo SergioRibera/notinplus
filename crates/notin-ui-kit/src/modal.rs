@@ -681,7 +681,7 @@ impl Component for ModalOverlay {
         let card_layer = match placement {
             ModalPlacement::Manual => body_node.into_element(),
             ModalPlacement::Center | ModalPlacement::BottomSheet => {
-                card_container(placement, frame, gutters)
+                card_container(placement, frame)
                     .layer(Layer::OverlayLevel(level + 1))
                     .child(body_node)
                     .into_element()
@@ -732,11 +732,11 @@ impl Component for ModalOverlay {
 /// Placement-aware wrapper that positions the card without covering
 /// the full backdrop area — the wrapper hugs the card so empty-space
 /// clicks pass through to the backdrop sibling underneath. `frame` is
-/// the window without its covered edges (`gutters`): centred cards sit in
-/// its middle and sheets rest on its bottom, above the keyboard, so inputs
-/// stay visible while typing.
+/// the window without its covered edges: centred cards sit in its middle.
+/// Sheets rest on the bottom of the window and keep their own content above
+/// the system bar and the keyboard.
 #[cfg_attr(feature = "sismo", sismo::function("kit::modal_card_container"))]
-fn card_container(placement: ModalPlacement, frame: Area, gutters: Gutters) -> Rect {
+fn card_container(placement: ModalPlacement, frame: Area) -> Rect {
     match placement {
         ModalPlacement::Center => rect()
             .position(
@@ -751,11 +751,7 @@ fn card_container(placement: ModalPlacement, frame: Area, gutters: Gutters) -> R
         // the sheet area is a click "on the card". Above the sheet is
         // still empty backdrop and dismisses when configured.
         ModalPlacement::BottomSheet => rect()
-            .position(
-                Position::new_absolute()
-                    .bottom(gutters.bottom)
-                    .left(frame.min_x()),
-            )
+            .position(Position::new_absolute().bottom(0.0).left(frame.min_x()))
             .width(Size::px(frame.width()))
             .cross_align(Alignment::Center),
         // Manual: body owns positioning, wrapper unused (handled by

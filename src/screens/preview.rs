@@ -784,20 +784,20 @@ fn open_modals(runner: &TestingRunner) -> usize {
 #[test]
 fn sheet_closes_when_dragged_down_by_its_handle() {
     let mut runner = phone_sheet();
-    finger_drag(&mut runner, (195.0, 40.0), 520.0, 10, Duration::ZERO);
+    finger_drag(&mut runner, (195.0, 362.0), 440.0, 10, Duration::ZERO);
     assert_eq!(open_modals(&runner), 0);
 }
 
 #[test]
 fn sheet_glides_back_after_a_short_slow_drag() {
     let mut runner = phone_sheet();
-    runner.press_touch((195.0, 40.0));
+    runner.press_touch((195.0, 362.0));
     runner.sync_and_update();
-    runner.move_touch((195.0, 120.0));
+    runner.move_touch((195.0, 442.0));
     runner.poll_n(Duration::from_millis(16), 2);
     runner.render_to_file(out("sheet-drag-held"));
     std::thread::sleep(Duration::from_millis(150));
-    runner.release_touch((195.0, 120.0));
+    runner.release_touch((195.0, 442.0));
     runner.poll_n(Duration::from_millis(30), 20);
     runner.sync_and_update();
     runner.render_to_file(out("sheet-drag-back"));
@@ -808,7 +808,7 @@ fn sheet_glides_back_after_a_short_slow_drag() {
 fn sheet_follows_a_finger_on_its_content_only_from_the_top() {
     // Scrolled down, a finger going down scrolls the content back.
     let mut runner = phone_sheet();
-    finger_drag(&mut runner, (150.0, 700.0), -300.0, 10, Duration::ZERO);
+    finger_drag(&mut runner, (150.0, 700.0), -500.0, 10, Duration::ZERO);
     finger_drag(
         &mut runner,
         (150.0, 300.0),
@@ -823,7 +823,7 @@ fn sheet_follows_a_finger_on_its_content_only_from_the_top() {
     );
     // At the top, the same finger takes the sheet down.
     let mut runner = phone_sheet();
-    finger_drag(&mut runner, (150.0, 300.0), 480.0, 10, Duration::ZERO);
+    finger_drag(&mut runner, (150.0, 500.0), 320.0, 10, Duration::ZERO);
     assert_eq!(open_modals(&runner), 0);
 }
 

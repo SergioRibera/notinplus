@@ -29,6 +29,8 @@ kit-stepper-increase = Más
 
 kit-sheet-back = Atrás
 kit-sheet-close = Cerrar
+kit-sheet-expand = Agrandar la hoja
+kit-sheet-shrink = Achicar la hoja
 
 kit-color-hex = Hex
 kit-color-recent = Recientes
