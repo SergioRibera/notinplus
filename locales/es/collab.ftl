@@ -114,8 +114,8 @@ collab-sessions-folders = Carpetas compartidas · { $count }
 collab-sessions-waiting = Esperando · { $count }
 collab-sessions-recent = Recientes
 collab-sessions-empty-title = No estás en ninguna sesión
-collab-sessions-empty-body = Compartí un documento, una mesa o una carpeta, o abrí la invitación que te mandaron.
-collab-you-organize = Organizás vos
+collab-sessions-empty-body = Comparte un documento, una mesa o una carpeta, o abre la invitación que te mandaron.
+collab-you-organize = Organizas tú
 # $name: quien organiza.
 collab-organized-by = Te invitó { $name }
 # $count: personas conectadas ahora.
@@ -160,9 +160,9 @@ collab-invitation-lan-only = Sin servidor, este enlace solo funciona en la misma
 collab-entry-role = Entran como
 collab-entry-role-hint = El rol de quien abre el enlace. Después se cambia por persona.
 # $role: el rol.
-collab-invite-as = Entrás como: { $role }
+collab-invite-as = Entras como: { $role }
 collab-approve-entry = Aprobar a quien entra
-collab-approve-entry-hint = Te avisa «quiere entrar» y elegís su rol. Las sesiones de una vez entran solas; las permanentes y las carpetas preguntan.
+collab-approve-entry-hint = Te avisa «quiere entrar» y eliges su rol. Las sesiones de una vez entran solas; las permanentes y las carpetas preguntan.
 collab-who-adds-docs = Pueden agregar documentos
 collab-who-adds-docs-hint = Quiénes suman o quitan documentos de la sesión.
 collab-adds-organizers = Solo organiza
@@ -183,7 +183,7 @@ collab-refuse = No
 # $count: documentos.
 collab-session-docs = Documentos · { $count }
 collab-doc-add = Agregar documentos
-collab-doc-add-hint = Elegí de tu biblioteca; los demás los reciben al instante.
+collab-doc-add-hint = Elige de tu biblioteca; los demás los reciben al instante.
 collab-doc-remove = Quitar
 collab-doc-on-its-way = Llegando…
 # $kind: tipo; $titles: otras sesiones.
@@ -195,7 +195,7 @@ collab-leave-keep-copy = Quedarme con mi copia y salir
 collab-leave-confirm = ¿Seguro? · Salir
 # $owner: quien organiza.
 collab-paused-notice = { $owner } no está
-collab-paused-notice-hint = Lo que ves queda igual hasta que vuelva. Podés esperar con el documento abierto, guardarte una copia o salir.
+collab-paused-notice-hint = Lo que ves queda igual hasta que vuelva. Puedes esperar con el documento abierto, guardarte una copia o salir.
 # $owner: quien organiza.
 collab-status-paused = { $owner } cerró la app sin terminar la sesión.
 collab-status-nobody = Nadie más está conectado ahora.
@@ -203,7 +203,7 @@ collab-status-nobody = Nadie más está conectado ahora.
 collab-status-one = { $name } está ahora.
 # $names: quiénes.
 collab-status-many = { $names } están ahora.
-collab-status-owner-pause-hint = Si cerrás la app, la sesión queda en pausa y sigue cuando volvés.
+collab-status-owner-pause-hint = Si cierras la app, la sesión queda en pausa y sigue cuando vuelves.
 collab-share-scope-folder = Esta carpeta
 # $name: la carpeta; $count: documentos.
 collab-share-folder-count = { $name } · { $count ->

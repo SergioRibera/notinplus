@@ -1,7 +1,7 @@
 ## Ajustes › Sesiones: nombre, valores por defecto de una invitación y
 ## compartidos permanentes (src/screens/settings/sessions.rs).
 
-settings-sessions-you = Vos
+settings-sessions-you = Tú
 settings-sessions-name = Tu nombre
 # $device: el nombre de este dispositivo.
 settings-sessions-name-hint = Así te ven en una sesión. Con el dispositivo: «{ $device }».

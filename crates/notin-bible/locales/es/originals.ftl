@@ -30,7 +30,7 @@ originals-testament-nt = Nuevo Testamento
 originals-see-all = Ver las { $count }
 originals-occurrences-title = Apariciones de { $lemma }
 originals-occurrences-back = Volver a la lista
-originals-occurrences-here = acá
+originals-occurrences-here = aquí
 # Va después del nombre de la traducción, en negrita: «Reina Valera 1960 la traduce también:».
 originals-renders = la traduce también:
 originals-times = { $count ->
