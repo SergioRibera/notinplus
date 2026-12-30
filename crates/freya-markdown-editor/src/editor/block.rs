@@ -27,6 +27,10 @@ use crate::popup::MenuItem;
 use crate::theme::EditorTheme;
 
 const GUTTER: f32 = 24.0;
+/// Room for the marker of a list item with check boxes for a finger.
+const TOUCH_GUTTER: f32 = 34.0;
+/// Side of the area that takes the press of a check box there.
+const TOUCH_TARGET: f32 = 44.0;
 
 /// Heading entry shown by a table of contents block.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,7 +97,7 @@ impl Frame {
     #[cfg_attr(feature = "sismo", sismo::function("markdown::frame_render"))]
     fn render(self, theme: &EditorTheme) -> Element {
         let gutter_width = if self.gutter.is_some() {
-            theme.px(GUTTER)
+            theme.px(if theme.touch { TOUCH_GUTTER } else { GUTTER })
         } else {
             0.
         };
@@ -247,23 +251,6 @@ impl BlockView {
             editable: self.editable(),
             auto_open: false,
             menu: ChipMenu::Items(vec![self.callout_items(Some(kind)), vec![plain]]),
-        }
-        .into_element()
-    }
-
-    /// Header of a plain quote while editing, turning it into a callout. In
-    /// the flow like a callout's, since the text would take the presses of
-    /// anything floating over its line on touch screens.
-    fn quote_chip(&self) -> Element {
-        let theme = &self.shared.theme;
-        HeaderChip {
-            icon: lucide::quote(),
-            text: theme.labels.get(Label::Quote).to_owned(),
-            color: theme.colors.muted,
-            theme: theme.clone(),
-            editable: true,
-            auto_open: false,
-            menu: ChipMenu::Items(vec![self.callout_items(None)]),
         }
         .into_element()
     }
@@ -657,11 +644,12 @@ impl BlockView {
             ListKind::Task { checked } => {
                 let controller = self.shared.controller;
                 let id = self.block.id;
-                rect()
-                    .width(Size::px(theme.px(16.)))
-                    .height(Size::px(theme.px(16.)))
-                    .margin((theme.px(2.), 0., 0., 0.))
-                    .corner_radius(theme.px(4.))
+                let side = theme.px(if theme.touch { 22. } else { 16. });
+                let mark = rect()
+                    .width(Size::px(side))
+                    .height(Size::px(side))
+                    .margin((theme.px(if theme.touch { 0. } else { 2. }), 0., 0., 0.))
+                    .corner_radius(theme.px(if theme.touch { 6. } else { 4. }))
                     .center()
                     .border(
                         Border::new()
@@ -674,20 +662,38 @@ impl BlockView {
                     } else {
                         Color::TRANSPARENT
                     })
-                    .cursor(CursorIcon::Pointer)
-                    // Kept from the editor root, which would otherwise take
-                    // the press as a tap on empty space and focus the end.
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        controller.toggle_task(id);
-                    })
                     .maybe_child(checked.then(|| {
                         label()
-                            .font_size(theme.px(11.))
+                            .font_size(theme.px(if theme.touch { 14. } else { 11. }))
                             .color(colors.surface)
                             .font_weight(FontWeight::BOLD)
                             .text("✓")
-                    }))
+                    }));
+                // Kept from the editor root, which would otherwise take
+                // the press as a tap on empty space and focus the end.
+                let press = move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    controller.toggle_task(id);
+                };
+                if !theme.touch {
+                    return mark
+                        .cursor(CursorIcon::Pointer)
+                        .on_press(press)
+                        .into_element();
+                }
+                let around = (theme.px(TOUCH_TARGET) - side) / 2.;
+                rect()
+                    .width(Size::px(side))
+                    .child(mark)
+                    .child(
+                        rect()
+                            .position(Position::new_absolute().left(-around).top(-around))
+                            .layer(Layer::Relative(2))
+                            .width(Size::px(theme.px(TOUCH_TARGET)))
+                            .height(Size::px(theme.px(TOUCH_TARGET)))
+                            .cursor(CursorIcon::Pointer)
+                            .on_press(press),
+                    )
                     .into_element()
             }
         }
@@ -742,12 +748,6 @@ impl BlockView {
             BlockKind::Quote(content) => Frame {
                 padding: (theme.px(2.), theme.px(12.), theme.px(2.), theme.px(12.)),
                 bar: Some(colors.quote_bar),
-                header: self.editable().then(|| {
-                    rect()
-                        .margin((0., 0., theme.px(2.), theme.px(-6.)))
-                        .child(self.quote_chip())
-                        .into_element()
-                }),
                 ..Frame::new(rich(
                     content,
                     TextLook {
@@ -800,7 +800,7 @@ impl BlockView {
             } => {
                 let checked = matches!(kind, ListKind::Task { checked: true });
                 Frame {
-                    indent: f32::from(*depth) * theme.px(GUTTER),
+                    indent: theme.list_indent(*depth, GUTTER),
                     gutter: Some(self.marker(*kind, *depth)),
                     ..Frame::new(self.block_text(
                         content,
@@ -1157,7 +1157,7 @@ impl Component for BlockView {
             })
             .padding((theme.block_spacing / 2., 0.))
             .child(body);
-        if !self.shared.reorderable || self.shared.read_only {
+        if !self.shared.reorderable || self.shared.read_only || theme.touch {
             return block.into_element();
         }
 
@@ -1220,13 +1220,14 @@ impl Component for BlockView {
                             .height(Size::px(16.)),
                     ),
             );
-        DropZone::new(move |dragged: BlockId| controller.move_block_onto(dragged, id))
+        let zone = DropZone::new(move |dragged: BlockId| controller.move_block_onto(dragged, id))
             .on_drag_over(move |over| drop_target.set(over))
             .width(Size::fill())
             .child(
                 rect()
                     .width(Size::fill())
                     .height(Size::px(2.))
+                    .margin((0., 0., 0., HANDLE))
                     .background(if drop_target() {
                         colors.accent
                     } else {
@@ -1249,7 +1250,14 @@ impl Component for BlockView {
                             .child(handle),
                     )
                     .child(rect().width(Size::flex(1.)).child(block)),
-            )
+            );
+        // The handles go in the margin of the page, so the text is as wide
+        // and in the same place as when it is only read. The zone reaches
+        // them: a drag straight down never leaves the margin.
+        rect()
+            .width(Size::fill())
+            .margin((0., 0., 0., -HANDLE))
+            .child(zone)
             .into_element()
     }
 }

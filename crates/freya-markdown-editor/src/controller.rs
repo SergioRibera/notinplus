@@ -76,6 +76,8 @@ pub(crate) struct EditorView {
     pub(crate) caret: Option<CaretRequest>,
     pub(crate) read_only: bool,
     pub(crate) adjusting: bool,
+    pub(crate) reading: bool,
+    pub(crate) marked: Option<(BlockId, Line)>,
 }
 
 /// Formatting at the current selection, for toolbars.
@@ -214,6 +216,33 @@ pub(crate) struct EditorState {
     /// Atom whose menu is open.
     atom_menu: Option<AtomSlot>,
     adjusting: Adjusting,
+    /// Read only until the text is touched, see
+    /// [`EditorController::set_reading`].
+    reading: bool,
+    /// Whether the row or the column of the caret is marked in its table.
+    marked: Option<Axis>,
+    /// Keyword of the suggestions `@` opens.
+    mentions: Option<Rc<str>>,
+    /// An `@` put in by a button, whose suggestions are still to open.
+    mention: Option<(TextTarget, usize)>,
+    /// Where the caret was when the text went back to being read.
+    left: Option<Selection>,
+    /// Height of the suggestions stuck under the text.
+    docked: f32,
+}
+
+/// The rows or the columns of a table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis {
+    Row,
+    Column,
+}
+
+/// A whole row or column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Line {
+    Row(usize),
+    Column(usize),
 }
 
 /// A change being tried out, see [`EditorController::adjust`].
@@ -289,6 +318,12 @@ impl EditorState {
             source: None,
             atom_menu: None,
             adjusting: Adjusting::default(),
+            reading: false,
+            marked: None,
+            mentions: None,
+            mention: None,
+            left: None,
+            docked: 0.0,
         }
     }
 
@@ -308,6 +343,17 @@ impl EditorState {
             Some((revision, text)) if *revision == self.revision => text.to_string(),
             _ => self.markdown(dialect),
         }
+    }
+
+    /// The row or column of the caret, while it is marked.
+    fn marked_line(&self) -> Option<(BlockId, Line)> {
+        let target = self.selection?.target;
+        let cell = target.cell?;
+        let line = match self.marked? {
+            Axis::Row => Line::Row(cell.row),
+            Axis::Column => Line::Column(cell.column),
+        };
+        Some((target.block, line))
     }
 
     /// Whether the last thing done here was adjusting a change that is
@@ -866,10 +912,119 @@ impl EditorController {
         if self.peek(|state| state.read_only) != read_only {
             self.update(|state| state.read_only = read_only);
         }
+        if self.peek(|state| state.reading) {
+            self.update(|state| state.reading = false);
+        }
     }
 
     pub fn toggle_read_only(&self) {
-        self.update(|state| state.read_only = !state.read_only);
+        self.set_read_only(!self.peek(|state| state.read_only));
+    }
+
+    /// Show the text to be read by someone who may also write it: links
+    /// open and check boxes answer at the first touch, and touching the
+    /// text starts writing there.
+    pub fn set_reading(&self, reading: bool) {
+        self.set_read_only(reading);
+        if reading {
+            self.update(|state| {
+                state.reading = true;
+                state.left = state.selection.take();
+                state.marked = None;
+            });
+        }
+    }
+
+    /// Whether the text is shown as [`Self::set_reading`] leaves it.
+    #[must_use]
+    pub fn is_reading(&self) -> bool {
+        self.read(|state| state.reading)
+    }
+
+    /// Leave [`Self::set_reading`] with the caret at `offset` of `target`.
+    pub(crate) fn write_at(&self, target: TextTarget, offset: usize) {
+        self.set_reading(false);
+        self.focus(target, offset);
+    }
+
+    /// Mark the row or the column of the caret in its table.
+    pub(crate) fn mark_line(&self, axis: Option<Axis>) {
+        if self.peek(|state| state.marked) != axis {
+            self.update(|state| state.marked = axis);
+        }
+    }
+
+    pub(crate) fn set_mentions(&self, keyword: Option<Rc<str>>) {
+        if self.peek(|state| state.mentions != keyword) {
+            self.update(|state| state.mentions = keyword);
+        }
+    }
+
+    pub(crate) fn mentions(&self) -> Option<Rc<str>> {
+        self.peek(|state| state.mentions.clone())
+    }
+
+    /// Whether `@` offers something, see
+    /// [`MarkdownEditor::mentions`](crate::MarkdownEditor::mentions).
+    #[must_use]
+    pub fn can_mention(&self) -> bool {
+        self.read(|state| state.mentions.is_some())
+    }
+
+    /// How much of the text the suggestions stuck to its bottom cover, see
+    /// [`MarkdownEditor::dock_suggestions`](crate::MarkdownEditor::dock_suggestions).
+    #[must_use]
+    pub fn docked_suggestions(&self) -> f32 {
+        self.read(|state| state.docked)
+    }
+
+    pub(crate) fn set_docked(&self, height: f32) {
+        if self.peek(|state| (state.docked - height).abs() > f32::EPSILON) {
+            self.update(|state| state.docked = height);
+        }
+    }
+
+    /// Put an `@` at the caret, apart from the word before it, and offer
+    /// what it can cite.
+    pub fn start_mention(&self) {
+        let before = self.peek(|state| {
+            let selection = state.rich_selection()?;
+            let start = selection.range().start;
+            let text = state.document.inline(selection.target)?.text().to_owned();
+            Some(
+                start > 0
+                    && !text
+                        .chars()
+                        .scan(0, |at, c| {
+                            *at += c.len_utf16();
+                            Some((*at, c))
+                        })
+                        .find(|(end, _)| *end >= start)
+                        .is_some_and(|(_, c)| c.is_whitespace()),
+            )
+        });
+        let Some(glued) = before else {
+            return;
+        };
+        self.insert_text(if glued { " @" } else { "@" });
+        self.update(|state| {
+            state.mention = state
+                .selection
+                .map(|selection| (selection.target, selection.head.saturating_sub(1)));
+        });
+    }
+
+    /// Where the `@` of [`Self::start_mention`] is, once, for the field
+    /// that holds it.
+    pub(crate) fn take_mention(&self, target: TextTarget) -> Option<usize> {
+        let at = self.peek(|state| {
+            state
+                .mention
+                .filter(|(holder, _)| *holder == target)
+                .map(|(_, at)| at)
+        })?;
+        self.update(|state| state.mention = None);
+        Some(at)
     }
 
     /// Make an edit that is one more step of the same change, like a
@@ -1145,6 +1300,12 @@ impl EditorController {
     /// Add an image after the caret's block, or in place of an empty one.
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_insert_image"))]
     pub fn insert_image(&self, url: &str, alt: &str) {
+        // The system's picker takes the keyboard away, which can end the
+        // writing the image was asked from.
+        if self.peek(|state| state.reading) {
+            self.set_reading(false);
+            self.update(|state| state.selection = state.left.take());
+        }
         let mut content = Inline::default();
         content.insert_atom(
             0,
@@ -1617,7 +1778,7 @@ impl EditorController {
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_toggle_task"))]
     pub fn toggle_task(&self, block: BlockId) {
         self.update(|state| {
-            if state.read_only {
+            if state.read_only && !state.reading {
                 return;
             }
             state.record(None);
@@ -2238,6 +2399,8 @@ impl EditorController {
             caret: state.caret,
             read_only: state.read_only,
             adjusting: state.is_adjusting(),
+            reading: state.reading,
+            marked: state.marked_line(),
         })
     }
 

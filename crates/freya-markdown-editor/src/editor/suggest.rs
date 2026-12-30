@@ -556,6 +556,8 @@ impl SlashMenu {
 pub(crate) enum MenuKind {
     /// The `/` menu: blocks and the integrator's suggestions.
     Slash,
+    /// The `@` menu: only what can be cited.
+    Mention,
     /// The result of the arithmetic the line ends with.
     Calc,
 }
@@ -594,10 +596,15 @@ pub(crate) fn menu_height(rows: &[MenuRow]) -> f32 {
 }
 
 impl MenuKind {
+    /// Whether it filters a list with what is typed.
+    pub(crate) const fn filters(self) -> bool {
+        matches!(self, Self::Slash | Self::Mention)
+    }
+
     /// Height the menu may grow to while it is open.
     pub(crate) fn reach(self, rows: &[MenuRow]) -> f32 {
         match self {
-            Self::Slash => MENU_MAX_HEIGHT,
+            Self::Slash | Self::Mention => MENU_MAX_HEIGHT,
             Self::Calc => menu_height(rows),
         }
     }
@@ -634,6 +641,8 @@ pub(crate) struct SuggestionMenu {
     pub(crate) rows: Rc<Vec<MenuRow>>,
     pub(crate) selected: usize,
     pub(crate) height: f32,
+    /// Width of the menu stuck to a bar under it, the first row last.
+    pub(crate) docked: Option<f32>,
     pub(crate) theme: Rc<EditorTheme>,
     pub(crate) on_pick: EventHandler<usize>,
     /// Leave the ways of a suggestion for the list.
@@ -650,15 +659,23 @@ impl Component for SuggestionMenu {
         let rows = self.rows.clone();
 
         let height = self.height;
+        let docked = self.docked;
+        let last = rows.len().saturating_sub(1);
+        let place = move |row: usize| if docked.is_some() { last - row } else { row };
+        let width = docked.unwrap_or(MENU_WIDTH);
 
         let asking = matches!(rows.first(), Some(MenuRow::Back(_)));
         if shown_selected.get() != (asking, self.selected, height) {
             shown_selected.set((asking, self.selected, height));
-            keep_visible(&mut scroll, row_of_item(&rows, self.selected), height);
+            keep_visible(
+                &mut scroll,
+                place(row_of_item(&rows, self.selected).min(last)),
+                height,
+            );
         }
 
         if rows.is_empty() {
-            return frame(&colors, 44.)
+            return frame(&colors, width, 44.)
                 .child(
                     rect().padding((10., 12.)).child(
                         label()
@@ -689,7 +706,7 @@ impl Component for SuggestionMenu {
         let row_colors = colors.clone();
         let list = VirtualScrollView::new_controlled(
             move |virtual_item, ()| {
-                let index = virtual_item.index;
+                let index = place(virtual_item.index);
                 match &rows[index] {
                     MenuRow::Header(title) => rect()
                         .key(index)
@@ -744,7 +761,7 @@ impl Component for SuggestionMenu {
         .width(Size::fill())
         .height(Size::fill());
 
-        frame(&colors, height).child(list).into_element()
+        frame(&colors, width, height).child(list).into_element()
     }
 }
 
@@ -773,9 +790,9 @@ fn keep_visible(scroll: &mut ScrollController, row: usize, height: f32) {
     }
 }
 
-fn frame(colors: &crate::EditorColors, height: f32) -> Rect {
+fn frame(colors: &crate::EditorColors, width: f32, height: f32) -> Rect {
     rect()
-        .width(Size::px(MENU_WIDTH))
+        .width(Size::px(width))
         .height(Size::px(height))
         .overflow(Overflow::Clip)
         .padding(4.)

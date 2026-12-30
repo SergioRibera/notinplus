@@ -703,17 +703,21 @@ fn tap(harness: &mut Harness, at: (f64, f64)) {
     harness.settle();
 }
 
+/// Writing in a quote puts nothing over it, or the text would move.
 #[test]
-fn a_tap_on_the_quote_converter_reaches_it() {
+fn a_quote_stays_where_it_is_with_the_caret_inside() {
     let mut harness = Harness::new("> quoted\n\nafter\n");
     let quote = harness.block(0);
+    let after = |harness: &Harness| {
+        harness.runner.find(|node, element| {
+            Paragraph::try_downcast(element)
+                .filter(|p| p.spans.iter().any(|s| s.text.contains("after")))
+                .map(|_| node.layout().area)
+        })
+    };
+    let before = after(&harness).expect("shown");
     harness.focus(quote, 2);
-    tap(&mut harness, (60., 31.));
-    tap(&mut harness, (80., 73.));
-    assert!(matches!(
-        harness.document().blocks()[0].kind,
-        BlockKind::Callout { .. }
-    ));
+    assert_eq!(after(&harness), Some(before));
 }
 
 #[test]

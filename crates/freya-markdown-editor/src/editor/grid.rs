@@ -10,6 +10,7 @@ use freya::prelude::*;
 use super::block::{BlockView, TOUCH_FIRST};
 use super::table::{AddColumnButton, ComputedHeader, TotalCell, check_mark, column_is_numeric};
 use super::text::{CellLook, TableTouch, TextBlock, TextLook, TextPlace};
+use crate::controller::Line;
 use crate::document::{
     BlockKind, CellPos, Column, ColumnAlign, Evaluated, Table, TextRole, TextTarget,
 };
@@ -41,13 +42,6 @@ const FIXED_BACK: Layer = Layer::Relative(20);
 const FIXED_COLUMN: Layer = Layer::Relative(22);
 const MARKS: Layer = Layer::Relative(40);
 const BUTTONS: Layer = Layer::Relative(44);
-
-/// A whole row or column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Line {
-    Row(usize),
-    Column(usize),
-}
 
 /// The divider a new row or column would go in: before the row or column
 /// of that number.
@@ -726,7 +720,13 @@ impl Component for TableView {
 
         // Before the first layout there is no width to share yet.
         let measured = room();
-        let strip = if editable { ADD_STRIP } else { 0. };
+        // Under a finger the bar adds columns, and the table keeps its width
+        // from reading to writing.
+        let strip = if editable && !theme.touch {
+            ADD_STRIP
+        } else {
+            0.
+        };
         let shown = if measured > 0. {
             measured - strip
         } else {
@@ -847,7 +847,13 @@ impl Component for TableView {
         if was_covered.replace(covered) && !covered {
             hover.set_if_modified(Hover::default());
         }
-        let chosen = picked();
+        let marked = self
+            .view
+            .shared
+            .marked
+            .filter(|(block, _)| *block == self.view.block.id)
+            .map(|(_, line)| line);
+        let chosen = picked().or(marked);
         let mut hovered = *hover.read();
         if covered || chosen.is_some() {
             hovered.gap = None;
@@ -859,7 +865,7 @@ impl Component for TableView {
             })
             .child(frame)
             .children(self.marks(&places, chosen, dragging, hovered.gap))
-            .children(if editable {
+            .children(if editable && !theme.touch {
                 self.controls(
                     table,
                     &gesture,
@@ -921,7 +927,7 @@ impl Component for TableView {
                         .height(Size::px(14.)),
                 )
         };
-        let add_column = editable.then(|| {
+        let add_column = (editable && !theme.touch).then(|| {
             rect()
                 .width(Size::px(ADD_STRIP))
                 .padding((0., 0., 0., 6.))

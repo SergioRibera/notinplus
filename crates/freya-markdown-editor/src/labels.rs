@@ -67,6 +67,35 @@ labels! {
     Link = "md-link",
     ApplyLink = "md-apply-link",
     RemoveLink = "md-remove-link",
+    OpenLink = "md-open-link",
+    Reference = "md-reference",
+    MoreFormat = "md-more-format",
+    Font = "md-font",
+    BackgroundShort = "md-background-short",
+    ColorShort = "md-color-short",
+    Back = "md-back",
+    Done = "md-done",
+    HideKeyboard = "md-hide-keyboard",
+    MoreActions = "md-more-actions",
+    TextFormat = "md-text-format",
+    Row = "md-row",
+    Column = "md-column",
+    InsertRow = "md-insert-row",
+    InsertColumn = "md-insert-column",
+    Above = "md-above",
+    Below = "md-below",
+    Before = "md-before",
+    After = "md-after",
+    ToTheLeft = "md-to-the-left",
+    ToTheRight = "md-to-the-right",
+    MoveBlockUp = "md-move-block-up",
+    MoveBlockDown = "md-move-block-down",
+    Smaller = "md-smaller",
+    Bigger = "md-bigger",
+    HighlightColor = "md-highlight-color",
+    OtherColor = "md-other-color",
+    RemoveHighlight = "md-remove-highlight",
+    ColorCode = "md-color-code",
     AlignLeft = "md-align-left",
     AlignCenter = "md-align-center",
     AlignRight = "md-align-right",
@@ -248,6 +277,13 @@ impl Labels {
     #[must_use]
     pub fn get(&self, label: Label) -> &str {
         &self.0[label as usize]
+    }
+
+    /// The text of `label` without the keys that do the same.
+    #[must_use]
+    pub fn short(&self, label: Label) -> &str {
+        let text = self.get(label);
+        text.split_once(" (").map_or(text, |(name, _)| name)
     }
 
     /// Caption of a block type, `Text` when there is none.

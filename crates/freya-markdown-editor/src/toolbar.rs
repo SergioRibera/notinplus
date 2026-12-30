@@ -1,5 +1,7 @@
 //! Ready made formatting toolbar driven by an [`EditorController`].
 
+mod compact;
+
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,6 +19,10 @@ use crate::popup::{
     Anchored, MenuItem, POPUP_MARGIN, PopupArea, input_colors, popup_bounds, popup_frame,
 };
 use crate::theme::EditorTheme;
+
+pub use self::compact::{
+    CompactPanels, CompactToolbar, Highlighter, SoftKeyboard, use_compact_panels,
+};
 
 const BUTTON: f32 = 30.0;
 const ICON: f32 = 16.0;
@@ -40,18 +46,22 @@ pub enum ColorUse {
     Background,
 }
 
+/// Gives the text a colour, or takes it away.
+type ApplyColor = Rc<dyn Fn(Option<Rgba>, &EditorController)>;
+
 /// A colour the toolbar asks for, see [`ColorChooser`].
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct ColorRequest {
     pub purpose: ColorUse,
     pub current: Option<Rgba>,
-    /// Shown under circles the toolbar already has: only what adjusts a
-    /// colour is needed.
+    /// Shown where the toolbar already has circles and a field for the
+    /// code: only what adjusts a colour by hand is needed.
     pub only_adjust: bool,
     /// Width to fill, when the toolbar has it set aside.
     pub width: Option<f32>,
     controller: EditorController,
+    apply: ApplyColor,
     close: Rc<dyn Fn()>,
 }
 
@@ -65,23 +75,16 @@ impl std::fmt::Debug for ColorRequest {
 }
 
 impl ColorRequest {
-    fn apply(&self, controller: &EditorController, color: Option<Rgba>) {
-        match self.purpose {
-            ColorUse::Text => controller.set_color(color),
-            ColorUse::Background => controller.set_background(color),
-        }
-    }
-
     /// Take `color` (`None` for the default) and close.
     pub fn pick(&self, color: Option<Rgba>) {
-        self.apply(&self.controller, color);
+        (self.apply)(color, &self.controller);
         (self.close)();
     }
 
     /// Show `color` while it is adjusted, see [`EditorController::adjust`].
     pub fn adjust(&self, color: Rgba) {
         self.controller
-            .adjust(|controller| self.apply(controller, Some(color)));
+            .adjust(|controller| (self.apply)(Some(color), controller));
     }
 
     /// Keep the colour last shown.
@@ -138,6 +141,10 @@ impl std::fmt::Debug for MarkdownToolbar {
 }
 
 impl MarkdownToolbar {
+    /// Width every group takes in one line. A page narrower than this
+    /// reads better with a [`CompactToolbar`].
+    pub const ONE_LINE: f32 = 1244.0;
+
     #[must_use]
     pub fn new(controller: EditorController) -> Self {
         Self {
@@ -390,6 +397,12 @@ impl Component for MarkdownToolbar {
                     only_adjust: false,
                     width: None,
                     controller,
+                    apply: match purpose {
+                        ColorUse::Text => Rc::new(|color, controller| controller.set_color(color)),
+                        ColorUse::Background => {
+                            Rc::new(|color, controller| controller.set_background(color))
+                        }
+                    },
                     close: Rc::new(move || {
                         let mut menu = menu;
                         menu.set(None);
@@ -955,6 +968,8 @@ struct ToolButton {
     tip: String,
     active: bool,
     enabled: bool,
+    /// Sized for a finger.
+    big: bool,
     swatch: Option<Color>,
     on_press: Option<EventHandler<()>>,
     colors: Option<ToolButtonColors>,
@@ -967,6 +982,7 @@ impl ToolButton {
             tip: tip.into(),
             active: false,
             enabled: true,
+            big: false,
             swatch: None,
             on_press: None,
             colors: None,
@@ -980,6 +996,11 @@ impl ToolButton {
 
     const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    const fn big(mut self) -> Self {
+        self.big = true;
         self
     }
 
@@ -1041,10 +1062,17 @@ impl Component for ToolButton {
             colors.text
         };
         let on_press = self.on_press.clone();
+        let (side, icon, radius) = if self.big {
+            (40., 20., 10.)
+        } else {
+            (BUTTON, ICON, 7.)
+        };
         let button = rect()
-            .width(Size::px(BUTTON))
-            .height(Size::px(BUTTON))
-            .corner_radius(7.)
+            .width(Size::px(side))
+            .height(Size::px(side))
+            .corner_radius(radius)
+            .a11y_role(AccessibilityRole::Button)
+            .a11y_alt(self.tip.clone())
             .center()
             .background(background)
             .cursor(if enabled {
@@ -1070,8 +1098,8 @@ impl Component for ToolButton {
             .child(
                 SvgViewer::new(self.icon.clone())
                     .color(foreground)
-                    .width(Size::px(ICON))
-                    .height(Size::px(ICON)),
+                    .width(Size::px(icon))
+                    .height(Size::px(icon)),
             )
             .maybe_child(self.swatch.map(|swatch| {
                 rect()

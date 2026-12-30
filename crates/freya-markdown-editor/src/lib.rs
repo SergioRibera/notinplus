@@ -43,7 +43,10 @@ pub use picture::MarkdownPicture;
 pub use popup::PopupReporter;
 pub use theme::{EditorColors, EditorTheme, TINT_SECONDARY_ALPHA};
 #[cfg(feature = "toolbar")]
-pub use toolbar::{ColorChooser, ColorRequest, ColorUse, MarkdownToolbar, color_palette};
+pub use toolbar::{
+    ColorChooser, ColorRequest, ColorUse, CompactPanels, CompactToolbar, Highlighter,
+    MarkdownToolbar, SoftKeyboard, color_palette, use_compact_panels,
+};
 
 /// Everything needed to embed an editor.
 pub mod prelude {
@@ -54,7 +57,8 @@ pub mod prelude {
     pub use crate::markdown::{Dialect, Extensions, ParseOptions};
     #[cfg(feature = "toolbar")]
     pub use crate::toolbar::{
-        ColorChooser, ColorRequest, ColorUse, MarkdownToolbar, color_palette,
+        ColorChooser, ColorRequest, ColorUse, CompactPanels, CompactToolbar, Highlighter,
+        MarkdownToolbar, SoftKeyboard, color_palette, use_compact_panels,
     };
     pub use crate::{
         ActiveFormat, AtomSlot, BlockShell, BlockSuggestions, CodeContext, Decorator, Decorators,

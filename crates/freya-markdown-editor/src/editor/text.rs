@@ -16,6 +16,7 @@ use freya_engine::prelude::{
 };
 
 use super::image::ImageAtom;
+use super::link_bubble::LinkBubble;
 use super::math::MathAtom;
 use super::paint::{Decor, DecorKind, PaintContext, Piece};
 use super::reveal::{Reveal, RevealEdit};
@@ -125,13 +126,21 @@ impl Component for TextBlock {
         let scroll_views = use_hook(EnclosingScrollViews::get);
         let table_touch = use_hook(|| try_consume_context::<TableTouch>().unwrap_or_default());
         let mut menu = use_state(|| None::<OpenMenu>);
+        // Where a finger went down on text shown to be read.
+        let read_tap = use_hook(|| Rc::new(Cell::new(None::<CursorPoint>)));
+        let read_tap_from = Rc::clone(&read_tap);
+        // The link a finger touched while writing, and where in the text.
+        // Height of the suggestions stuck under the page, as last told.
+        let docked_height = use_hook(|| Rc::new(Cell::new(0f32)));
+        let mut tapped_link = use_state(|| None::<(String, usize)>);
         // What the marks painted behind the text cover: a block laid out far
         // below has no space left to fill, and nothing without a size paints.
         let mut drawn_height = use_state(|| 0f32);
         // Title of the `<abbr>` last pressed and where, in element coordinates.
         let mut abbreviation = use_state(|| None::<(String, f32, f32)>);
         let ways_shown = use_hook(|| Rc::new(RefCell::new(None::<Ways>)));
-        let menu_cache = use_hook(|| Rc::new(RefCell::new(None::<(String, Rc<Vec<MenuRow>>)>)));
+        let menu_cache =
+            use_hook(|| Rc::new(RefCell::new(None::<(MenuKind, String, Rc<Vec<MenuRow>>)>)));
         let applied_caret = use_hook(|| Rc::new(Cell::new(0u64)));
         let command_held = use_hook(|| Rc::new(Cell::new(false)));
         let decor = use_hook(|| Rc::new(RefCell::new(Vec::<Decor>::new())));
@@ -146,6 +155,15 @@ impl Component for TextBlock {
         let role = self.role;
         let place = self.place;
         let read_only = shared.read_only;
+        use_drop({
+            let docked_height = Rc::clone(&docked_height);
+            move || {
+                if docked_height.get() > 0. && controller.is_mounted() {
+                    controller.set_docked(0.);
+                }
+            }
+        });
+        let reading = shared.reading;
 
         // In a cell the presses land anywhere in it, not only on the text.
         let in_text = move |element: CursorPoint, global: CursorPoint| {
@@ -243,10 +261,20 @@ impl Component for TextBlock {
         if menu.peek().is_some() && (elsewhere || read_only) {
             menu.set(None);
         }
+        if is_focused && let Some(at) = controller.take_mention(target) {
+            menu.set(Some(OpenMenu {
+                kind: MenuKind::Mention,
+                armed: true,
+                at,
+                selected: 0,
+                way: None,
+                line: menu_anchor(&holder.read(), &rope_text, at),
+            }));
+        }
         let open_menu = *menu.read();
         let cursor = editable.editor().read().cursor_pos();
         let query = open_menu
-            .filter(|open| open.kind == MenuKind::Slash)
+            .filter(|open| open.kind.filters())
             .and_then(|open| menu_query(&rope_text, open.at, cursor));
         let asked = open_menu.filter(|open| open.way.is_some()).and_then(|_| {
             let query = query.as_deref()?;
@@ -265,19 +293,26 @@ impl Component for TextBlock {
             (Some(open), Some(query)) => {
                 let mut cache = menu_cache.borrow_mut();
                 let rows = match &*cache {
-                    Some((cached, rows)) if *cached == query => rows.clone(),
+                    Some((kind, cached, rows)) if *kind == open.kind && *cached == query => {
+                        rows.clone()
+                    }
                     _ => {
                         #[cfg(feature = "sismo")]
                         sismo::scope!("markdown::slash_rows");
+                        let mentions = controller
+                            .mentions()
+                            .filter(|_| open.kind == MenuKind::Mention);
+                        let asked = mentions
+                            .map_or_else(|| query.clone(), |group| format!("{group} {query}"));
                         let rows = Rc::new(controller.with_document(|document| {
                             shared.slash.rows(
-                                &query,
+                                &asked,
                                 &shared.theme.labels,
                                 controller.can_pick_image(),
                                 document,
                             )
                         }));
-                        *cache = Some((query, rows.clone()));
+                        *cache = Some((open.kind, query, rows.clone()));
                         rows
                     }
                 };
@@ -341,7 +376,7 @@ impl Component for TextBlock {
                 (editor.rope().to_string(), editor.cursor_pos())
             };
             let current: Option<OpenMenu> = *menu.peek();
-            if current.is_some_and(|open| open.kind == MenuKind::Slash) {
+            if current.is_some_and(|open| open.kind.filters()) {
                 return;
             }
             match calculation_before(&text, cursor) {
@@ -369,7 +404,10 @@ impl Component for TextBlock {
             sismo::scope!("markdown::key_down");
             let key = enter_from_text(event.key.clone());
             let modifiers = event.modifiers;
-            // Looking for words is up to whoever holds the editor.
+            // Going back is up to the page, as is looking for words.
+            if key == Key::Named(NamedKey::BrowserBack) {
+                return;
+            }
             if modifiers.contains(Modifiers::ctrl_or_meta())
                 && !modifiers.intersects(Modifiers::SHIFT | Modifiers::ALT)
                 && matches!(&key, Key::Character(letter) if letter.eq_ignore_ascii_case("f"))
@@ -687,13 +725,19 @@ impl Component for TextBlock {
 
             let opening = match &key {
                 Key::Character(ch)
-                    if !command && ch == "/" && shared_for_keys.slash.is_enabled() =>
+                    if !command
+                        && shared_for_keys.slash.is_enabled()
+                        && (ch == "/" || (ch == "@" && controller.mentions().is_some())) =>
                 {
                     let text = editable.editor().peek().rope().to_string();
                     let start = selection.map_or(cursor_pos, |(from, to)| from.min(to));
                     let before = text[..byte_index(&text, start)].chars().next_back();
                     before.is_none_or(char::is_whitespace).then(|| OpenMenu {
-                        kind: MenuKind::Slash,
+                        kind: if ch == "@" {
+                            MenuKind::Mention
+                        } else {
+                            MenuKind::Slash
+                        },
                         armed: true,
                         at: start,
                         selected: 0,
@@ -728,7 +772,7 @@ impl Component for TextBlock {
 
             if let Some(open) = opening {
                 menu.set(Some(open));
-            } else if menu.peek().is_some_and(|open| open.kind == MenuKind::Slash) {
+            } else if menu.peek().is_some_and(|open| open.kind.filters()) {
                 let editor = editable.editor().peek();
                 let text = editor.rope().to_string();
                 let still_open = menu
@@ -849,6 +893,10 @@ impl Component for TextBlock {
                     // The tap is the link's alone.
                     event.prevent_default();
                     shared_for_press.on_link.call(&url);
+                } else if reading && matches!(event.data(), FocusPressEventData::Mouse(_)) {
+                    event.stop_propagation();
+                    let at = text_index(&holder.read(), location, &content_for_press);
+                    controller.write_at(target, at);
                 }
                 return;
             }
@@ -908,6 +956,9 @@ impl Component for TextBlock {
         let on_touch_start = move |event: Event<TouchEventData>| {
             #[cfg(feature = "sismo")]
             sismo::scope!("markdown::touch_start");
+            if reading {
+                read_tap_from.set(Some(event.global_location));
+            }
             if read_only || content_for_touch.is_empty() {
                 return;
             }
@@ -997,10 +1048,25 @@ impl Component for TextBlock {
         };
 
         let reveal_for_up = reveal.clone();
+        let content_for_up = shown.clone();
+        let shared_for_up = shared.clone();
         let on_global_pointer_up = move |event: Event<PointerEventData>| {
             #[cfg(feature = "sismo")]
             sismo::scope!("markdown::pointer_up");
             if let PointerEventData::Touch(_) = event.data() {
+                if let Some(from) = read_tap.take() {
+                    let at = event.global_location();
+                    let location = (at - area.peek().origin.to_f64()).to_point();
+                    let holder = holder.read();
+                    let stayed = (at.x - from.x).hypot(at.y - from.y) < TOUCH_SLOP;
+                    if stayed && link_at(&holder, location, &content_for_up).is_none() {
+                        let at = text_index(&holder, location, &content_for_up);
+                        drop(holder);
+                        controller.write_at(target, at);
+                        shared_for_up.request_keyboard.call();
+                    }
+                    return;
+                }
                 if let Some(task) = long_press.write().take() {
                     task.cancel();
                 }
@@ -1020,6 +1086,11 @@ impl Component for TextBlock {
                 }
                 if touch.is_pressed() {
                     a11y_id.request_focus();
+                    let location = (event.global_location() - origin.min()).to_point();
+                    tapped_link.set_if_modified(
+                        link_at(&holder.read(), location, &content_for_up)
+                            .map(|url| (url, rope_at(&editable))),
+                    );
                 }
                 controller.set_selection(rope_selection(
                     &editable,
@@ -1225,6 +1296,16 @@ impl Component for TextBlock {
         let has_decor = !decor_list.is_empty() || !carets.is_empty();
         *decor.borrow_mut() = decor_list;
 
+        let docked = shared
+            .dock
+            .zip(entries.as_ref())
+            .filter(|(_, (open, _))| open.kind.filters())
+            .map_or(0., |(dock, (_, rows))| {
+                menu_height(rows).min(dock.height() * DOCK_SHARE)
+            });
+        if (docked_height.replace(docked) - docked).abs() > f32::EPSILON {
+            controller.set_docked(docked);
+        }
         let popup = entries.map(|(open, rows)| {
             let pick_rows = rows.clone();
             let on_pick = EventHandler::new(move |index: usize| pick(open, &pick_rows, index));
@@ -1233,12 +1314,26 @@ impl Component for TextBlock {
                 menu.set(Some(OpenMenu { way: None, ..open }));
             });
             let line = open.line.translate(area.read().origin.to_vector());
-            let (position, height) = beside_line(
-                line,
-                (MENU_WIDTH, menu_height(&rows)),
-                open.kind.reach(&rows),
-                popup_bounds(),
-                *Platform::get().current_window().root_size.read(),
+            let window = *Platform::get().current_window().root_size.read();
+            let dock = shared.dock.filter(|_| open.kind.filters());
+            let (position, height) = dock.map_or_else(
+                || {
+                    beside_line(
+                        line,
+                        (MENU_WIDTH, menu_height(&rows)),
+                        open.kind.reach(&rows),
+                        popup_bounds(),
+                        window,
+                    )
+                },
+                |dock| {
+                    (
+                        Position::new_global()
+                            .left(dock.min_x())
+                            .bottom(window.height - dock.max_y()),
+                        docked,
+                    )
+                },
             );
             rect()
                 .layer(Layer::Overlay)
@@ -1261,6 +1356,7 @@ impl Component for TextBlock {
                             usize::MAX
                         },
                         height,
+                        docked: dock.map(|dock| dock.width()),
                         theme: theme.clone(),
                         on_pick,
                         on_back,
@@ -1326,6 +1422,30 @@ impl Component for TextBlock {
             .clone()
             .filter(|_| read_only || is_focused)
             .map(|(title, x, y)| abbreviation_bubble(&shared.theme, title, x, y));
+        let link_bubble = tapped_link
+            .read()
+            .clone()
+            .filter(|_| {
+                !read_only
+                    && controller
+                        .selection()
+                        .is_none_or(|selection| selection.range().is_empty())
+            })
+            .and_then(|(url, at)| {
+                let at = model_offset(&reveal, at);
+                let mark = [at, at.saturating_sub(1)]
+                    .into_iter()
+                    .find_map(|at| content.mark_at(at, MarkFamily::Link))?;
+                let line = menu_anchor(&holder.read(), &rope_text, at);
+                Some(LinkBubble {
+                    shared: shared.clone(),
+                    target,
+                    range: mark.range.clone(),
+                    url,
+                    line,
+                    on_close: EventHandler::new(move |()| tapped_link.set_if_modified(None)),
+                })
+            });
         let selection_controls = (is_focused && !read_only).then(|| {
             TextSelectionControls::new(editable, holder, rope_text.clone(), on_toolbar_action)
                 .paragraph_area(area())
@@ -1344,6 +1464,7 @@ impl Component for TextBlock {
                         .on_pointer_press(|event: Event<PointerEventData>| event.stop_propagation())
                         .on_touch_start(|event: Event<TouchEventData>| event.stop_propagation())
                         .maybe_child(popup)
+                        .maybe_child(link_bubble)
                         .maybe_child(selection_controls),
                 );
         }
@@ -1354,6 +1475,7 @@ impl Component for TextBlock {
             .child(pressable(field))
             .maybe_child(bubble)
             .maybe_child(popup)
+            .maybe_child(link_bubble)
             .maybe_child(selection_controls)
     }
 }
@@ -1659,7 +1781,7 @@ fn calc_rows(text: &str, cursor: usize, at: usize, labels: &Labels) -> Option<Ve
 /// calculation (nothing, for the entry that appends its result).
 fn pick_range(open: &OpenMenu, index: usize, text: &str, cursor: usize) -> Range<usize> {
     match open.kind {
-        MenuKind::Slash => open.at..cursor,
+        MenuKind::Slash | MenuKind::Mention => open.at..cursor,
         MenuKind::Calc => match calculation_before(text, cursor) {
             Some(hit) if index == 0 => hit.at..hit.end,
             Some(hit) => hit.end..hit.end,
@@ -1782,6 +1904,28 @@ fn link_at(holder: &ParagraphHolder, location: CursorPoint, content: &Inline) ->
         MarkKind::Link(link) => Some(link.url),
         _ => None,
     }
+}
+
+/// How much of the page the suggestions stuck under it may cover.
+const DOCK_SHARE: f32 = 0.6;
+
+/// Offset in `content` of the character under `location`.
+fn text_index(holder: &ParagraphHolder, location: CursorPoint, content: &Inline) -> usize {
+    let location = holder.visible_location(location);
+    let inner = holder.0.borrow();
+    inner
+        .as_ref()
+        .map_or(0, |inner| {
+            inner.paragraph.cursor_index_at_point((
+                location.x * inner.scale_factor,
+                location.y * inner.scale_factor,
+            ))
+        })
+        .min(content.len())
+}
+
+fn rope_at(editable: &freya_edit::UseEditable) -> usize {
+    editable.editor().peek().cursor_pos()
 }
 
 /// Title of the `<abbr>` under `location`.

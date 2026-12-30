@@ -5,6 +5,7 @@ mod grid;
 pub(crate) mod header;
 mod hint;
 mod image;
+mod link_bubble;
 mod math;
 mod paint;
 mod properties;
@@ -27,7 +28,7 @@ pub use suggest::{
 
 use self::block::{BlockView, TocEntry};
 use self::suggest::{MenuSource, SlashMenu};
-use crate::controller::{EditorController, EditorState, FoundText, ImagePicker, RemoteCaret};
+use crate::controller::{EditorController, EditorState, FoundText, ImagePicker, Line, RemoteCaret};
 use crate::decorator::{Decorator, Decorators};
 use crate::document::{Abbreviation, BlockId, BlockKind, Document, Inline, TextTarget};
 use crate::markdown::{Dialect, Extensions, ParseOptions};
@@ -193,6 +194,10 @@ impl BlockShellHandler {
 }
 
 /// Values every block needs, compared cheaply between renders.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a separate fact about the editor"
+)]
 #[derive(Clone, PartialEq)]
 pub(crate) struct Shared {
     pub(crate) controller: EditorController,
@@ -206,6 +211,13 @@ pub(crate) struct Shared {
     pub(crate) read_only: bool,
     /// Hides the wash of the selection, which would tint the colour.
     pub(crate) adjusting: bool,
+    /// See [`EditorController::set_reading`].
+    pub(crate) reading: bool,
+    /// Row or column to mark, with its table.
+    pub(crate) marked: Option<(BlockId, Line)>,
+    /// Where the suggestions stick to the bottom, see
+    /// [`MarkdownEditor::dock_suggestions`].
+    pub(crate) dock: Option<Area>,
     pub(crate) reorderable: bool,
     pub(crate) syntax_reveal: bool,
     pub(crate) abbreviations: Rc<Vec<Abbreviation>>,
@@ -253,6 +265,8 @@ pub struct MarkdownEditor {
     syntax_reveal: bool,
     on_link: LinkHandler,
     on_paste: PasteHandler,
+    dock: Option<Area>,
+    mentions: Option<Rc<str>>,
     request_keyboard: KeyboardRequest,
     on_input_context: InputContextHandler,
     block_shell: BlockShellHandler,
@@ -293,6 +307,8 @@ impl Default for MarkdownEditor {
             on_link: LinkHandler::default(),
             on_paste: PasteHandler::default(),
             request_keyboard: KeyboardRequest::default(),
+            dock: None,
+            mentions: None,
             on_input_context: InputContextHandler::default(),
             block_shell: BlockShellHandler::default(),
             image_picker: None,
@@ -394,7 +410,8 @@ impl MarkdownEditor {
         self
     }
 
-    /// Show a drag handle next to every block (edit mode only). Blocks can
+    /// Show a drag handle next to every block (edit mode only), in the 20 px
+    /// at its left: give the editor that much padding. Blocks can
     /// always be moved from code with [`EditorController::move_block`] and
     /// friends, or with Ctrl+Shift+Up/Down.
     #[must_use]
@@ -443,6 +460,24 @@ impl MarkdownEditor {
     #[must_use]
     pub const fn popup_area(mut self, area: Area) -> Self {
         self.popup_area = Some(area);
+        self
+    }
+
+    /// Show the suggestions of `/` and `@` stuck to the bottom of `area`
+    /// (window coordinates) and as wide, the best one last, next to what
+    /// is under it, like a bar over the soft keyboard. `None` opens them
+    /// beside the line.
+    #[must_use]
+    pub const fn dock_suggestions(mut self, area: Option<Area>) -> Self {
+        self.dock = area;
+        self
+    }
+
+    /// Open the suggestions of the group with this
+    /// [`keyword`](SuggestionGroup::keyword) when typing `@`.
+    #[must_use]
+    pub fn mentions(mut self, keyword: impl Into<Rc<str>>) -> Self {
+        self.mentions = Some(keyword.into());
         self
     }
 
@@ -551,6 +586,7 @@ impl Component for MarkdownEditor {
             controller.set_read_only(read_only);
         }
         controller.set_image_picker(self.image_picker.clone());
+        controller.set_mentions(self.mentions.clone());
 
         use_value_sync(self.value.clone(), controller, self.dialect);
 
@@ -569,6 +605,9 @@ impl Component for MarkdownEditor {
             on_input_context: self.on_input_context.clone(),
             read_only,
             adjusting: view.adjusting,
+            reading: view.reading,
+            marked: view.marked,
+            dock: self.dock,
             reorderable: self.reorderable,
             syntax_reveal: self.syntax_reveal,
             abbreviations: Rc::new(document.abbreviations.clone()),
@@ -588,6 +627,8 @@ impl Component for MarkdownEditor {
         // Only the width: scrolling moves the area and must not re-render.
         let mut width = use_state(|| 0f32);
         let measured_width = *width.read();
+
+        let request_keyboard = self.request_keyboard.clone();
 
         #[cfg(feature = "sismo")]
         sismo::scope!("markdown::editor_blocks");
@@ -647,6 +688,12 @@ impl Component for MarkdownEditor {
                 width.set_if_modified(event.area.width());
             })
             .on_press(move |_| {
+                if view.reading {
+                    controller.set_reading(false);
+                    controller.focus_end();
+                    request_keyboard.call();
+                    return;
+                }
                 if !read_only && controller.peek(super::controller::EditorState::selection_is_none)
                 {
                     controller.focus_end();

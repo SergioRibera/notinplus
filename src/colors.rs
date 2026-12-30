@@ -125,7 +125,7 @@ fn note_picker(request: ColorRequest) -> Element {
         None => picker,
     };
     let picker = if request.only_adjust {
-        picker.only_adjust()
+        picker.only_adjust().codeless()
     } else {
         picker
     };

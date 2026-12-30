@@ -11,6 +11,7 @@ fn app() -> impl IntoElement {
         MarkdownEditor::new(value)
             .controller(controller)
             .reorderable(true)
+            .padding((0., 0., 0., 20.))
             .width(Size::fill()),
     )
 }

@@ -141,6 +141,9 @@ pub struct EditorTheme {
     /// with [`Self::zoomed`] so layout and hit testing stay native instead
     /// of going through a render-only scale effect.
     pub zoom: f32,
+    /// Sized for a finger and a narrow page: bigger check boxes, lists
+    /// that indent less and no handle beside the blocks.
+    pub touch: bool,
     /// Text of the tooltips, menus and captions.
     pub labels: Labels,
 }
@@ -179,10 +182,16 @@ impl From<EditorColors> for EditorTheme {
             ],
             font_sizes: vec![10, 12, 14, 15, 16, 18, 20, 24, 30, 36],
             zoom: 1.0,
+            touch: false,
             labels: Labels::default(),
         }
     }
 }
+
+/// Indent of a list level on a narrow page, and the last level that adds
+/// its own.
+const TOUCH_LIST_INDENT: f32 = 16.0;
+const TOUCH_LIST_DEPTH: u8 = 3;
 
 /// Opacity of secondary text in a [`EditorTheme::tinted`] theme, relative
 /// to the chosen colour.
@@ -197,6 +206,26 @@ impl EditorTheme {
     #[must_use]
     pub fn light() -> Self {
         Self::from(EditorColors::light())
+    }
+
+    /// Copy of the theme with the sizes of a narrow page.
+    #[must_use]
+    pub const fn for_touch(mut self) -> Self {
+        self.touch = true;
+        self.body_size = 16.0;
+        self.line_height = 1.5;
+        self.heading_sizes = [24.0, 20.0, 17.0, 16.0, 16.0, 16.0];
+        self
+    }
+
+    /// How far a list item `depth` levels deep starts.
+    #[must_use]
+    pub(crate) fn list_indent(&self, depth: u8, gutter: f32) -> f32 {
+        if self.touch {
+            f32::from(depth.min(TOUCH_LIST_DEPTH)) * self.px(TOUCH_LIST_INDENT)
+        } else {
+            f32::from(depth) * self.px(gutter)
+        }
     }
 
     #[must_use]

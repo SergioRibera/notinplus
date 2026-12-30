@@ -153,6 +153,8 @@ pub(crate) struct Anchored {
     pub(crate) child: Element,
     pub(crate) popup: Option<Element>,
     pub(crate) on_dismiss: Option<EventHandler<()>>,
+    /// Open over the child when it fits there.
+    pub(crate) over: bool,
 }
 
 impl Anchored {
@@ -161,7 +163,13 @@ impl Anchored {
             child,
             popup,
             on_dismiss: None,
+            over: false,
         }
+    }
+
+    pub(crate) const fn over(mut self) -> Self {
+        self.over = true;
+        self
     }
 
     pub(crate) fn on_dismiss(mut self, on_dismiss: impl FnMut() + 'static) -> Self {
@@ -182,6 +190,7 @@ impl Component for Anchored {
                 child,
                 anchor,
                 on_dismiss: self.on_dismiss.clone(),
+                over: self.over,
             }))
     }
 }
@@ -200,6 +209,7 @@ struct Popup {
     child: Element,
     anchor: State<Area>,
     on_dismiss: Option<EventHandler<()>>,
+    over: bool,
 }
 
 impl Component for Popup {
@@ -230,7 +240,14 @@ impl Component for Popup {
         let over = side
             .get()
             .filter(|side| side.anchor == at && side.bounds == bounds)
-            .map_or_else(|| opens_over(at, size.height, bounds), |side| side.over);
+            .map_or_else(
+                || {
+                    let fits_over =
+                        at.min_y() - POPUP_GAP - size.height >= bounds.min_y() + POPUP_MARGIN;
+                    (self.over && fits_over) || opens_over(at, size.height, bounds)
+                },
+                |side| side.over,
+            );
         if shown {
             side.set(Some(Side {
                 anchor: at,
