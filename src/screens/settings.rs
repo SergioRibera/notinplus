@@ -138,21 +138,22 @@ pub(super) fn use_subpage() -> State<Option<Subpage>> {
     use_consume::<State<Option<Subpage>>>()
 }
 
-/// Open Settings on its first section.
+/// Open Settings: on its list on phones, on its first section elsewhere.
 #[sismo::function("settings::open")]
 pub fn open() {
-    open_at(Section::default());
+    show(None);
 }
 
 /// Open Settings on `section`.
 #[sismo::function("settings::open_at")]
 pub fn open_at(section: Section) {
+    show(Some(section));
+}
+
+fn show(start: Option<Section>) {
     sismo::marker("screen: settings");
     let compact = width_class().is_compact();
-    let modal = Modal::new(Settings {
-        start: (!compact).then_some(section),
-    })
-    .dismiss_on_backdrop(true);
+    let modal = Modal::new(Settings { start }).dismiss_on_backdrop(true);
     ModalController::get().open(if compact {
         modal.manual()
     } else {
@@ -162,7 +163,7 @@ pub fn open_at(section: Section) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Settings {
-    /// `None` starts on the list (phones).
+    /// `None` starts on the list on phones, on the first section elsewhere.
     start: Option<Section>,
 }
 

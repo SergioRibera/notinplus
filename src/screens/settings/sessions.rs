@@ -2,7 +2,7 @@
 //! invitation does, and the lasting shares this device is in.
 
 use freya::prelude::*;
-use notin_ui_kit::{Group, InlineEdit, ListRow, Segmented, Text, TextRole, Trailing};
+use notin_ui_kit::{Group, InlineEdit, ListRow, Segmented, Text, TextRole};
 
 use notin_i18n::tr;
 use notin_sync::ShareMode;
@@ -92,7 +92,7 @@ impl Component for Sessions {
                         .child(
                             ListRow::new(tr!("collab-entry-role"))
                                 .subtitle(tr!("settings-sessions-entry-role-hint"))
-                                .trailing(Trailing::Element(
+                                .choice(
                                     Segmented::new(
                                         EntryRolePref::ALL.map(EntryRolePref::label),
                                         EntryRolePref::ALL
@@ -100,18 +100,19 @@ impl Component for Sessions {
                                             .position(|r| *r == settings.entry_role)
                                             .unwrap_or(1),
                                     )
-                                    .on_select(move |i: usize| {
-                                        store.update(|s| {
-                                            s.sessions.entry_role = EntryRolePref::ALL[i];
-                                        });
-                                    })
-                                    .into_element(),
-                                )),
+                                    .on_select(
+                                        move |i: usize| {
+                                            store.update(|s| {
+                                                s.sessions.entry_role = EntryRolePref::ALL[i];
+                                            });
+                                        },
+                                    ),
+                                ),
                         )
                         .child(
                             ListRow::new(tr!("collab-approve-entry"))
                                 .subtitle(tr!("settings-sessions-approve-hint"))
-                                .trailing(Trailing::Element(
+                                .choice(
                                     Segmented::new(
                                         ApprovePref::ALL.map(ApprovePref::label),
                                         ApprovePref::ALL
@@ -119,16 +120,19 @@ impl Component for Sessions {
                                             .position(|a| *a == settings.approve)
                                             .unwrap_or(0),
                                     )
-                                    .on_select(move |i: usize| {
-                                        store.update(|s| s.sessions.approve = ApprovePref::ALL[i]);
-                                    })
-                                    .into_element(),
-                                )),
+                                    .on_select(
+                                        move |i: usize| {
+                                            store.update(|s| {
+                                                s.sessions.approve = ApprovePref::ALL[i]
+                                            });
+                                        },
+                                    ),
+                                ),
                         )
                         .child(
                             ListRow::new(tr!("settings-sessions-keep-invites"))
                                 .subtitle(tr!("settings-sessions-keep-invites-hint"))
-                                .trailing(Trailing::Element(
+                                .choice(
                                     Segmented::new(
                                         TrashRetention::ALL.map(TrashRetention::label),
                                         TrashRetention::ALL
@@ -136,14 +140,16 @@ impl Component for Sessions {
                                             .position(|r| *r == settings.recent_retention)
                                             .unwrap_or(1),
                                     )
-                                    .on_select(move |i: usize| {
-                                        store.update(|s| {
-                                            s.sessions.recent_retention = TrashRetention::ALL[i];
-                                        });
-                                        crate::screens::collab::prune_recents();
-                                    })
-                                    .into_element(),
-                                )),
+                                    .on_select(
+                                        move |i: usize| {
+                                            store.update(|s| {
+                                                s.sessions.recent_retention =
+                                                    TrashRetention::ALL[i];
+                                            });
+                                            crate::screens::collab::prune_recents();
+                                        },
+                                    ),
+                                ),
                         ),
                 ),
             )
@@ -164,7 +170,7 @@ impl Component for Sessions {
                             "recent" => recent,
                         ))
                         .subtitle(tr!("settings-sessions-now-hint"))
-                        .trailing(Trailing::Text(tr!("settings-sessions-see").into()))
+                        .meta(tr!("settings-sessions-see"))
                         .on_press(|_| crate::screens::collab::sessions()),
                     ),
                 ),

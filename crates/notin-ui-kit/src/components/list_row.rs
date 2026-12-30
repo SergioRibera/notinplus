@@ -8,9 +8,11 @@ use super::checkbox::Checkbox;
 use super::icon::Icon;
 use super::kind_badge::KindBadge;
 use super::scroll_content::TapExt;
+use super::segmented::Segmented;
 use super::switch::Switch;
 use crate::theme::palette;
 use crate::tokens::{radius, size, text};
+use crate::width::width_class;
 
 /// What sits at the start of a [`ListRow`].
 #[derive(Clone, PartialEq)]
@@ -64,6 +66,7 @@ pub struct ListRow {
     subtitle: Option<Cow<'static, str>>,
     leading: Option<Leading>,
     trailing: Option<Trailing>,
+    below: Option<Element>,
     selected: bool,
     enabled: bool,
     danger: bool,
@@ -88,6 +91,7 @@ impl ListRow {
             subtitle: None,
             leading: None,
             trailing: None,
+            below: None,
             selected: false,
             enabled: true,
             danger: false,
@@ -126,6 +130,18 @@ impl ListRow {
     pub fn trailing(mut self, trailing: Trailing) -> Self {
         self.trailing = Some(trailing);
         self
+    }
+
+    /// A choice to make in the row: at its end, or under the text on
+    /// phones, where both do not fit side by side.
+    #[must_use]
+    pub fn choice(mut self, choice: Segmented) -> Self {
+        if width_class().is_compact() {
+            self.below = Some(choice.full_width().into_element());
+            self
+        } else {
+            self.trailing(Trailing::Element(choice.into_element()))
+        }
     }
 
     #[must_use]
@@ -225,6 +241,8 @@ impl Trailing {
 impl ListRow {
     /// Title and subtitle, at least `min_height` tall.
     fn text(&self, title_color: Color, min_height: f32) -> Rect {
+        let explained =
+            self.below.is_some() || matches!(self.trailing, Some(Trailing::Switch { .. }));
         let column = rect()
             .width(Size::fill())
             .spacing(2.0)
@@ -242,7 +260,8 @@ impl ListRow {
                     .text(sub)
                     .font_size(text::LABEL)
                     .color(palette().t3)
-                    .max_lines(2)
+                    // A setting is explained whole; a list stays even.
+                    .max_lines(if explained { 4 } else { 2 })
                     .text_overflow(TextOverflow::Ellipsis)
             }));
         rect()
@@ -343,6 +362,12 @@ impl Component for ListRow {
                     .child(self.text(title_color, height - 12.0))
                     .maybe_child(self.trailing.clone().map(Trailing::render)),
             )
+            .maybe_child(self.below.clone().map(|below| {
+                rect()
+                    .width(Size::fill())
+                    .padding((8.0, 0.0, 6.0, 0.0))
+                    .child(below)
+            }))
     }
 
     fn render_key(&self) -> DiffKey {

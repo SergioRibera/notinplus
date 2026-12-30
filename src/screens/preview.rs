@@ -339,6 +339,17 @@ fn settings_at(section: crate::screens::settings::Section) -> Element {
     home()
 }
 
+fn settings_list() -> Element {
+    use_hook(|| {
+        spawn(async { crate::screens::settings::open() });
+    });
+    home()
+}
+
+fn settings_sessions() -> Element {
+    settings_at(crate::screens::settings::Section::Sessions)
+}
+
 fn settings_appearance() -> Element {
     settings_at(crate::screens::settings::Section::Appearance)
 }
@@ -378,7 +389,10 @@ fn settings_renders() {
     render("settings-library", (1280.0, 860.0), settings_library);
     render("settings-devices", (1280.0, 860.0), settings_devices);
     render("settings-plugins", (1280.0, 860.0), settings_plugins);
-    render("settings-phone", (390.0, 844.0), settings_appearance);
+    render("settings-phone", (390.0, 844.0), settings_list);
+    render("settings-pen-phone", (390.0, 844.0), settings_pen);
+    render("settings-sessions-phone", (390.0, 844.0), settings_sessions);
+    render("settings-library-phone", (390.0, 1100.0), settings_library);
 }
 
 #[test]

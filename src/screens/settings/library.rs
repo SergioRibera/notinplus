@@ -6,6 +6,7 @@ use freya::prelude::*;
 use notin_ui_kit::theme::palette;
 use notin_ui_kit::{
     Group, ListRow, ModalController, Section, Segmented, Text, TextRole, Toast, Toasts, tokens,
+    width_class,
 };
 
 use notin_i18n::tr;
@@ -186,37 +187,57 @@ fn usage_view(u: Usage) -> Element {
                 .child(part(u.trash, p.warn))
                 .child(part(u.others(), others)),
         )
-        .child(
-            rect()
-                .horizontal()
-                .content(Content::wrap_spacing(8.0))
-                .spacing(14.0)
-                .child(legend(
-                    p.accent,
-                    tr!("settings-library-usage-documents", "size" => size(u.documents)),
-                ))
-                .child(legend(
-                    p.kinds.pdf,
-                    tr!("settings-library-usage-pdfs", "size" => size(u.pdfs)),
-                ))
-                .child(legend(
-                    p.warn,
-                    tr!("settings-library-usage-trash", "size" => size(u.trash)),
-                ))
-                .maybe_child(u.disk.is_some().then(|| {
-                    legend(
-                        others,
-                        tr!("settings-library-usage-others", "size" => size(u.others())),
-                    )
-                }))
-                .maybe_child(u.disk.map(|d| {
-                    legend(
-                        p.s3,
-                        tr!("settings-library-usage-free", "size" => size(d.available)),
-                    )
-                })),
-        )
+        .child(legend_rows(&[
+            Some(legend(
+                p.accent,
+                tr!("settings-library-usage-documents", "size" => size(u.documents)),
+            )),
+            Some(legend(
+                p.kinds.pdf,
+                tr!("settings-library-usage-pdfs", "size" => size(u.pdfs)),
+            )),
+            Some(legend(
+                p.warn,
+                tr!("settings-library-usage-trash", "size" => size(u.trash)),
+            )),
+            u.disk.map(|_| {
+                legend(
+                    others,
+                    tr!("settings-library-usage-others", "size" => size(u.others())),
+                )
+            }),
+            u.disk.map(|d| {
+                legend(
+                    p.s3,
+                    tr!("settings-library-usage-free", "size" => size(d.available)),
+                )
+            }),
+        ]))
         .into_element()
+}
+
+/// The entries of the bar in columns: two, or one on phones.
+fn legend_rows(entries: &[Option<Rect>]) -> Rect {
+    let columns = if width_class().is_compact() { 1 } else { 2 };
+    let entries: Vec<&Rect> = entries.iter().flatten().collect();
+    rect()
+        .width(Size::fill())
+        .spacing(8.0)
+        .children(entries.chunks(columns).enumerate().map(|(at, line)| {
+            rect()
+                .key(at)
+                .width(Size::fill())
+                .horizontal()
+                .content(Content::Flex)
+                .children(line.iter().enumerate().map(|(at, entry)| {
+                    rect()
+                        .key(at)
+                        .width(Size::flex(1.0))
+                        .child((*entry).clone())
+                        .into_element()
+                }))
+                .into_element()
+        }))
 }
 
 /// The files opened from outside the library that Home offers, and the

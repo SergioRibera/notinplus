@@ -7,7 +7,8 @@ use freya::prelude::*;
 use super::icon::Icon;
 use crate::components::TapExt;
 use crate::theme::palette;
-use crate::tokens::{radius, text};
+use crate::tokens::{radius, size, text};
+use crate::width::width_class;
 
 /// One segment of a [`Segmented`].
 #[derive(Clone, PartialEq, Eq)]
@@ -76,7 +77,8 @@ impl Segmented {
         }
     }
 
-    /// Stretch to the parent's width with equal segments.
+    /// Stretch to the parent's width with equal segments, one under
+    /// another on phones when their labels do not fit side by side.
     #[must_use]
     pub const fn full_width(mut self) -> Self {
         self.full_width = true;
@@ -97,14 +99,43 @@ impl Segmented {
     }
 }
 
+impl Segmented {
+    /// Whether the longest label is cut when a phone splits its width
+    /// between the segments.
+    #[allow(clippy::cast_precision_loss, reason = "a handful of letters")]
+    fn stacks(&self) -> bool {
+        /// Width of a letter of a label, on the generous side.
+        const LETTER: f32 = 7.4;
+        /// What the groups and pages around it take from the window.
+        const AROUND: f32 = 56.0;
+        if !self.full_width || !width_class().is_compact() {
+            return false;
+        }
+        let window = Platform::get().current_window().root_size.read().width;
+        let longest = self
+            .segments
+            .iter()
+            .map(|segment| {
+                let letters = segment.label.as_ref().map_or(0, |l| l.chars().count());
+                let icon = if segment.icon.is_some() { 22.0 } else { 0.0 };
+                LETTER.mul_add(letters as f32, icon)
+            })
+            .fold(0.0, f32::max);
+        longest + 16.0 > (window - AROUND) / self.segments.len().max(1) as f32
+    }
+}
+
 impl Component for Segmented {
     #[cfg_attr(feature = "sismo", sismo::function("kit::segmented"))]
     fn render(&self) -> impl IntoElement {
         let p = palette();
         let inner = self.height - 6.0;
-        let full = self.full_width;
+        let stacked = self.stacks();
+        let full = self.full_width && !stacked;
+        let inner = if stacked { size::HIT } else { inner };
         rect()
-            .height(Size::px(self.height))
+            .maybe(!stacked, |r| r.height(Size::px(self.height)).horizontal())
+            .maybe(stacked, |r| r.width(Size::fill()))
             .maybe(full, |r| r.width(Size::fill()).content(Content::Flex))
             .corner_radius(radius::MD)
             .background(p.s1)
@@ -115,7 +146,6 @@ impl Component for Segmented {
                     .alignment(BorderAlignment::Inner),
             )
             .padding(3.0)
-            .horizontal()
             .spacing(2.0)
             .a11y_role(AccessibilityRole::RadioGroup)
             .children(self.segments.iter().enumerate().map(|(index, segment)| {
@@ -126,7 +156,8 @@ impl Component for Segmented {
                     .key(index)
                     .height(Size::px(inner))
                     .maybe(full, |r| r.width(Size::flex(1.0)))
-                    .padding((0.0, 12.0))
+                    .maybe(stacked, |r| r.width(Size::fill()))
+                    .padding((0.0, if full { 6.0 } else { 12.0 }))
                     .corner_radius(radius::SM)
                     .map(active.then_some(p.s4), Rect::background)
                     .horizontal()
