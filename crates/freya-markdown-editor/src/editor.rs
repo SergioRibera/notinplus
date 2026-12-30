@@ -204,6 +204,8 @@ pub(crate) struct Shared {
     pub(crate) request_keyboard: KeyboardRequest,
     pub(crate) on_input_context: InputContextHandler,
     pub(crate) read_only: bool,
+    /// Hides the wash of the selection, which would tint the colour.
+    pub(crate) adjusting: bool,
     pub(crate) reorderable: bool,
     pub(crate) syntax_reveal: bool,
     pub(crate) abbreviations: Rc<Vec<Abbreviation>>,
@@ -566,6 +568,7 @@ impl Component for MarkdownEditor {
             request_keyboard: self.request_keyboard.clone(),
             on_input_context: self.on_input_context.clone(),
             read_only,
+            adjusting: view.adjusting,
             reorderable: self.reorderable,
             syntax_reveal: self.syntax_reveal,
             abbreviations: Rc::new(document.abbreviations.clone()),
@@ -738,6 +741,10 @@ fn use_value_sync(value: Option<Writable<String>>, controller: EditorController,
         let Some(mut value) = value.clone() else {
             return;
         };
+        // Written once, with what the adjustment ends in.
+        if controller.peek(EditorState::is_adjusting) {
+            return;
+        }
         let mut sync = sync.borrow_mut();
         if revision == sync.revision {
             return;

@@ -75,6 +75,7 @@ pub(crate) struct EditorView {
     pub(crate) selection: Option<Selection>,
     pub(crate) caret: Option<CaretRequest>,
     pub(crate) read_only: bool,
+    pub(crate) adjusting: bool,
 }
 
 /// Formatting at the current selection, for toolbars.
@@ -212,6 +213,17 @@ pub(crate) struct EditorState {
     source: Option<(u64, Rc<str>)>,
     /// Atom whose menu is open.
     atom_menu: Option<AtomSlot>,
+    adjusting: Adjusting,
+}
+
+/// A change being tried out, see [`EditorController::adjust`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Adjusting {
+    /// An adjusting edit is being made right now.
+    editing: bool,
+    /// Revision the last adjusting edit left. Any other edit moves past
+    /// it, which ends the adjustment.
+    revision: Option<u64>,
 }
 
 /// Names the teardown of an editor's undo history in profiles.
@@ -276,6 +288,7 @@ impl EditorState {
             outer_history: None,
             source: None,
             atom_menu: None,
+            adjusting: Adjusting::default(),
         }
     }
 
@@ -297,6 +310,12 @@ impl EditorState {
         }
     }
 
+    /// Whether the last thing done here was adjusting a change that is
+    /// not final yet.
+    pub(crate) fn is_adjusting(&self) -> bool {
+        self.adjusting.revision == Some(self.revision)
+    }
+
     pub(crate) fn focused_target(&self) -> Option<TextTarget> {
         self.selection.map(|selection| selection.target)
     }
@@ -307,6 +326,10 @@ impl EditorState {
 
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_record"))]
     fn record(&mut self, group: Option<TextTarget>) {
+        // The step an adjustment takes back was recorded when it began.
+        if self.adjusting.editing && self.is_adjusting() {
+            return;
+        }
         let now = Instant::now();
         let grouped = matches!(
             (group, self.history.group),
@@ -329,6 +352,9 @@ impl EditorState {
     fn changed(&mut self) {
         self.document_mut().ensure_editable();
         self.revision += 1;
+        if self.adjusting.editing {
+            self.adjusting.revision = Some(self.revision);
+        }
     }
 
     const fn request_caret(&mut self, selection: Selection) {
@@ -342,6 +368,11 @@ impl EditorState {
 
     /// Re-issue the current selection so a remounted editor picks it up.
     const fn refresh_caret(&mut self) {
+        // Asking for the caret takes the focus from what adjusts, and
+        // marks leave the field mounted.
+        if self.adjusting.editing {
+            return;
+        }
         if let Some(selection) = self.selection {
             self.request_caret(selection);
         }
@@ -839,6 +870,32 @@ impl EditorController {
 
     pub fn toggle_read_only(&self) {
         self.update(|state| state.read_only = !state.read_only);
+    }
+
+    /// Make an edit that is one more step of the same change, like a
+    /// colour while it is being picked. It shows at once, but the value
+    /// bound to the editor only gets the result, and all of it is taken
+    /// back with one undo, once [`Self::end_adjust`] is called or the
+    /// document is edited in any other way.
+    pub fn adjust(&self, edit: impl FnOnce(&Self)) {
+        self.update(|state| state.adjusting.editing = true);
+        edit(self);
+        self.update(|state| state.adjusting.editing = false);
+    }
+
+    /// Keep what [`Self::adjust`] left.
+    pub fn end_adjust(&self) {
+        if self.is_mounted() && self.peek(|state| state.adjusting.revision.is_some()) {
+            self.update(|state| state.adjusting.revision = None);
+        }
+    }
+
+    /// The markdown with the adjustment in progress, which the bound
+    /// value does not have yet. Hosts that merge text from elsewhere put
+    /// it in first.
+    #[must_use]
+    pub fn adjusted_markdown(&self, dialect: Dialect) -> Option<String> {
+        self.peek(|state| state.is_adjusting().then(|| state.written(dialect)))
     }
 
     // Inline formatting.
@@ -2180,6 +2237,7 @@ impl EditorController {
             selection: state.selection,
             caret: state.caret,
             read_only: state.read_only,
+            adjusting: state.is_adjusting(),
         })
     }
 

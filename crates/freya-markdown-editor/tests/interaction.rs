@@ -382,6 +382,33 @@ fn read_only_press_neither_focuses_nor_selects() {
 }
 
 #[test]
+fn an_adjusted_colour_is_one_change_written_at_the_end() {
+    let mut harness = Harness::new("hello world");
+    let controller = harness.controller;
+    harness.runner.run_in(|| {
+        let target = controller.document().targets()[0];
+        for red in [10, 20, 30] {
+            controller.adjust(|controller| {
+                controller.mark_range(target, 0..5, MarkKind::Color(Rgba::new(red, 0, 0, 255)));
+            });
+        }
+    });
+    harness.settle();
+    assert_eq!(harness.value.peek().as_str(), "hello world");
+    assert!(
+        controller
+            .adjusted_markdown(Dialect::default())
+            .is_some_and(|text| text.contains("#1e0000"))
+    );
+    harness.runner.run_in(|| controller.end_adjust());
+    harness.settle();
+    assert!(harness.value.peek().contains("#1e0000"));
+    harness.runner.run_in(|| controller.undo());
+    harness.settle();
+    assert_eq!(harness.value.peek().trim_end(), "hello world");
+}
+
+#[test]
 fn undo_reverts_a_typing_burst() {
     let mut harness = Harness::new("start");
     let first = harness.block(0);

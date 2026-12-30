@@ -1,5 +1,6 @@
 //! Ready made formatting toolbar driven by an [`EditorController`].
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use freya::icons::lucide;
@@ -32,6 +33,87 @@ enum Menu {
     Insert,
 }
 
+/// What a colour is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorUse {
+    Text,
+    Background,
+}
+
+/// A colour the toolbar asks for, see [`ColorChooser`].
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct ColorRequest {
+    pub purpose: ColorUse,
+    pub current: Option<Rgba>,
+    /// Shown under circles the toolbar already has: only what adjusts a
+    /// colour is needed.
+    pub only_adjust: bool,
+    /// Width to fill, when the toolbar has it set aside.
+    pub width: Option<f32>,
+    controller: EditorController,
+    close: Rc<dyn Fn()>,
+}
+
+impl std::fmt::Debug for ColorRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ColorRequest")
+            .field("purpose", &self.purpose)
+            .field("current", &self.current)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ColorRequest {
+    fn apply(&self, controller: &EditorController, color: Option<Rgba>) {
+        match self.purpose {
+            ColorUse::Text => controller.set_color(color),
+            ColorUse::Background => controller.set_background(color),
+        }
+    }
+
+    /// Take `color` (`None` for the default) and close.
+    pub fn pick(&self, color: Option<Rgba>) {
+        self.apply(&self.controller, color);
+        (self.close)();
+    }
+
+    /// Show `color` while it is adjusted, see [`EditorController::adjust`].
+    pub fn adjust(&self, color: Rgba) {
+        self.controller
+            .adjust(|controller| self.apply(controller, Some(color)));
+    }
+
+    /// Keep the colour last shown.
+    pub fn end(&self) {
+        self.controller.end_adjust();
+    }
+}
+
+/// Builds what the toolbar shows to choose a colour. Without one it
+/// offers the palette of the theme alone.
+#[derive(Clone)]
+pub struct ColorChooser(Rc<dyn Fn(ColorRequest) -> Element>);
+
+impl ColorChooser {
+    #[must_use]
+    pub fn new(build: impl Fn(ColorRequest) -> Element + 'static) -> Self {
+        Self(Rc::new(build))
+    }
+}
+
+impl PartialEq for ColorChooser {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for ColorChooser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ColorChooser").finish_non_exhaustive()
+    }
+}
+
 /// Word style formatting bar for a [`MarkdownEditor`](crate::MarkdownEditor).
 ///
 /// Groups history, block type, fonts, inline marks, colors, links,
@@ -44,6 +126,7 @@ pub struct MarkdownToolbar {
     show_mode_toggle: bool,
     wrap: bool,
     popup_area: Option<Area>,
+    colors: Option<ColorChooser>,
     layout: LayoutData,
     key: DiffKey,
 }
@@ -63,6 +146,7 @@ impl MarkdownToolbar {
             show_mode_toggle: true,
             wrap: true,
             popup_area: None,
+            colors: None,
             layout: LayoutData::default(),
             key: DiffKey::None,
         }
@@ -96,6 +180,13 @@ impl MarkdownToolbar {
     #[must_use]
     pub const fn popup_area(mut self, area: Area) -> Self {
         self.popup_area = Some(area);
+        self
+    }
+
+    /// Choose colours with `chooser` instead of the plain palette.
+    #[must_use]
+    pub fn colors(mut self, chooser: ColorChooser) -> Self {
+        self.colors = Some(chooser);
         self
     }
 }
@@ -291,22 +382,32 @@ impl Component for MarkdownToolbar {
             .into_element(),
         ];
 
-        let color_menu = (*menu.read() == Some(Menu::Color)).then(|| {
-            color_palette(&theme, format.color(), move |color| {
-                controller.set_color(color);
-                let mut menu = menu;
-                menu.set(None);
+        let choose = |which: Menu, purpose: ColorUse, current: Option<Rgba>| {
+            (*menu.read() == Some(which)).then(|| {
+                let request = ColorRequest {
+                    purpose,
+                    current,
+                    only_adjust: false,
+                    width: None,
+                    controller,
+                    close: Rc::new(move || {
+                        let mut menu = menu;
+                        menu.set(None);
+                    }),
+                };
+                match &self.colors {
+                    Some(chooser) => popup_frame(&theme.colors.on_popup())
+                        .padding(12.)
+                        .child((chooser.0)(request))
+                        .into_element(),
+                    None => color_palette(&theme, current, move |color| request.pick(color)),
+                }
             })
-        });
-        let background_menu = (*menu.read() == Some(Menu::Background)).then(|| {
-            color_palette(&theme, format.background(), move |color| {
-                controller.set_background(color);
-                let mut menu = menu;
-                menu.set(None);
-            })
-        });
+        };
+        let color_menu = choose(Menu::Color, ColorUse::Text, format.color());
+        let background_menu = choose(Menu::Background, ColorUse::Background, format.background());
         let paint = [
-            anchored(
+            Anchored::new(
                 ToolButton::new(lucide::baseline(), text.get(Label::TextColor))
                     .enabled(rich)
                     .swatch(format.color().map(Color::from))
@@ -314,8 +415,10 @@ impl Component for MarkdownToolbar {
                     .colors(&theme)
                     .into_element(),
                 color_menu,
-            ),
-            anchored(
+            )
+            .on_dismiss(move || close_menu(Menu::Color))
+            .into_element(),
+            Anchored::new(
                 ToolButton::new(lucide::paint_bucket(), text.get(Label::BackgroundColor))
                     .enabled(rich)
                     .swatch(format.background().map(Color::from))
@@ -323,7 +426,9 @@ impl Component for MarkdownToolbar {
                     .colors(&theme)
                     .into_element(),
                 background_menu,
-            ),
+            )
+            .on_dismiss(move || close_menu(Menu::Background))
+            .into_element(),
             ToolButton::new(
                 lucide::remove_formatting(),
                 text.get(Label::ClearFormatting),

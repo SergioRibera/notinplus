@@ -1105,7 +1105,7 @@ impl Component for TextBlock {
 
         let editor = editable.editor().read();
         let cursor_index = (is_focused && !read_only).then(|| editor.cursor_pos());
-        let highlights = if is_focused {
+        let highlights = if is_focused && !shared.adjusting {
             editor.get_visible_selection(EditorLine::SingleParagraph)
         } else {
             None
