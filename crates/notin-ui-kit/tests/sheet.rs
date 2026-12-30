@@ -149,3 +149,26 @@ fn it_goes_down_to_part_of_the_way_and_then_closes() {
     lift(&mut runner, 780.0);
     assert_eq!(depth(&runner), 0);
 }
+
+#[test]
+fn it_rests_on_the_bottom_after_going_past_where_it_opened() {
+    let mut runner = run(40);
+    let (part, footer) = (top(&runner, "Sheet"), top(&runner, "Footer"));
+    drag(&mut runner, f64::from(part) + 5.0, -200.0);
+    lift(&mut runner, f64::from(part) - 195.0);
+    let whole = f64::from(top(&runner, "Sheet"));
+    drag(&mut runner, whole + 5.0, 350.0);
+    assert!(top(&runner, "Sheet") > part, "lower than where it opened");
+    lift(&mut runner, whole + 355.0);
+    assert!((top(&runner, "Sheet") - part).abs() < 1.0);
+    assert!((top(&runner, "Footer") - footer).abs() < 1.0);
+}
+
+#[test]
+fn a_press_over_it_closes_it() {
+    let mut runner = run(40);
+    std::thread::sleep(Duration::from_millis(400));
+    runner.click_cursor((190.0, 60.0));
+    settle(&mut runner);
+    assert_eq!(depth(&runner), 0);
+}

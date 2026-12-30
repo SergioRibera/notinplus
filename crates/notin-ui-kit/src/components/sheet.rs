@@ -381,11 +381,9 @@ impl Component for SheetCard {
                     .child(Divider::horizontal())
                     .child(footer)
             }));
-        // An offset moves what is inside a rect, not the rect: the card
-        // moves inside one that stays.
-        drag.sheet(rect())
+        let sheet = drag
+            .sheet(rect())
             .width(Size::fill())
-            .offset_y(sunk)
             .child(card)
             .maybe_child((below > 0.0).then(|| {
                 rect()
@@ -398,7 +396,18 @@ impl Component for SheetCard {
                             .width(BorderWidth { top: 0.0, ..sides })
                             .alignment(BorderAlignment::Inner),
                     )
-            }))
+            }));
+        if !self.compact {
+            return sheet;
+        }
+        // What moves it is as tall as the window and never changes size,
+        // see the container of the modal. It takes no presses.
+        rect()
+            .width(Size::fill())
+            .height(Size::px(safe_frame().max_y() + covered_bottom()))
+            .main_align(Alignment::End)
+            .offset_y(sunk)
+            .child(sheet)
     }
 }
 

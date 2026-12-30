@@ -674,14 +674,17 @@ impl Component for ModalOverlay {
             .maybe(body_width.is_some(), |r| {
                 r.width(Size::px(body_width.unwrap_or_default()))
             })
-            .offset_y(rise)
             .scale((scale, scale))
             .child(body);
 
         let card_layer = match placement {
-            ModalPlacement::Manual => body_node.into_element(),
+            ModalPlacement::Manual => body_node.offset_y(rise).into_element(),
             ModalPlacement::Center | ModalPlacement::BottomSheet => {
-                card_container(placement, frame)
+                card_container(placement, frame, height)
+                    // The container moves it, being of one size: a rect
+                    // that hugs its content and gets an offset and another
+                    // height at once is left where the old height put it.
+                    .offset_y(rise)
                     .layer(Layer::OverlayLevel(level + 1))
                     .child(body_node)
                     .into_element()
@@ -729,14 +732,14 @@ impl Component for ModalOverlay {
     }
 }
 
-/// Placement-aware wrapper that positions the card without covering
-/// the full backdrop area — the wrapper hugs the card so empty-space
-/// clicks pass through to the backdrop sibling underneath. `frame` is
-/// the window without its covered edges: centred cards sit in its middle.
+/// Placement-aware wrapper that positions the card; it takes no presses, so
+/// those around the card reach the backdrop sibling underneath. `frame` is
+/// the window without its covered edges, where centred cards sit in the
+/// middle, and `window` the height of all of it.
 /// Sheets rest on the bottom of the window and keep their own content above
 /// the system bar and the keyboard.
 #[cfg_attr(feature = "sismo", sismo::function("kit::modal_card_container"))]
-fn card_container(placement: ModalPlacement, frame: Area) -> Rect {
+fn card_container(placement: ModalPlacement, frame: Area, window: f32) -> Rect {
     match placement {
         ModalPlacement::Center => rect()
             .position(
@@ -747,12 +750,14 @@ fn card_container(placement: ModalPlacement, frame: Area) -> Rect {
             .width(Size::px(frame.width()))
             .height(Size::px(frame.height()))
             .center(),
-        // Bottom sheet spans the full width by convention — a click on
-        // the sheet area is a click "on the card". Above the sheet is
-        // still empty backdrop and dismisses when configured.
+        // As tall as the window, with the sheet at its end: held by its own
+        // bottom, a sheet that changes height stays where the old one put
+        // it. What it leaves free lets presses through to the backdrop.
         ModalPlacement::BottomSheet => rect()
-            .position(Position::new_absolute().bottom(0.0).left(frame.min_x()))
+            .position(Position::new_absolute().top(0.0).left(frame.min_x()))
             .width(Size::px(frame.width()))
+            .height(Size::px(window))
+            .main_align(Alignment::End)
             .cross_align(Alignment::Center),
         // Manual: body owns positioning, wrapper unused (handled by
         // caller emitting `body_node` directly as backdrop sibling).
