@@ -270,6 +270,50 @@ impl ColorPicker {
         self
     }
 
+    /// `failing`'s warning in room enough for any of them; `None` when
+    /// there is nothing to warn about.
+    fn warning(&self, failing: Option<&ContrastCheck>) -> Option<Rect> {
+        let p = palette();
+        let line = |text: Cow<'static, str>| {
+            rect()
+                .width(Size::px(self.width))
+                .horizontal()
+                .content(Content::Flex)
+                .cross_align(Alignment::Center)
+                .spacing(6.0)
+                .child(
+                    Icon::new(freya::icons::lucide::triangle_alert())
+                        .size(14.0)
+                        .color(p.warn),
+                )
+                .child(
+                    label()
+                        .width(Size::flex(1.0))
+                        .text(text)
+                        .font_size(text::LABEL)
+                        .color(p.t2),
+                )
+        };
+        let longest = self
+            .checks
+            .iter()
+            .map(|check| &check.warning)
+            .max_by_key(|warning| warning.chars().count())?;
+        Some(
+            rect()
+                .width(Size::px(self.width))
+                .child(
+                    line(longest.clone())
+                        .opacity(0.0)
+                        .a11y_role(AccessibilityRole::GenericContainer),
+                )
+                .maybe_child(failing.map(|check| {
+                    line(check.warning.clone())
+                        .position(Position::new_absolute().top(0.0).left(0.0))
+                })),
+        )
+    }
+
     /// Whether the chosen colour is none of the circles.
     fn is_other(&self) -> bool {
         self.current
@@ -578,29 +622,14 @@ impl Component for ColorPicker {
                         .into_element()
                 }))
         });
-        let warning = picker
+        let failing = picker
             .current
-            .and_then(|color| self.checks.iter().find(|check| check.fails(color)))
-            .map(|check| {
-                rect()
-                    .width(Size::px(self.width))
-                    .horizontal()
-                    .content(Content::Flex)
-                    .cross_align(Alignment::Center)
-                    .spacing(6.0)
-                    .child(
-                        Icon::new(freya::icons::lucide::triangle_alert())
-                            .size(14.0)
-                            .color(p.warn),
-                    )
-                    .child(
-                        label()
-                            .width(Size::flex(1.0))
-                            .text(check.warning.clone())
-                            .font_size(text::LABEL)
-                            .color(p.t2),
-                    )
-            });
+            .and_then(|color| self.checks.iter().find(|check| check.fails(color)));
+        // While a colour is adjusted the warning comes and goes: its room
+        // is kept, or the area would move under the finger.
+        let warning = (*open.read() || failing.is_some())
+            .then(|| self.warning(failing))
+            .flatten();
         rect()
             .width(Size::px(self.width))
             .spacing(10.0)

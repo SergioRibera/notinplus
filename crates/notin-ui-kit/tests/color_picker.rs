@@ -95,3 +95,37 @@ fn any_other_colour_shows_while_adjusted_and_is_kept_at_the_end() {
     assert_eq!(*log.borrow(), ["adjust", "pick false", "end"]);
     assert_eq!(saved.borrow().len(), 1);
 }
+
+/// How tall the picker is, and whether it warns.
+fn measured(runner: &TestingRunner) -> (f32, bool) {
+    let height = runner
+        .find_many(|node, _| {
+            let area = node.layout().area;
+            ((area.width() - ColorPicker::WIDTH).abs() < 0.5).then(|| area.height())
+        })
+        .into_iter()
+        .fold(0.0, f32::max);
+    let warnings = runner.find_many(|_, element| {
+        Label::try_downcast(element).filter(|label| label.text == "Hard to read")
+    });
+    (height, warnings.len() > 1)
+}
+
+#[test]
+fn warning_about_a_colour_moves_nothing() {
+    let (log, saved) = (Log::default(), Log::default());
+    let mut runner = run(None, &log, &saved);
+    runner.click_cursor((12.0 + 42.0 * 5.5, 72.0));
+    runner.sync_and_update();
+    // Nearly black, then nearly white, which is what it is read against.
+    runner.click_cursor((150.0, 220.0));
+    runner.sync_and_update();
+    let (dark, warned) = measured(&runner);
+    assert!(!warned);
+    runner.click_cursor((20.0, 110.0));
+    runner.sync_and_update();
+    shot(&mut runner, "picker_warns.png");
+    let (pale, warned) = measured(&runner);
+    assert!(warned);
+    assert!((dark - pale).abs() < 0.5, "{dark} became {pale}");
+}
