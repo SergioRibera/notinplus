@@ -17886,7 +17886,7 @@ rec {
           }
           {
             name = "zudp";
-            packageId = "zudp 0.4.2";
+            packageId = "zudp 0.6.0";
             usesDefaultFeatures = false;
             features = [ "security" "discovery" "relay" ];
           }
@@ -24058,7 +24058,7 @@ rec {
           }
           {
             name = "quinn-udp";
-            packageId = "quinn-udp";
+            packageId = "quinn-udp 0.5.16";
             rename = "udp";
             usesDefaultFeatures = false;
             features = [ "tracing" ];
@@ -24239,7 +24239,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "ring" "rustls-ring" ];
       };
-      "quinn-udp" = rec {
+      "quinn-udp 0.5.16" = rec {
         crateName = "quinn-udp";
         version = "0.5.16";
         edition = "2021";
@@ -24285,6 +24285,50 @@ rec {
           "direct-log" = [ "dep:log" ];
           "log" = [ "tracing/log" ];
           "tracing" = [ "dep:tracing" ];
+        };
+        resolvedDefaultFeatures = [ "tracing" ];
+      };
+      "quinn-udp 0.6.3" = rec {
+        crateName = "quinn-udp";
+        version = "0.6.3";
+        edition = "2024";
+        sha256 = "0iwjydhj5655kb3f88rav6clncrpf3kxwa5j5i2i2bjca631q2a7";
+        libName = "quinn_udp";
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "socket2";
+            packageId = "socket2 0.6.5";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_System_IO" "Win32_Networking_WinSock" ];
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        features = {
+          "default" = [ "tracing" "tracing-log" ];
+          "log" = [ "dep:log" ];
+          "tracing" = [ "dep:tracing" ];
+          "tracing-log" = [ "tracing/log" ];
         };
         resolvedDefaultFeatures = [ "tracing" ];
       };
@@ -28223,7 +28267,7 @@ rec {
           "sodiumoxide" = [ "dep:sodiumoxide" ];
           "xchachapoly" = [ "chacha20poly1305" "default-resolver" ];
         };
-        resolvedDefaultFeatures = [ "aes-gcm" "blake2" "chacha20poly1305" "curve25519-dalek" "default" "default-resolver" "sha2" ];
+        resolvedDefaultFeatures = [ "aes-gcm" "blake2" "chacha20poly1305" "curve25519-dalek" "default" "default-resolver" "risky-raw-split" "sha2" ];
       };
       "socket2 0.5.10" = rec {
         crateName = "socket2";
@@ -40197,11 +40241,11 @@ rec {
         };
         resolvedDefaultFeatures = [ "discovery" "security" ];
       };
-      "zudp 0.4.2" = rec {
+      "zudp 0.6.0" = rec {
         crateName = "zudp";
-        version = "0.4.2";
+        version = "0.6.0";
         edition = "2024";
-        sha256 = "1nibn1f24m5zzlk0lyz8wh9scs0dqx14jhqmgpdk213qri15lifr";
+        sha256 = "0dwdsgqal5qdjvdbjja97p3nkj6rwcsc5sgf57vnc09yayk53lb7";
         dependencies = [
           {
             name = "bytes";
@@ -40212,19 +40256,44 @@ rec {
             packageId = "dashmap";
           }
           {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+          }
+          {
             name = "if-addrs";
             packageId = "if-addrs";
             optional = true;
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
           }
           {
             name = "parking_lot";
             packageId = "parking_lot";
           }
           {
+            name = "quinn-udp";
+            packageId = "quinn-udp 0.6.3";
+            usesDefaultFeatures = false;
+            features = [ "tracing" ];
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
+            optional = true;
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+            optional = true;
+          }
+          {
             name = "snow";
             packageId = "snow";
             optional = true;
-            features = [ "default-resolver" ];
+            features = [ "default-resolver" "risky-raw-split" ];
           }
           {
             name = "socket2";
@@ -40246,6 +40315,11 @@ rec {
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Networking_WinSock" "Win32_System_IO" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+          }
         ];
         devDependencies = [
           {
@@ -40259,11 +40333,13 @@ rec {
           }
         ];
         features = {
+          "aws-lc-rs" = [ "security" "dep:aws-lc-rs" ];
+          "bench-internals" = [ "security" ];
           "bitcode" = [ "dep:bitcode" ];
           "discovery" = [ "dep:if-addrs" ];
           "relay" = [ "security" ];
           "rkyv" = [ "dep:rkyv" ];
-          "security" = [ "dep:snow" ];
+          "security" = [ "dep:snow" "dep:ring" "dep:zeroize" "dep:rayon" ];
           "serde" = [ "dep:serde" "dep:postcard" ];
           "wincode" = [ "dep:wincode" ];
         };

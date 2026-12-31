@@ -35,8 +35,8 @@ const BULK_STREAM: u16 = 3;
 const PART_SIZE: usize = 256 * 1024;
 /// Most parts one payload may have (256 MB).
 const MAX_PARTS: u32 = 1024;
-/// Pause between parts: zudp sends without flow control, so bulk
-/// transfers are paced here (about 12 MB/s).
+/// Pause between parts, so a bulk transfer leaves room for the rest of
+/// the link (about 12 MB/s). A slower link holds the sender back.
 const PART_PAUSE: Duration = Duration::from_millis(20);
 /// The same through a relay, which caps every client at 2000 frames
 /// and 4 MB a second (about 1.7 MB/s).
@@ -59,7 +59,7 @@ const ASSEMBLY_TIMEOUT: Duration = Duration::from_secs(60);
 /// Packets per second a peer may send before zudp drops them; parts
 /// burst well above zudp's default of 1000.
 const MAX_PPS: f64 = 50_000.0;
-/// Frames kept per stream for retransmission, enough for a few parts.
+/// Frames a stream may have on their way at once, enough for a few parts.
 const SENT_BUFFER: usize = 4096;
 
 enum Cmd {

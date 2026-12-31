@@ -5540,7 +5540,7 @@ dependencies = [
  "tokio",
  "tracing",
  "wincode",
- "zudp 0.4.2",
+ "zudp 0.6.0",
 ]
 
 [[package]]
@@ -6944,7 +6944,7 @@ dependencies = [
  "cfg_aliases",
  "pin-project-lite",
  "quinn-proto",
- "quinn-udp",
+ "quinn-udp 0.5.16",
  "rustc-hash 2.1.3",
  "rustls",
  "socket2 0.6.5",
@@ -6985,6 +6985,19 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
+ "socket2 0.6.5",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "quinn-udp"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47091c86514c2e11452cb228dee77037334b99d92a23e4c69aa5982261f39247"
+dependencies = [
+ "cfg_aliases",
+ "libc",
  "socket2 0.6.5",
  "tracing",
  "windows-sys 0.61.2",
@@ -11072,19 +11085,25 @@ dependencies = [
 
 [[package]]
 name = "zudp"
-version = "0.4.2"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9455a42cc780431db7d15434942c70d68a613e4e87b0a26fdbf54225cb02bda"
+checksum = "67d151a6573e0166f729eee9c234e3d9c869c73d4949b9da960d17aaf0d38d37"
 dependencies = [
  "bytes",
  "dashmap",
+ "getrandom 0.4.3",
  "if-addrs",
+ "libc",
  "parking_lot",
+ "quinn-udp 0.6.3",
+ "rayon",
+ "ring",
  "snow",
  "socket2 0.5.10",
  "tokio",
  "tracing",
  "windows-sys 0.60.2",
+ "zeroize",
 ]
 
 [[package]]
