@@ -302,7 +302,7 @@ impl<R: Replica> SyncEngine<R> {
                 continue;
             }
             match remote.get(&doc) {
-                Some(theirs) if *theirs == local => {}
+                Some(theirs) if R::same_version(theirs, &local) => {}
                 Some(theirs) => match self.replica.doc_updates_since(doc, theirs) {
                     Ok(bytes) if bytes.is_empty() => {}
                     Ok(bytes) => {
@@ -413,7 +413,7 @@ impl<R: Replica> SyncEngine<R> {
         let Some(mine) = self.replica.doc_version(doc) else {
             return Ok(None);
         };
-        if theirs.as_ref() == Some(&mine) {
+        if theirs.as_ref().is_some_and(|t| R::same_version(t, &mine)) {
             return Ok(None);
         }
         let snapshot = |engine: &Self| {
@@ -522,7 +522,7 @@ impl<R: Replica> SyncEngine<R> {
                 continue;
             };
             heard_any = true;
-            if *theirs != local {
+            if !R::same_version(theirs, &local) {
                 return DocStatus::Pending;
             }
         }

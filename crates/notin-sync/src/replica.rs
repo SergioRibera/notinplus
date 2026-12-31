@@ -171,6 +171,12 @@ pub trait Replica {
     /// Current marker for one document, `None` when absent.
     fn doc_version(&self, doc: DocId) -> Option<Version>;
 
+    /// Whether two markers stand for the same content. Override it when
+    /// equal content can have different bytes.
+    fn same_version(a: &Version, b: &Version) -> bool {
+        a == b
+    }
+
     /// Changes a replica at `since` is missing. Empty when none.
     ///
     /// # Errors
@@ -207,6 +213,10 @@ pub trait Replica {
 /// A replica behind a lock, so several engines can share one library.
 impl<R: Replica> Replica for std::sync::Arc<std::sync::Mutex<R>> {
     type Error = R::Error;
+
+    fn same_version(a: &Version, b: &Version) -> bool {
+        R::same_version(a, b)
+    }
 
     #[cfg_attr(feature = "sismo", sismo::function("sync::replica::locked_docs"))]
     fn docs(&self) -> Vec<(DocId, Version)> {

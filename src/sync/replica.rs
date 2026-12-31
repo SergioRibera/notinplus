@@ -173,6 +173,10 @@ fn with_live<T>(item: ItemId, f: impl FnOnce(&Doc) -> T) -> Option<T> {
 impl Replica for LibraryReplica {
     type Error = ReplicaError;
 
+    fn same_version(a: &Version, b: &Version) -> bool {
+        Doc::same_version(&a.0, &b.0)
+    }
+
     #[sismo::function("sync::replica::docs")]
     fn docs(&self) -> Vec<(DocId, Version)> {
         let Ok(lib) = Self::open() else {
@@ -201,7 +205,7 @@ impl Replica for LibraryReplica {
     fn doc_updates_since(&self, doc: DocId, since: &Version) -> Result<Vec<u8>, ReplicaError> {
         let item = ItemId(doc.0);
         let updates = |doc: &Doc| {
-            if doc.version() == since.0 {
+            if Doc::same_version(&doc.version(), &since.0) {
                 Ok(Vec::new())
             } else {
                 doc.updates_since(&since.0)

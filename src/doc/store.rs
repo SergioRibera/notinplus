@@ -186,6 +186,17 @@ impl DocStore {
         self.doc.oplog_vv().encode()
     }
 
+    /// Whether two encoded versions hold the same changes. The bytes
+    /// follow the order of a hash map, so they can differ when the
+    /// changes do not.
+    pub(super) fn same_version(a: &[u8], b: &[u8]) -> bool {
+        a == b
+            || matches!(
+                (VersionVector::decode(a), VersionVector::decode(b)),
+                (Ok(a), Ok(b)) if a == b
+            )
+    }
+
     /// Every change this store knows that `version` does not.
     #[sismo::function("doc_store::updates_since")]
     pub(super) fn updates_since(&self, version: &[u8]) -> Result<Vec<u8>, DocError> {

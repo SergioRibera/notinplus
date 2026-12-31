@@ -283,6 +283,13 @@ impl Doc {
         self.store.version()
     }
 
+    /// Whether two results of [`Self::version`] hold the same changes:
+    /// compare them with this, not byte by byte.
+    #[must_use]
+    pub fn same_version(a: &[u8], b: &[u8]) -> bool {
+        DocStore::same_version(a, b)
+    }
+
     /// Changes this doc knows that a replica at `version` does not.
     ///
     /// # Errors
@@ -1636,6 +1643,31 @@ mod tests {
         assert!(a.find_stroke(sb).is_some());
         assert!(a.layer(lb).is_some());
         assert_eq!(a.brushes.len(), 2);
+    }
+
+    /// The same changes that arrived in another order.
+    #[test]
+    fn the_order_changes_arrive_in_does_not_make_another_version() {
+        let base = Doc::default();
+        let updates: Vec<Vec<u8>> = (0..24)
+            .map(|n| {
+                let mut other = base.clone();
+                other.add_layer(format!("from {n}"));
+                other.updates_since(&base.version()).unwrap()
+            })
+            .collect();
+        let (mut a, mut b) = (base.clone(), base);
+        for update in &updates {
+            a.import_updates(update).unwrap();
+        }
+        for update in updates.iter().rev() {
+            b.import_updates(update).unwrap();
+        }
+        assert_ne!(a.version(), b.version(), "the bytes follow the order");
+        assert!(Doc::same_version(&a.version(), &b.version()));
+
+        b.add_layer("one more");
+        assert!(!Doc::same_version(&a.version(), &b.version()));
     }
 
     #[test]
