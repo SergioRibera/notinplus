@@ -888,6 +888,8 @@ fn html_attribute(value: &str) -> String {
 fn escape_text(text: &str, mut line_start: bool, context: InlineContext) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     let chars: Vec<char> = text.chars().collect();
+    // Where the `.` or `)` of what would start a numbered list is.
+    let mut list_marker = None;
     for (index, &ch) in chars.iter().enumerate() {
         let next = chars.get(index + 1).copied();
         if ch == '\n' {
@@ -915,10 +917,8 @@ fn escape_text(text: &str, mut line_start: bool, context: InlineContext) -> Stri
                 out.push(ch);
                 continue;
             }
-            if let Some(digits) = ordered_marker_digits(&rest) {
-                out.extend(&chars[index..index + digits]);
-                out.push('\\');
-                continue;
+            if context != InlineContext::TableCell {
+                list_marker = ordered_marker_digits(&rest).map(|digits| index + digits);
             }
         }
         let escape = match ch {
@@ -927,7 +927,7 @@ fn escape_text(text: &str, mut line_start: bool, context: InlineContext) -> Stri
             '=' => next == Some('='),
             '&' => looks_like_entity(&chars[index + 1..]),
             '!' => next == Some('['),
-            _ => false,
+            _ => list_marker == Some(index),
         };
         if escape {
             out.push('\\');
@@ -953,8 +953,11 @@ fn needs_line_start_escape(rest: &str) -> bool {
 /// Length of a leading `123.` / `123)` marker that would start a list.
 fn ordered_marker_digits(rest: &str) -> Option<usize> {
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    let after = rest[digits..].chars().next();
-    (digits > 0 && digits <= 9 && matches!(after, Some('.' | ')'))).then_some(digits)
+    let mut after = rest[digits..].chars();
+    let marker = matches!(after.next(), Some('.' | ')'));
+    // `98.9` is a number: only a space makes a list of it.
+    let alone = after.next().is_none_or(char::is_whitespace);
+    (digits > 0 && digits <= 9 && marker && alone).then_some(digits)
 }
 
 fn looks_like_entity(rest: &[char]) -> bool {
@@ -1040,6 +1043,23 @@ mod tests {
             md(vec![BlockKind::Paragraph(inline)], Dialect::Rich),
             "see [docs](<https://x.dev/a b>)\n"
         );
+    }
+
+    #[test]
+    fn numbers_keep_their_decimals() {
+        for text in ["98.9", "1234.56 kg", "12.", "12. doce", "3) tres", "10"] {
+            let written = md(
+                vec![BlockKind::Paragraph(Inline::from(text))],
+                Dialect::default(),
+            );
+            let read = Document::parse(&written);
+            let BlockKind::Paragraph(content) = &read.blocks()[0].kind else {
+                panic!("{text} became something else: {written}");
+            };
+            assert_eq!(content.text(), text, "{written}");
+        }
+        assert_eq!(escape_text("98.9", true, InlineContext::TableCell), "98.9");
+        assert_eq!(escape_text("98.", true, InlineContext::TableCell), "98.");
     }
 
     #[test]
