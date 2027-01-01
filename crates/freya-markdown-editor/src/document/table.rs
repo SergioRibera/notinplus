@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use super::Inline;
-use super::calc::{ColumnRef, Expr, Number};
+use super::calc::{ColumnRef, Expr, Number, Operands};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ColumnAlign {
@@ -145,6 +145,23 @@ impl ComputedColumn {
     }
 }
 
+/// A value of the table formulas elsewhere point at by its id, wherever
+/// its column or its row goes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Pin {
+    pub id: String,
+    pub column: Column,
+    pub what: Pinned,
+}
+
+/// What of a column a [`Pin`] is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pinned {
+    Total(Summary),
+    /// The cell in this row, the header being row `0`.
+    Cell(usize),
+}
+
 /// A column of the table as shown: typed or computed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Column {
@@ -157,11 +174,13 @@ pub enum Column {
 pub type ComputedCell = Option<Number>;
 
 /// A total as shown under a column.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Total {
     pub summary: Summary,
     /// The number, count or percentage as text.
     pub text: String,
+    /// The same as a number, when there is one.
+    pub number: Option<Number>,
     /// Cells with text the total could not read as a number, left out.
     pub skipped: usize,
 }
@@ -208,6 +227,10 @@ pub struct Table {
     /// One per data column.
     summaries: Vec<Option<Summary>>,
     computed: Vec<ComputedColumn>,
+    name: Option<String>,
+    pins: Vec<Pin>,
+    /// Lines of the spec this version does not know, written back as read.
+    unknown: Vec<String>,
 }
 
 impl Default for Table {
@@ -274,6 +297,9 @@ impl Table {
             check_column: false,
             summaries: vec![None; columns],
             computed: Vec::new(),
+            name: None,
+            pins: Vec::new(),
+            unknown: Vec::new(),
         }
     }
 
@@ -302,6 +328,9 @@ impl Table {
             check_column: false,
             summaries: vec![None; width],
             computed: Vec::new(),
+            name: None,
+            pins: Vec::new(),
+            unknown: Vec::new(),
         }
     }
 
@@ -340,6 +369,17 @@ impl Table {
             *first = Inline::from(UNCHECKED);
         }
         self.rows.insert(at, row);
+        self.place_rows(|row| Some(if row >= at { row + 1 } else { row }));
+    }
+
+    /// Take the values pinned to a row along with it.
+    fn place_rows(&mut self, place: impl Fn(usize) -> Option<usize>) {
+        self.pins.retain_mut(|pin| {
+            let Pinned::Cell(row) = &mut pin.what else {
+                return true;
+            };
+            place(*row).map(|to| *row = to).is_some()
+        });
     }
 
     /// Insert an empty column. The check column stays first.
@@ -365,6 +405,11 @@ impl Table {
             return false;
         }
         self.rows.remove(row);
+        self.place_rows(|other| match other.cmp(&row) {
+            Ordering::Less => Some(other),
+            Ordering::Equal => None,
+            Ordering::Greater => Some(other - 1),
+        });
         true
     }
 
@@ -399,6 +444,7 @@ impl Table {
             return false;
         }
         self.rows.insert(row + 1, self.rows[row].clone());
+        self.place_rows(|other| Some(if other > row { other + 1 } else { other }));
         true
     }
 
@@ -428,6 +474,7 @@ impl Table {
         }
         let row = self.rows.remove(from);
         self.rows.insert(to, row);
+        self.place_rows(|row| Some(moved_index(row, from, to)));
         true
     }
 
@@ -491,6 +538,7 @@ impl Table {
             rows.push(self.rows[row].clone());
         }
         self.rows = rows;
+        self.place_rows(|row| places.get(row).copied());
         Some(places)
     }
 
@@ -519,6 +567,12 @@ impl Table {
                 Some((reference, place(column), self.column_name(column)))
             })
             .collect();
+        self.pins.retain_mut(|pin| {
+            let Column::Data(column) = &mut pin.column else {
+                return true;
+            };
+            place(*column).map(|to| *column = to).is_some()
+        });
         change(self);
         let moved: Vec<(ColumnRef, ColumnRef)> = used
             .into_iter()
@@ -708,7 +762,135 @@ impl Table {
             return false;
         }
         self.computed.remove(index);
+        self.pins.retain_mut(|pin| match &mut pin.column {
+            Column::Computed(column) if *column == index => false,
+            Column::Computed(column) if *column > index => {
+                *column -= 1;
+                true
+            }
+            _ => true,
+        });
         true
+    }
+
+    // Values used elsewhere.
+
+    /// The name given to the table, if any.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Name the table, or go back to being called like its heading with an
+    /// empty name.
+    pub fn set_name(&mut self, name: &str) -> bool {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = (!name.is_empty()).then_some(name);
+        let changed = self.name != name;
+        self.name = name;
+        changed
+    }
+
+    #[must_use]
+    pub fn pins(&self) -> &[Pin] {
+        &self.pins
+    }
+
+    /// The id of the pin on `what` of `column`, pinning it as `fresh` when
+    /// it had none.
+    pub fn pin(&mut self, column: Column, what: Pinned, fresh: impl FnOnce() -> String) -> String {
+        if let Some(pin) = self
+            .pins
+            .iter()
+            .find(|pin| pin.column == column && pin.what == what)
+        {
+            return pin.id.clone();
+        }
+        let id = fresh();
+        self.pins.push(Pin {
+            id: id.clone(),
+            column,
+            what,
+        });
+        id
+    }
+
+    /// Every column as shown, left to right.
+    pub fn shown_columns(&self) -> impl Iterator<Item = Column> + use<> {
+        (0..self.columns.len())
+            .map(Column::Data)
+            .chain((0..self.computed.len()).map(Column::Computed))
+    }
+
+    /// What `column` is called.
+    #[must_use]
+    pub fn shown_name(&self, column: Column) -> String {
+        match column {
+            Column::Data(index) => self.column_name(index),
+            Column::Computed(index) => self
+                .computed
+                .get(index)
+                .map(|column| column.header.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The column called `name` or `#n`.
+    #[must_use]
+    pub fn column_named(&self, name: &str) -> Option<Column> {
+        let reference = name
+            .strip_prefix('#')
+            .and_then(|index| index.parse().ok())
+            .map_or_else(|| ColumnRef::Header(name.to_owned()), ColumnRef::Index);
+        self.data_column(&reference)
+            .map(Column::Data)
+            .or_else(|| self.computed_column(&reference).map(Column::Computed))
+    }
+
+    /// The number `what` of `column` is, with the computed columns as
+    /// `evaluated` says.
+    #[must_use]
+    pub fn number_of(&self, evaluated: &Evaluated, column: Column, what: Pinned) -> Option<Number> {
+        match what {
+            Pinned::Cell(row) => self.shown_number(evaluated, column, row),
+            Pinned::Total(summary) => self.total(evaluated, column, summary).number,
+        }
+    }
+
+    /// The number in `row` of `column`, typed or computed.
+    fn shown_number(&self, evaluated: &Evaluated, column: Column, row: usize) -> Option<Number> {
+        match column {
+            Column::Data(column) => self.cell_number(row, column),
+            Column::Computed(column) => {
+                *evaluated.computed.get(column)?.get(row.checked_sub(1)?)?
+            }
+        }
+    }
+
+    /// The total `summary` of `column`, shown under it or not.
+    #[must_use]
+    pub fn total(&self, evaluated: &Evaluated, column: Column, summary: Summary) -> Total {
+        let number = |row| self.shown_number(evaluated, column, row);
+        let unread = |row: usize| match column {
+            Column::Data(column) => self.cell_is_unread(row, column),
+            Column::Computed(column) => evaluated
+                .unread
+                .get(column)
+                .and_then(|rows| rows.get(row - 1))
+                .is_some_and(Option::is_some),
+        };
+        let (text, value) = match column {
+            Column::Data(column) => {
+                self.total_of(summary, number, |row| self.cell_is_filled(row, column))
+            }
+            Column::Computed(_) => self.total_of(summary, number, |row| number(row).is_some()),
+        };
+        Total {
+            summary,
+            text,
+            number: value,
+            skipped: self.skipped(summary, unread),
+        }
     }
 
     /// Header text of a data column, trimmed.
@@ -764,6 +946,23 @@ impl Table {
         self.computed
             .iter()
             .position(|column| column.header.trim().to_lowercase() == name)
+    }
+
+    /// Whether computed column `reader` needs computed column `read`,
+    /// which comes before it.
+    pub(super) fn reads_computed(&self, reader: usize, read: usize) -> bool {
+        self.computed
+            .get(reader)
+            .and_then(ComputedColumn::expr)
+            .is_some_and(|expr| {
+                expr.columns().into_iter().any(|reference| {
+                    self.data_column(reference).is_none()
+                        && self
+                            .computed_column(reference)
+                            .filter(|other| *other < reader)
+                            .is_some_and(|other| other == read || self.reads_computed(other, read))
+                })
+            })
     }
 
     /// The number in a typed body cell, whatever its unit.
@@ -823,38 +1022,18 @@ impl Table {
             let expr = column.expr();
             let values: Vec<ComputedCell> = (0..body)
                 .map(|body_row| {
-                    let row = body_row + 1;
-                    let expr = expr.as_ref()?;
-                    let operands: Vec<(&ColumnRef, Number)> = expr
-                        .columns()
-                        .into_iter()
-                        .map(|reference| {
-                            let number = self.data_column(reference).map_or_else(
-                                || {
-                                    self.computed_column(reference)
-                                        .filter(|other| *other < index)
-                                        .and_then(|other| computed[other][body_row])
-                                },
-                                |data| self.cell_number(row, data),
-                            );
-                            number.map(|number| (reference, number))
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    let value = expr.eval(&|reference| {
-                        operands
-                            .iter()
-                            .find(|(known, _)| *known == reference)
-                            .map(|(_, number)| number.value)
-                    })?;
-                    Some(Number::result(
-                        value,
-                        operands.iter().map(|(_, n)| n.decimals).max().unwrap_or(0),
-                        operands.iter().any(|(_, n)| n.comma),
-                    ))
+                    expr.as_ref()?.evaluate(&RowOperands {
+                        table: self,
+                        computed: &computed[..index],
+                        row: body_row + 1,
+                    })
                 })
                 .collect();
             let culprits = (0..body)
                 .map(|body_row| {
+                    if values[body_row].is_some() {
+                        return None;
+                    }
                     expr.as_ref()?.columns().into_iter().find_map(|reference| {
                         self.data_column(reference).map_or_else(
                             || {
@@ -870,34 +1049,19 @@ impl Table {
             computed.push(values);
             unread.push(culprits);
         }
-        let mut totals = Vec::with_capacity(self.columns.len() + self.computed.len());
-        for (column, summary) in self.summaries.iter().enumerate() {
-            totals.push(summary.map(|summary| Total {
-                summary,
-                text: self.total_of(
-                    summary,
-                    |row| self.cell_number(row, column),
-                    |row| self.cell_is_filled(row, column),
-                ),
-                skipped: self.skipped(summary, |row| self.cell_is_unread(row, column)),
-            }));
-        }
-        for (index, column) in self.computed.iter().enumerate() {
-            totals.push(column.summary.map(|summary| Total {
-                summary,
-                text: self.total_of(
-                    summary,
-                    |row| computed[index][row - 1],
-                    |row| computed[index][row - 1].is_some(),
-                ),
-                skipped: self.skipped(summary, |row| unread[index][row - 1].is_some()),
-            }));
-        }
-        Evaluated {
+        let mut evaluated = Evaluated {
             computed,
             unread,
-            totals,
-        }
+            totals: Vec::new(),
+        };
+        evaluated.totals = self
+            .shown_columns()
+            .map(|column| {
+                let summary = self.summary(column)?;
+                Some(self.total(&evaluated, column, summary))
+            })
+            .collect();
+        evaluated
     }
 
     /// How many of the rows a numeric total looks at are `unread`.
@@ -917,38 +1081,50 @@ impl Table {
         summary: Summary,
         number: impl Fn(usize) -> Option<Number>,
         filled: impl Fn(usize) -> bool,
-    ) -> String {
+    ) -> (String, Option<Number>) {
         let rows = self.rows_in(summary.scope);
         let numbers: Vec<Number> = rows.iter().filter_map(|row| number(*row)).collect();
         let decimals = numbers.iter().map(|n| n.decimals).max().unwrap_or(0);
         let comma = numbers.iter().any(|n| n.comma);
         let values: Vec<f64> = numbers.iter().map(|n| n.value).collect();
-        let count = |n: usize| n.to_string();
-        let percent = |part: usize| {
-            if rows.is_empty() {
-                "0 %".to_owned()
-            } else {
-                format!("{} %", (part as f64 / rows.len() as f64 * 100.).round())
-            }
+        let plain = |value: f64| Number {
+            value,
+            decimals: 0,
+            comma: false,
         };
-        let fixed = |value: f64| Number::format(value, decimals, comma);
+        let count = |n: usize| (n.to_string(), Some(plain(n as f64)));
+        let percent = |part: usize| {
+            let share = if rows.is_empty() {
+                0.
+            } else {
+                (part as f64 / rows.len() as f64 * 100.).round()
+            };
+            (format!("{share} %"), Some(plain(share)))
+        };
+        let number = |value: f64| Number {
+            value,
+            decimals,
+            comma,
+        };
+        let fixed = |value: f64| (Number::format(value, decimals, comma), Some(number(value)));
         let loose = |value: f64| {
             let text = Number::format(value, decimals.max(2), comma);
             let separator = if comma { ',' } else { '.' };
-            if text.contains(separator) {
+            let text = if text.contains(separator) {
                 text.trim_end_matches('0')
                     .trim_end_matches(separator)
                     .to_owned()
             } else {
                 text
-            }
+            };
+            (text, Some(Number::result(value, decimals, comma)))
         };
         match summary.op {
             Aggregate::CountAll => count(rows.len()),
             Aggregate::CountFilled => count(rows.iter().filter(|row| filled(**row)).count()),
             Aggregate::CountEmpty => count(rows.iter().filter(|row| !filled(**row)).count()),
             Aggregate::Sum => fixed(values.iter().sum()),
-            Aggregate::Average | Aggregate::Median if values.is_empty() => String::new(),
+            Aggregate::Average | Aggregate::Median if values.is_empty() => Default::default(),
             Aggregate::Average => loose(values.iter().sum::<f64>() / values.len() as f64),
             Aggregate::Median => {
                 let mut sorted = values;
@@ -1001,7 +1177,12 @@ impl Table {
     /// Whether the table has anything beyond typed cells.
     #[must_use]
     pub fn has_spec(&self) -> bool {
-        self.check_column || self.summaries.iter().any(Option::is_some) || !self.computed.is_empty()
+        self.check_column
+            || self.summaries.iter().any(Option::is_some)
+            || !self.computed.is_empty()
+            || self.name.is_some()
+            || !self.pins.is_empty()
+            || !self.unknown.is_empty()
     }
 
     /// How a data column is named in the spec: its header unless that is
@@ -1027,6 +1208,9 @@ impl Table {
     #[must_use]
     pub fn spec_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
+        if let Some(name) = &self.name {
+            lines.push(format!("name: {name}"));
+        }
         if self.check_column {
             lines.push("check: 1".to_owned());
         }
@@ -1053,6 +1237,20 @@ impl Table {
                 lines.push(calc(computed.header.clone(), summary));
             }
         }
+        for pin in &self.pins {
+            let column = match pin.column {
+                Column::Data(column) => self.spec_ref(column),
+                Column::Computed(_) => self.shown_name(pin.column),
+            };
+            let what = match pin.what {
+                Pinned::Total(summary) => {
+                    format!("{} {}", summary.op.key(), summary.scope.key())
+                }
+                Pinned::Cell(row) => format!("row {row}"),
+            };
+            lines.push(format!("value: {} {what} {column}", pin.id));
+        }
+        lines.extend(self.unknown.iter().cloned());
         lines
     }
 
@@ -1063,6 +1261,7 @@ impl Table {
     pub fn apply_spec(&mut self, lines: &str) {
         let mut calcs: Vec<(String, Summary)> = Vec::new();
         let mut check = None;
+        let mut pins: Vec<(String, Pinned, String)> = Vec::new();
         for line in lines.lines() {
             let Some((key, value)) = line.split_once(':') else {
                 continue;
@@ -1095,7 +1294,11 @@ impl Table {
                     let scope = Scope::from_key(scope.trim()).unwrap_or_default();
                     calcs.push((name.trim().to_owned(), Summary { op, scope }));
                 }
-                _ => {}
+                "name" => {
+                    self.set_name(value);
+                }
+                "value" => pins.extend(read_pin(value)),
+                _ => self.unknown.push(line.trim().to_owned()),
             }
         }
         let reference = |name: &str| {
@@ -1131,6 +1334,60 @@ impl Table {
             } else if let Some(column) = self.computed_column(&reference(&name)) {
                 self.computed[column].summary = Some(summary);
             }
+        }
+        for (id, what, column) in pins {
+            if let Some(column) = self.column_named(&column) {
+                self.pins.push(Pin { id, column, what });
+            }
+        }
+    }
+}
+
+/// The `id what column` of a `value:` line.
+fn read_pin(line: &str) -> Option<(String, Pinned, String)> {
+    let mut parts = line.splitn(4, ' ');
+    let (id, op, scope, column) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let what = if op == "row" {
+        Pinned::Cell(scope.parse().ok().filter(|row| *row > 0)?)
+    } else {
+        Pinned::Total(Summary {
+            op: Aggregate::from_key(op)?,
+            scope: Scope::from_key(scope)?,
+        })
+    };
+    Some((id.to_owned(), what, column.trim().to_owned()))
+}
+
+/// The numbers a computed column sees from one of its rows.
+struct RowOperands<'a> {
+    table: &'a Table,
+    /// The computed columns before it.
+    computed: &'a [Vec<ComputedCell>],
+    row: usize,
+}
+
+impl RowOperands<'_> {
+    fn earlier(&self, reference: &ColumnRef) -> Option<&Vec<ComputedCell>> {
+        self.computed.get(self.table.computed_column(reference)?)
+    }
+}
+
+impl Operands for RowOperands<'_> {
+    fn cell(&self, reference: &ColumnRef) -> Option<Number> {
+        match self.table.data_column(reference) {
+            Some(column) => self.table.cell_number(self.row, column),
+            None => *self.earlier(reference)?.get(self.row - 1)?,
+        }
+    }
+
+    fn column(&self, reference: &ColumnRef) -> Option<Vec<Number>> {
+        match self.table.data_column(reference) {
+            Some(column) => Some(
+                (1..self.table.rows.len())
+                    .filter_map(|row| self.table.cell_number(row, column))
+                    .collect(),
+            ),
+            None => Some(self.earlier(reference)?.iter().flatten().copied().collect()),
         }
     }
 }

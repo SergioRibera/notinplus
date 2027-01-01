@@ -11,8 +11,8 @@ use freya::prelude::*;
 
 use crate::document::{
     Align, Atom, Block, BlockId, BlockKind, BlockType, CalloutKind, Caret, CellPos, Column,
-    ColumnAlign, Document, Inline, Link, MarkFamily, MarkKind, Rgba, Summary, Table, TextRole,
-    TextTarget, moved_index, utf16_len,
+    ColumnAlign, Document, Inline, Link, MarkFamily, MarkKind, Outside, Rgba, Summary, Table,
+    TextRole, TextTarget, moved_index, utf16_len,
 };
 use crate::editor::SuggestionAction;
 use crate::markdown::{Dialect, ParseOptions};
@@ -229,6 +229,8 @@ pub(crate) struct EditorState {
     left: Option<Selection>,
     /// Height of the suggestions stuck under the text.
     docked: f32,
+    /// What other documents hold, once the host gave it.
+    outside: Option<Outside>,
 }
 
 /// The rows or the columns of a table.
@@ -324,6 +326,7 @@ impl EditorState {
             mention: None,
             left: None,
             docked: 0.0,
+            outside: None,
         }
     }
 
@@ -397,10 +400,22 @@ impl EditorState {
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_changed"))]
     fn changed(&mut self) {
         self.document_mut().ensure_editable();
+        self.settle();
         self.revision += 1;
         if self.adjusting.editing {
             self.adjusting.revision = Some(self.revision);
         }
+    }
+
+    /// Bring the formulas that use values from elsewhere up to date.
+    fn settle(&mut self) -> bool {
+        if !self.document.has_linked_formulas() {
+            return false;
+        }
+        let outside = self.outside.take();
+        let changed = Rc::make_mut(&mut self.document).settle(outside.as_ref());
+        self.outside = outside;
+        changed
     }
 
     const fn request_caret(&mut self, selection: Selection) {
@@ -422,6 +437,74 @@ impl EditorState {
         if let Some(selection) = self.selection {
             self.request_caret(selection);
         }
+    }
+
+    /// See [`EditorController::merge_markdown`].
+    fn merge(&mut self, markdown: &str) {
+        let mut document = Document::parse_with(markdown, &self.parse);
+        document.keep_identity(&self.document);
+        let kept = self.selection.and_then(|selection| {
+            let index = self
+                .document
+                .targets()
+                .iter()
+                .position(|target| *target == selection.target)?;
+            let text = self
+                .document
+                .inline(selection.target)
+                .map(|inline| inline.text().to_owned())?;
+            Some((index, text, selection))
+        });
+        self.document = Rc::new(document);
+        self.history = History::default();
+        self.merged += 1;
+        let Some((index, text, selection)) = kept else {
+            self.selection = None;
+            self.pending.clear();
+            self.changed();
+            return;
+        };
+        if let Some(now) = self.document.inline(selection.target) {
+            let now = now.text();
+            let moved = clamp(
+                &self.document,
+                Selection {
+                    anchor: follow_edit(&text, now, selection.anchor),
+                    head: follow_edit(&text, now, selection.head),
+                    ..selection
+                },
+            );
+            // An unmoved caret is left alone: asking for it again
+            // would reset the field under the person typing there.
+            if moved != selection {
+                self.request_caret(moved);
+            }
+            self.changed();
+            return;
+        }
+        self.selection = None;
+        let targets = self.document.targets();
+        let same_text = targets
+            .iter()
+            .enumerate()
+            .filter(|(_, target)| {
+                self.document
+                    .inline(**target)
+                    .is_some_and(|inline| inline.text() == text)
+            })
+            .min_by_key(|(at, _)| at.abs_diff(index))
+            .map(|(_, target)| *target);
+        match same_text.or_else(|| targets.get(index).or_else(|| targets.last()).copied()) {
+            Some(target) => {
+                let moved = Selection {
+                    target,
+                    ..selection
+                };
+                self.request_caret(clamp(&self.document, moved));
+            }
+            None => self.pending.clear(),
+        }
+        self.changed();
     }
 
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_rich_selection"))]
@@ -823,71 +906,10 @@ impl EditorController {
     #[cfg_attr(feature = "sismo", sismo::function("markdown::ctl_merge_markdown"))]
     pub fn merge_markdown(&self, markdown: &str) {
         self.update(|state| {
-            let mut document = Document::parse_with(markdown, &state.parse);
-            document.keep_identity(&state.document);
-            let kept = state.selection.and_then(|selection| {
-                let index = state
-                    .document
-                    .targets()
-                    .iter()
-                    .position(|target| *target == selection.target)?;
-                let text = state
-                    .document
-                    .inline(selection.target)
-                    .map(|inline| inline.text().to_owned())?;
-                Some((index, text, selection))
-            });
-            state.document = Rc::new(document);
-            state.history = History::default();
-            state.merged += 1;
-            let Some((index, text, selection)) = kept else {
-                state.selection = None;
-                state.pending.clear();
-                state.changed();
-                return;
-            };
-            if let Some(now) = state.document.inline(selection.target) {
-                let now = now.text();
-                let moved = clamp(
-                    &state.document,
-                    Selection {
-                        anchor: follow_edit(&text, now, selection.anchor),
-                        head: follow_edit(&text, now, selection.head),
-                        ..selection
-                    },
-                );
-                // An unmoved caret is left alone: asking for it again
-                // would reset the field under the person typing there.
-                if moved != selection {
-                    state.request_caret(moved);
-                }
-                state.changed();
-                return;
-            }
-            state.selection = None;
-            let targets = state.document.targets();
-            let same_text = targets
-                .iter()
-                .enumerate()
-                .filter(|(_, target)| {
-                    state
-                        .document
-                        .inline(**target)
-                        .is_some_and(|inline| inline.text() == text)
-                })
-                .min_by_key(|(at, _)| at.abs_diff(index))
-                .map(|(_, target)| *target);
-            match same_text.or_else(|| targets.get(index).or_else(|| targets.last()).copied()) {
-                Some(target) => {
-                    let moved = Selection {
-                        target,
-                        ..selection
-                    };
-                    state.request_caret(clamp(&state.document, moved));
-                }
-                None => state.pending.clear(),
-            }
-            state.changed();
+            state.merge(markdown);
+            // What others wrote is not written again, not even where its
+            // results were not up to date: two devices would take turns.
+            state.source = Some((state.revision, markdown.into()));
         });
     }
 

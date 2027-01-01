@@ -638,6 +638,17 @@ impl<'i> InlineWriter<'i> {
                     .unwrap_or_default();
                 ("[".to_owned(), format!("]({destination}{title})"))
             }
+            MarkKind::Value(named) => match self.dialect {
+                Dialect::Rich => (
+                    "[".to_owned(),
+                    format!(
+                        "]({} \"{}\")",
+                        named.url(),
+                        named.name.replace('\\', "\\\\").replace('"', "\\\"")
+                    ),
+                ),
+                Dialect::Portable => pair("", ""),
+            },
             // Code content is buffered and wrapped on close, styles are
             // grouped into a single span by the caller.
             MarkKind::Code
@@ -716,6 +727,13 @@ impl<'i> InlineWriter<'i> {
                 }
             }
             Atom::Html { raw } => raw.clone(),
+            Atom::Result(result) => {
+                let shown = escape_text(&result.result, false, InlineContext::SingleLine);
+                match self.dialect {
+                    Dialect::Rich => format!("[{shown}]({})", result.url()),
+                    Dialect::Portable => shown,
+                }
+            }
         };
         self.out.push_str(&rendered);
     }
@@ -730,7 +748,7 @@ const fn is_style(kind: &MarkKind) -> bool {
 
 const fn priority(kind: &MarkKind) -> u8 {
     match kind {
-        MarkKind::Link(_) => 0,
+        MarkKind::Link(_) | MarkKind::Value(_) => 0,
         MarkKind::Color(_)
         | MarkKind::Background(_)
         | MarkKind::FontFamily(_)

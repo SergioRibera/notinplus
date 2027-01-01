@@ -56,7 +56,7 @@ pub(crate) fn count_document(document: &Document) {
                 Atom::Math { .. } => formulas += 1,
                 Atom::Image { .. } => images += 1,
                 Atom::Embed { .. } => embeds += 1,
-                Atom::FootnoteRef { .. } | Atom::Html { .. } => {}
+                Atom::FootnoteRef { .. } | Atom::Html { .. } | Atom::Result(_) => {}
             }
         }
     };

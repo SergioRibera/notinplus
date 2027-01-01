@@ -51,6 +51,8 @@ struct Look {
     style: SpanStyle,
     strike: bool,
     dotted: bool,
+    /// A number formulas use by its name.
+    named: bool,
 }
 
 impl PaintContext<'_> {
@@ -115,6 +117,12 @@ impl PaintContext<'_> {
                 decor.push(Decor {
                     range: range.clone(),
                     kind: DecorKind::Dotted(self.theme.colors.muted.into()),
+                });
+            }
+            if look.named {
+                decor.push(Decor {
+                    range: range.clone(),
+                    kind: DecorKind::Underline(self.theme.colors.accent.into()),
                 });
             }
             pieces.push(Piece::Text(span(segment, &look, underline)));
@@ -218,6 +226,7 @@ impl PaintContext<'_> {
                         *style = style.clone().merge(&extra);
                     }
                 }
+                MarkKind::Value(_) => look.named = true,
                 MarkKind::Color(color) => style.color = Some((*color).into()),
                 MarkKind::Background(color) => style.background = Some((*color).into()),
                 MarkKind::FontFamily(family) => {

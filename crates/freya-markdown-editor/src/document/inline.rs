@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use super::color::Rgba;
+use super::values::{Calculation, NamedValue};
 
 /// Placeholder char that stands in for every [`Atom`] inside [`Inline::text`].
 ///
@@ -47,6 +48,9 @@ pub enum MarkKind {
     FontSize(u16),
     /// `<abbr title="...">`: the text abbreviates the title.
     Abbreviation(String),
+    /// A number formulas use by its name. Of the family of links, since
+    /// that is how it is written.
+    Value(NamedValue),
 }
 
 /// Value-less identity of a [`MarkKind`]. Two marks of the same family never
@@ -83,7 +87,7 @@ impl MarkKind {
             Self::Superscript => MarkFamily::Superscript,
             Self::Subscript => MarkFamily::Subscript,
             Self::Spoiler => MarkFamily::Spoiler,
-            Self::Link(_) => MarkFamily::Link,
+            Self::Link(_) | Self::Value(_) => MarkFamily::Link,
             Self::Color(_) => MarkFamily::Color,
             Self::Background(_) => MarkFamily::Background,
             Self::FontFamily(_) => MarkFamily::FontFamily,
@@ -94,7 +98,20 @@ impl MarkKind {
 
     /// Whether text typed right after the end of the mark joins it.
     pub(crate) const fn is_inclusive(&self) -> bool {
-        !matches!(self, Self::Code | Self::Link(_) | Self::Abbreviation(_))
+        !matches!(
+            self,
+            Self::Code | Self::Link(_) | Self::Abbreviation(_) | Self::Value(_)
+        )
+    }
+
+    /// Whether `typed` right after the end of the mark joins it: a named
+    /// number grows with its digits.
+    fn takes(&self, typed: &str) -> bool {
+        self.is_inclusive()
+            || (matches!(self, Self::Value(_))
+                && typed
+                    .chars()
+                    .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ',')))
     }
 }
 
@@ -129,6 +146,8 @@ pub enum Atom {
     Html {
         raw: String,
     },
+    /// The result of a formula.
+    Result(Box<Calculation>),
 }
 
 impl Atom {
@@ -140,6 +159,7 @@ impl Atom {
             Self::Embed { label, .. } | Self::FootnoteRef { label } => label,
             Self::Math { tex } => tex,
             Self::Html { raw } => raw,
+            Self::Result(result) => &result.result,
         }
     }
 }
@@ -394,7 +414,7 @@ impl Inline {
                 }
             };
             let (s, e) = (shrink(s), shrink(e));
-            let inherits = contained_removal || mark.kind.is_inclusive();
+            let inherits = contained_removal || mark.kind.takes(&inserted);
             let (s, e) = if s < start && start < e {
                 (s, e + inserted_len)
             } else if e == start && s < start {

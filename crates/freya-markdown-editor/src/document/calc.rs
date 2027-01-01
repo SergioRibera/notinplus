@@ -1,7 +1,10 @@
 //! Numbers as people write them in cells, and the arithmetic behind
 //! computed table columns and the inline calculator.
 
+use std::cell::Cell;
 use std::fmt;
+
+use super::values::ValueRef;
 
 /// A number read from text, keeping how it was written so results can be
 /// shown the same way.
@@ -138,6 +141,12 @@ impl Number {
     }
 }
 
+impl fmt::Display for Number {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&Self::format(self.value, self.decimals, self.comma))
+    }
+}
+
 /// Signs people put around an amount that say nothing about its value.
 const fn is_unit(ch: char) -> bool {
     matches!(ch, '$' | '€' | '£' | '¥' | '%' | '¢')
@@ -200,22 +209,40 @@ enum Op {
     Sub,
     Mul,
     Div,
+    Less,
+    AtMost,
+    Greater,
+    AtLeast,
+    Equal,
+    Different,
 }
 
 impl Op {
-    const fn symbol(self) -> char {
+    const fn symbol(self) -> &'static str {
         match self {
-            Self::Add => '+',
-            Self::Sub => '-',
-            Self::Mul => '*',
-            Self::Div => '/',
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Less => "<",
+            Self::AtMost => "<=",
+            Self::Greater => ">",
+            Self::AtLeast => ">=",
+            Self::Equal => "=",
+            Self::Different => "!=",
         }
     }
 
     const fn precedence(self) -> u8 {
         match self {
-            Self::Add | Self::Sub => 1,
-            Self::Mul | Self::Div => 2,
+            Self::Less
+            | Self::AtMost
+            | Self::Greater
+            | Self::AtLeast
+            | Self::Equal
+            | Self::Different => 1,
+            Self::Add | Self::Sub => 2,
+            Self::Mul | Self::Div => 3,
         }
     }
 
@@ -230,8 +257,144 @@ impl Op {
                 }
                 left / right
             }
+            Self::Less => truth(left < right),
+            Self::AtMost => truth(left <= right),
+            Self::Greater => truth(left > right),
+            Self::AtLeast => truth(left >= right),
+            Self::Equal => truth(same(left, right)),
+            Self::Different => truth(!same(left, right)),
         };
         value.is_finite().then_some(value)
+    }
+}
+
+/// What a comparison is worth.
+fn truth(holds: bool) -> f64 {
+    f64::from(u8::from(holds))
+}
+
+/// Whether two results are the same number, sums of cents included.
+fn same(left: f64, right: f64) -> bool {
+    (left - right).abs() <= left.abs().max(right.abs()).max(1.) * 1e-9
+}
+
+/// What a formula can call by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Function {
+    Sum,
+    Average,
+    Min,
+    Max,
+    /// How many of its values are numbers.
+    Count,
+    /// `round(value)` or `round(value; decimals)`.
+    Round,
+    /// `percent(part; total)`.
+    Percent,
+    /// `if(condition; then; otherwise)`.
+    If,
+}
+
+impl Function {
+    pub const ALL: [Self; 8] = [
+        Self::Sum,
+        Self::Average,
+        Self::Min,
+        Self::Max,
+        Self::Count,
+        Self::Round,
+        Self::Percent,
+        Self::If,
+    ];
+
+    /// Name in a stored formula.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Sum => "sum",
+            Self::Average => "average",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Count => "count",
+            Self::Round => "round",
+            Self::Percent => "percent",
+            Self::If => "if",
+        }
+    }
+
+    /// The function people call `name`, in any language the app speaks.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name.to_lowercase().as_str() {
+            "sum" | "suma" | "sumar" => Self::Sum,
+            "average" | "avg" | "mean" | "promedio" | "media" => Self::Average,
+            "min" | "minimum" | "mínimo" | "minimo" => Self::Min,
+            "max" | "maximum" | "máximo" | "maximo" => Self::Max,
+            "count" | "cantidad" | "contar" => Self::Count,
+            "round" | "redondear" | "redondeo" => Self::Round,
+            "percent" | "percentage" | "porcentaje" => Self::Percent,
+            "if" | "si" | "sí" => Self::If,
+            _ => return None,
+        })
+    }
+
+    /// How many values it takes.
+    const fn takes(self, count: usize) -> bool {
+        match self {
+            Self::Sum | Self::Average | Self::Min | Self::Max | Self::Count => count >= 1,
+            Self::Round => count == 1 || count == 2,
+            Self::Percent => count == 2,
+            Self::If => count == 3,
+        }
+    }
+
+    /// Whether a column given alone means all of its rows.
+    const fn reads_columns(self) -> bool {
+        matches!(
+            self,
+            Self::Sum | Self::Average | Self::Min | Self::Max | Self::Count
+        )
+    }
+
+    /// The result over `values`, for the functions that read many.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "counts of cells are far below 2^52"
+    )]
+    fn over(self, values: &[f64]) -> Option<f64> {
+        match self {
+            Self::Sum => Some(values.iter().sum()),
+            Self::Count => Some(values.len() as f64),
+            Self::Average => {
+                (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+            }
+            Self::Min => values.iter().copied().min_by(f64::total_cmp),
+            Self::Max => values.iter().copied().max_by(f64::total_cmp),
+            Self::Round | Self::Percent | Self::If => None,
+        }
+    }
+}
+
+/// Where a formula finds the numbers of the table it is in.
+pub trait Operands {
+    /// The number of `column` in the row being calculated.
+    fn cell(&self, column: &ColumnRef) -> Option<Number>;
+
+    /// Every number of `column`; `None` when there is no such column.
+    fn column(&self, column: &ColumnRef) -> Option<Vec<Number>>;
+}
+
+/// The operands of a formula with no table around it.
+#[derive(Clone, Copy, Debug)]
+pub struct NoTable;
+
+impl Operands for NoTable {
+    fn cell(&self, _column: &ColumnRef) -> Option<Number> {
+        None
+    }
+
+    fn column(&self, _column: &ColumnRef) -> Option<Vec<Number>> {
+        None
     }
 }
 
@@ -239,12 +402,15 @@ impl Op {
 enum Node {
     Number(f64),
     Column(ColumnRef),
+    Value(Box<ValueRef>),
+    Call(Function, Vec<Self>),
     Negate(Box<Self>),
     Binary(Box<Self>, Op, Box<Self>),
 }
 
-/// Arithmetic over numbers and columns: `+ - * /`, parentheses and a
-/// leading minus. `×`, `÷` and `−` read as their ASCII operators.
+/// Arithmetic over numbers, columns, values from elsewhere and
+/// [`Function`]s: `+ - * /`, comparisons, parentheses and a leading minus.
+/// `×`, `÷` and `−` read as their ASCII operators.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expr(Node);
 
@@ -258,6 +424,12 @@ pub enum ExprError {
     Incomplete(usize),
     UnclosedBracket,
     UnclosedParenthesis,
+    /// A word that is not the name of a [`Function`].
+    UnknownFunction(String),
+    /// A function with fewer or more values than it takes.
+    WrongArguments(Function),
+    /// Braces that hold no [`ValueRef`].
+    BadValue,
     /// Parentheses or signs nested past any formula anyone writes.
     TooDeep,
 }
@@ -270,6 +442,11 @@ impl fmt::Display for ExprError {
             Self::Incomplete(at) => write!(f, "something is missing at {at}"),
             Self::UnclosedBracket => f.write_str("a column name is missing its closing ]"),
             Self::UnclosedParenthesis => f.write_str("a parenthesis is never closed"),
+            Self::UnknownFunction(name) => write!(f, "there is no function called {name:?}"),
+            Self::WrongArguments(function) => {
+                write!(f, "{} does not take that many values", function.key())
+            }
+            Self::BadValue => f.write_str("a value from elsewhere cannot be read"),
             Self::TooDeep => f.write_str("the expression is nested too deep"),
         }
     }
@@ -281,17 +458,48 @@ impl std::error::Error for ExprError {}
 enum Token {
     Number(f64),
     Column(ColumnRef),
+    Value(Box<ValueRef>),
+    Function(Function),
     Op(Op),
     Open,
     Close,
+    /// Between the values of a function.
+    Separator,
 }
 
 struct Lexer<'a> {
     chars: std::iter::Peekable<std::str::CharIndices<'a>>,
     source: &'a str,
+    /// Whether the last token can end an operand, so a comma after it
+    /// separates values instead of starting a number.
+    after_operand: bool,
 }
 
 impl Lexer<'_> {
+    fn token(&mut self) -> Result<Option<(Token, usize)>, ExprError> {
+        let token = self.next_token()?;
+        self.after_operand = matches!(
+            token,
+            Some((
+                Token::Number(_) | Token::Column(_) | Token::Value(_) | Token::Close,
+                _
+            ))
+        );
+        Ok(token)
+    }
+
+    /// Whether the char at byte `at` is a digit.
+    fn is_digit(&self, at: usize) -> bool {
+        self.source
+            .as_bytes()
+            .get(at)
+            .is_some_and(u8::is_ascii_digit)
+    }
+
+    fn take(&mut self, expected: char) -> bool {
+        self.chars.next_if(|(_, ch)| *ch == expected).is_some()
+    }
+
     #[allow(clippy::too_many_lines, reason = "one arm per token kind")]
     fn next_token(&mut self) -> Result<Option<(Token, usize)>, ExprError> {
         while let Some((at, ch)) = self.chars.next() {
@@ -303,6 +511,38 @@ impl Lexer<'_> {
                 '/' | '÷' => Token::Op(Op::Div),
                 '(' => Token::Open,
                 ')' => Token::Close,
+                ';' => Token::Separator,
+                ',' if self.after_operand || !self.is_digit(at + 1) => Token::Separator,
+                '<' if self.take('=') => Token::Op(Op::AtMost),
+                '<' if self.take('>') => Token::Op(Op::Different),
+                '<' => Token::Op(Op::Less),
+                '>' if self.take('=') => Token::Op(Op::AtLeast),
+                '>' => Token::Op(Op::Greater),
+                '≤' => Token::Op(Op::AtMost),
+                '≥' => Token::Op(Op::AtLeast),
+                '≠' => Token::Op(Op::Different),
+                '!' if self.take('=') => Token::Op(Op::Different),
+                '=' => {
+                    self.take('=');
+                    Token::Op(Op::Equal)
+                }
+                '{' => {
+                    let end = self
+                        .chars
+                        .by_ref()
+                        .find_map(|(index, ch)| (ch == '}').then_some(index))
+                        .ok_or(ExprError::BadValue)?;
+                    let value =
+                        ValueRef::parse(&self.source[at + 1..end]).ok_or(ExprError::BadValue)?;
+                    Token::Value(Box::new(value))
+                }
+                ch if ch.is_alphabetic() => {
+                    let mut name = String::from(ch);
+                    while let Some((_, ch)) = self.chars.next_if(|(_, ch)| ch.is_alphanumeric()) {
+                        name.push(ch);
+                    }
+                    Token::Function(Function::named(&name).ok_or(ExprError::UnknownFunction(name))?)
+                }
                 '[' => {
                     let start = at + 1;
                     let mut end = None;
@@ -338,13 +578,15 @@ impl Lexer<'_> {
                 }
                 ch if ch.is_ascii_digit() || ch == '.' || ch == ',' => {
                     let mut text = String::from(ch);
-                    while let Some((_, ch)) = self.chars.peek() {
-                        if ch.is_ascii_digit() || matches!(ch, '.' | ',') {
-                            text.push(*ch);
-                            self.chars.next();
-                        } else {
+                    while let Some((index, ch)) = self.chars.peek().copied() {
+                        let inside = ch.is_ascii_digit()
+                            || ch == '.'
+                            || (ch == ',' && self.is_digit(index + 1));
+                        if !inside {
                             break;
                         }
+                        text.push(ch);
+                        self.chars.next();
                     }
                     let number = Number::parse(&text).ok_or(ExprError::Unexpected(ch, at))?;
                     Token::Number(number.value)
@@ -411,6 +653,8 @@ impl Parser {
             Token::Column(column) => Ok(Node::Column(column)),
             Token::Op(Op::Sub) => Ok(Node::Negate(Box::new(self.operand()?))),
             Token::Op(Op::Add) => self.operand(),
+            Token::Value(value) => Ok(Node::Value(value)),
+            Token::Function(function) => self.call(function),
             Token::Open => {
                 let inner = self.expression(1)?;
                 if self.peek() != Some(&Token::Close) {
@@ -419,7 +663,134 @@ impl Parser {
                 self.at += 1;
                 Ok(inner)
             }
-            Token::Op(_) | Token::Close => Err(ExprError::Incomplete(offset)),
+            Token::Op(_) | Token::Close | Token::Separator => Err(ExprError::Incomplete(offset)),
+        }
+    }
+
+    /// The values of `function`, in parentheses.
+    fn call(&mut self, function: Function) -> Result<Node, ExprError> {
+        if self.peek() != Some(&Token::Open) {
+            return Err(ExprError::Incomplete(self.offset()));
+        }
+        self.at += 1;
+        let mut values = vec![self.expression(1)?];
+        while self.peek() == Some(&Token::Separator) {
+            self.at += 1;
+            values.push(self.expression(1)?);
+        }
+        if self.peek() != Some(&Token::Close) {
+            return Err(ExprError::UnclosedParenthesis);
+        }
+        self.at += 1;
+        if function.takes(values.len()) {
+            Ok(Node::Call(function, values))
+        } else {
+            Err(ExprError::WrongArguments(function))
+        }
+    }
+}
+
+impl Node {
+    fn visit<'n>(&'n self, seen: &mut dyn FnMut(&'n Self)) {
+        seen(self);
+        match self {
+            Self::Number(_) | Self::Column(_) | Self::Value(_) => {}
+            Self::Call(_, values) => values.iter().for_each(|value| value.visit(seen)),
+            Self::Negate(inner) => inner.visit(seen),
+            Self::Binary(left, _, right) => {
+                left.visit(seen);
+                right.visit(seen);
+            }
+        }
+    }
+
+    fn visit_mut(&mut self, seen: &mut dyn FnMut(&mut Self)) {
+        seen(self);
+        match self {
+            Self::Number(_) | Self::Column(_) | Self::Value(_) => {}
+            Self::Call(_, values) => values.iter_mut().for_each(|value| value.visit_mut(seen)),
+            Self::Negate(inner) => inner.visit_mut(seen),
+            Self::Binary(left, _, right) => {
+                left.visit_mut(seen);
+                right.visit_mut(seen);
+            }
+        }
+    }
+}
+
+/// Digits `round` can keep.
+fn whole_digits(value: f64) -> Option<usize> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "checked to be between 0 and 9"
+    )]
+    (0. ..=9.).contains(&value).then(|| value.round() as usize)
+}
+
+/// One calculation, remembering how the numbers it read were written.
+struct Evaluation<'a> {
+    operands: &'a dyn Operands,
+    decimals: Cell<usize>,
+    comma: Cell<bool>,
+}
+
+impl Evaluation<'_> {
+    fn read(&self, number: Number) -> f64 {
+        self.decimals.set(self.decimals.get().max(number.decimals));
+        self.comma.set(self.comma.get() || number.comma);
+        number.value
+    }
+
+    fn value(&self, node: &Node) -> Option<f64> {
+        match node {
+            Node::Number(value) => Some(*value),
+            Node::Column(reference) => self.operands.cell(reference).map(|cell| self.read(cell)),
+            Node::Value(value) => value.last.map(|number| self.read(number)),
+            Node::Negate(inner) => self.value(inner).map(|value| -value),
+            Node::Binary(left, op, right) => op.apply(self.value(left)?, self.value(right)?),
+            Node::Call(function, values) => self.call(*function, values),
+        }
+    }
+
+    fn call(&self, function: Function, values: &[Node]) -> Option<f64> {
+        match (function, values) {
+            (Function::If, [condition, then, otherwise]) => {
+                let holds = self.value(condition)? != 0.;
+                self.value(if holds { then } else { otherwise })
+            }
+            (Function::Percent, [part, total]) => {
+                let share = Op::Div.apply(self.value(part)?, self.value(total)?)?;
+                Some(share * 100.)
+            }
+            (Function::Round, [value, decimals @ ..]) => {
+                let digits = match decimals.first() {
+                    Some(decimals) => whole_digits(self.value(decimals)?)?,
+                    None => 0,
+                };
+                let scale = 10f64.powi(i32::try_from(digits).ok()?);
+                // Halves come slightly under what they are in binary.
+                let scaled = self.value(value)? * scale;
+                let nudged = scaled + scaled.signum() * scaled.abs().max(1.) * 1e-12;
+                Some(nudged.round() / scale)
+            }
+            (_, [Node::Column(reference)]) if function.reads_columns() => {
+                let numbers: Vec<f64> = self
+                    .operands
+                    .column(reference)?
+                    .into_iter()
+                    .map(|number| self.read(number))
+                    .collect();
+                function.over(&numbers)
+            }
+            _ => {
+                let numbers: Vec<Option<f64>> =
+                    values.iter().map(|value| self.value(value)).collect();
+                if function == Function::Count {
+                    return function.over(&numbers.into_iter().flatten().collect::<Vec<_>>());
+                }
+                function.over(&numbers.into_iter().collect::<Option<Vec<_>>>()?)
+            }
         }
     }
 }
@@ -434,9 +805,10 @@ impl Expr {
         let mut lexer = Lexer {
             chars: source.char_indices().peekable(),
             source,
+            after_operand: false,
         };
         let mut tokens = Vec::new();
-        while let Some(token) = lexer.next_token()? {
+        while let Some(token) = lexer.token()? {
             tokens.push(token);
         }
         if tokens.is_empty() {
@@ -456,85 +828,102 @@ impl Expr {
         }
     }
 
+    /// The result with the columns taken from `operands`, written like
+    /// them; `None` when a number is missing or a division hits zero.
+    #[must_use]
+    pub fn evaluate(&self, operands: &dyn Operands) -> Option<Number> {
+        let evaluation = Evaluation {
+            operands,
+            decimals: Cell::new(0),
+            comma: Cell::new(false),
+        };
+        let value = evaluation.value(&self.0)?;
+        let comma = evaluation.comma.get();
+        if let Node::Call(Function::Round, values) = &self.0 {
+            let decimals = match values.get(1) {
+                Some(decimals) => whole_digits(evaluation.value(decimals)?)?,
+                None => 0,
+            };
+            return Some(Number {
+                value,
+                decimals,
+                comma,
+            });
+        }
+        Some(Number::result(value, evaluation.decimals.get(), comma))
+    }
+
     /// The value with every column looked up through `column`; `None` when
     /// a column has no number or a division hits zero.
     #[must_use]
     pub fn eval(&self, column: &dyn Fn(&ColumnRef) -> Option<f64>) -> Option<f64> {
-        fn walk(node: &Node, column: &dyn Fn(&ColumnRef) -> Option<f64>) -> Option<f64> {
-            match node {
-                Node::Number(value) => Some(*value),
-                Node::Column(reference) => column(reference),
-                Node::Negate(inner) => walk(inner, column).map(|value| -value),
-                Node::Binary(left, op, right) => {
-                    op.apply(walk(left, column)?, walk(right, column)?)
-                }
+        struct Cells<'a>(&'a dyn Fn(&ColumnRef) -> Option<f64>);
+        impl Operands for Cells<'_> {
+            fn cell(&self, column: &ColumnRef) -> Option<Number> {
+                (self.0)(column).map(|value| Number {
+                    value,
+                    decimals: 0,
+                    comma: false,
+                })
+            }
+
+            fn column(&self, column: &ColumnRef) -> Option<Vec<Number>> {
+                self.cell(column).map(|number| vec![number])
             }
         }
-        walk(&self.0, column)
+        self.evaluate(&Cells(column)).map(|number| number.value)
     }
 
     /// Every column the expression reads, in order of first use.
     #[must_use]
     pub fn columns(&self) -> Vec<&ColumnRef> {
-        fn walk<'n>(node: &'n Node, out: &mut Vec<&'n ColumnRef>) {
-            match node {
-                Node::Number(_) => {}
-                Node::Column(reference) => {
-                    if !out.contains(&reference) {
-                        out.push(reference);
-                    }
-                }
-                Node::Negate(inner) => walk(inner, out),
-                Node::Binary(left, _, right) => {
-                    walk(left, out);
-                    walk(right, out);
-                }
-            }
-        }
         let mut out = Vec::new();
-        walk(&self.0, &mut out);
+        self.0.visit(&mut |node| {
+            if let Node::Column(reference) = node
+                && !out.contains(&reference)
+            {
+                out.push(reference);
+            }
+        });
         out
+    }
+
+    /// Every value the expression takes from elsewhere, in order.
+    #[must_use]
+    pub fn values(&self) -> Vec<&ValueRef> {
+        let mut out = Vec::new();
+        self.0.visit(&mut |node| {
+            if let Node::Value(value) = node {
+                out.push(&**value);
+            }
+        });
+        out
+    }
+
+    /// Change the values taken from elsewhere in place.
+    pub fn change_values(&mut self, change: &mut dyn FnMut(&mut ValueRef)) {
+        self.0.visit_mut(&mut |node| {
+            if let Node::Value(value) = node {
+                change(value);
+            }
+        });
     }
 
     /// Point every use of column `from` at `to`.
     pub fn rename_column(&mut self, from: &ColumnRef, to: &ColumnRef) {
-        fn walk(node: &mut Node, from: &ColumnRef, to: &ColumnRef) {
-            match node {
-                Node::Number(_) => {}
-                Node::Column(reference) => {
-                    if reference == from {
-                        *reference = to.clone();
-                    }
-                }
-                Node::Negate(inner) => walk(inner, from, to),
-                Node::Binary(left, _, right) => {
-                    walk(left, from, to);
-                    walk(right, from, to);
-                }
-            }
-        }
-        walk(&mut self.0, from, to);
+        self.change_columns(&|reference| (reference == from).then(|| to.clone()));
     }
 
     /// Replace every column reference `change` has another one for, all at
     /// once so columns can trade places.
     pub fn change_columns(&mut self, change: &impl Fn(&ColumnRef) -> Option<ColumnRef>) {
-        fn walk(node: &mut Node, change: &impl Fn(&ColumnRef) -> Option<ColumnRef>) {
-            match node {
-                Node::Number(_) => {}
-                Node::Column(reference) => {
-                    if let Some(new) = change(reference) {
-                        *reference = new;
-                    }
-                }
-                Node::Negate(inner) => walk(inner, change),
-                Node::Binary(left, _, right) => {
-                    walk(left, change);
-                    walk(right, change);
-                }
+        self.0.visit_mut(&mut |node| {
+            if let Node::Column(reference) = node
+                && let Some(new) = change(reference)
+            {
+                *reference = new;
             }
-        }
-        walk(&mut self.0, change);
+        });
     }
 
     /// Whether the expression combines at least two values.
@@ -548,11 +937,29 @@ impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fn write(node: &Node, parent: u8, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match node {
-                Node::Number(value) => write!(f, "{value}"),
+                Node::Number(value) => {
+                    let text = value.to_string();
+                    // Three decimals alone would read as thousands.
+                    let pad = text
+                        .split_once('.')
+                        .is_some_and(|(_, fraction)| fraction.len() == 3);
+                    write!(f, "{text}{}", if pad { "0" } else { "" })
+                }
                 Node::Column(reference) => write!(f, "{reference}"),
+                Node::Value(value) => write!(f, "{{{value}}}"),
+                Node::Call(function, values) => {
+                    write!(f, "{}(", function.key())?;
+                    for (index, value) in values.iter().enumerate() {
+                        if index > 0 {
+                            f.write_str("; ")?;
+                        }
+                        write(value, 0, f)?;
+                    }
+                    f.write_str(")")
+                }
                 Node::Negate(inner) => {
                     f.write_str("-")?;
-                    write(inner, 3, f)
+                    write(inner, 4, f)
                 }
                 Node::Binary(left, op, right) => {
                     let wrap = op.precedence() < parent;

@@ -564,6 +564,7 @@ impl Layout<'_> {
                     color = colors.accent;
                     decoration |= TextDecoration::UNDERLINE;
                 }
+                MarkKind::Value(_) => {}
                 MarkKind::Color(rgba) => color = Color::from(*rgba),
                 MarkKind::Background(rgba) => background = Some(Color::from(*rgba)),
                 MarkKind::FontFamily(name) => family = Some(name.as_str()),

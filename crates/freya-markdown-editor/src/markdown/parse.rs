@@ -4,8 +4,9 @@ use comrak::{Arena, Options, parse_document};
 use super::html::Tag;
 use super::{Extensions, ParseOptions};
 use crate::document::{
-    Abbreviation, Align, Atom, Block, BlockKind, CalloutKind, ColumnAlign, Document, HeadingLevel,
-    Inline, Link, ListKind, MarkKind, Table, Transclusion, valid_transclusion_attr,
+    Abbreviation, Align, Atom, Block, BlockKind, Calculation, CalloutKind, ColumnAlign, Document,
+    HeadingLevel, Inline, Link, ListKind, MarkKind, NamedValue, Table, Transclusion,
+    valid_transclusion_attr,
 };
 
 #[cfg_attr(feature = "sismo", sismo::function("markdown::parse_document"))]
@@ -645,7 +646,11 @@ impl<'o> InlineBuilder<'o> {
             NodeValue::SpoileredText => self.with_mark(MarkKind::Spoiler, node),
             NodeValue::Link(link) => {
                 let title = (!link.title.is_empty()).then(|| link.title.clone());
-                if self
+                if let Some(named) = NamedValue::from_link(&link.url, &link.title) {
+                    self.with_mark(MarkKind::Value(named), node);
+                } else if let Some(result) = Calculation::from_link(&link.url, plain_text(node)) {
+                    self.atom(Atom::Result(Box::new(result)));
+                } else if self
                     .options
                     .embed
                     .as_ref()

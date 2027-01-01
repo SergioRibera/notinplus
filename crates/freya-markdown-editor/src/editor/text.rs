@@ -2167,6 +2167,9 @@ fn atom_element(
             shared: shared.clone(),
         }
         .into_element(),
+        Some(Atom::Result(result)) => {
+            pill(result.result.clone(), colors.accent.with_a(30), colors.text)
+        }
         Some(Atom::Html { raw }) => match html_comment(raw) {
             Some(_) if shared.read_only => rect().into_element(),
             Some(note) => pill(

@@ -9,13 +9,16 @@ mod color;
 mod inline;
 mod properties;
 mod table;
+pub(crate) mod values;
 
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use calc::{ColumnRef, Expr, ExprError, Number, TrailingCalculation};
+pub use calc::{
+    ColumnRef, Expr, ExprError, Function, NoTable, Number, Operands, TrailingCalculation,
+};
 pub use color::{ParseColorError, Rgba};
 pub use inline::{
     Atom, Inline, Link, Mark, MarkFamily, MarkKind, OBJECT_REPLACEMENT, TextChange, byte_index,
@@ -24,8 +27,12 @@ pub use inline::{
 pub use properties::Properties;
 pub(crate) use table::moved_index;
 pub use table::{
-    Aggregate, Column, ColumnAlign, ComputedCell, ComputedColumn, Evaluated, Scope, Summary, Table,
-    Total,
+    Aggregate, Column, ColumnAlign, ComputedCell, ComputedColumn, Evaluated, Pin, Pinned, Scope,
+    Summary, Table, Total,
+};
+pub use values::{
+    Calculation, FormulaPlace, Listed, NamedValue, Outside, OutsideDocument, Source, TableValues,
+    ValueName, ValuePlace, ValueRef, ValueState, today,
 };
 
 /// Stable identity of a block for the lifetime of the process.
@@ -507,6 +514,17 @@ pub struct CellPos {
 pub struct TextTarget {
     pub block: BlockId,
     pub cell: Option<CellPos>,
+}
+
+impl TextTarget {
+    /// The cell at `row` and `column` of the table `block`.
+    #[must_use]
+    pub const fn cell(block: BlockId, row: usize, column: usize) -> Self {
+        Self {
+            block,
+            cell: Some(CellPos { row, column }),
+        }
+    }
 }
 
 impl From<BlockId> for TextTarget {

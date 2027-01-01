@@ -462,6 +462,7 @@ impl Writer<'_> {
                 .strip_prefix('#')
                 .map(str::to_owned)
                 .unwrap_or_default(),
+            Atom::Result(result) => literal(&result.result),
             Atom::Html { .. } => "[]".to_owned(),
         }
     }
