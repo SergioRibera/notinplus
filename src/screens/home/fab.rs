@@ -72,7 +72,7 @@ impl Component for Fab {
             .collect::<Vec<_>>();
         rect()
             .position(Position::new_absolute().right(MARGIN).bottom(bottom))
-            .layer(Layer::Relative(10))
+            .layer(Layer::Overlay)
             .spacing(12.0)
             .cross_align(Alignment::Center)
             .children(bubbles)

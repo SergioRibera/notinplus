@@ -1089,7 +1089,7 @@ impl Component for Collections {
             }
             .into_element()
         };
-        let over = || rect().layer(Layer::Relative(10));
+        let over = || rect().layer(Layer::Overlay);
         let card: Option<Element> = proposal
             .map(|proposal| {
                 ProposalCard {
@@ -1152,7 +1152,7 @@ impl Component for Collections {
                     .child(rect().expanded().child(body))
                     .maybe_child((!empty && scene.cards.is_empty()).then(|| {
                         nothing_found(window.width, tr!("collections-map-search-nothing"))
-                            .layer(Layer::Relative(10))
+                            .layer(Layer::Overlay)
                     }))
                     .maybe_child((!empty && wide).then(|| {
                         over()
@@ -1168,7 +1168,7 @@ impl Component for Collections {
                     .maybe_child((!empty && choosing).then(|| {
                         let screen = screen.clone();
                         area_at(compact, window.width, edge, bottom)
-                            .layer(Layer::Relative(10))
+                            .layer(Layer::Overlay)
                             .child(AreaBar {
                                 area,
                                 compact,

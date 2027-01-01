@@ -438,7 +438,7 @@ impl Component for BottomActions {
                     .bottom(12.0f32.mul_add(-rest, inset + 16.0)),
             )
             .width(Size::fill())
-            .layer(Layer::Relative(10))
+            .layer(Layer::Overlay)
             .horizontal()
             .main_align(Alignment::Center)
             .child(SelectionActions { selection, folder })

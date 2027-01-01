@@ -402,7 +402,7 @@ impl Component for PageIndicator {
         rect()
             .position(Position::new_absolute().bottom(tokens::space::LG))
             .width(Size::fill())
-            .layer(Layer::Relative(12))
+            .layer(Layer::Overlay)
             .center()
             .child(
                 rect()

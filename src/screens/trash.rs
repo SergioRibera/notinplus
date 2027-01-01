@@ -360,6 +360,7 @@ impl TrashUi {
             let (to_restore, to_purge) = (chosen.clone(), chosen.clone());
             rect()
                 .position(Position::new_absolute().left(0.0).bottom(16.0))
+                .layer(Layer::Overlay)
                 .width(Size::fill())
                 .horizontal()
                 .main_align(Alignment::Center)

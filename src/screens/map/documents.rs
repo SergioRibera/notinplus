@@ -329,7 +329,7 @@ impl Component for Documents {
                 .into_element()
         };
         let on_map = !*list.read() && !screen.graph.docs.is_empty();
-        let over = |r: Rect| r.layer(Layer::Relative(10));
+        let over = |r: Rect| r.layer(Layer::Overlay);
 
         // A sheet or a menu over the map has the keys, also the one that
         // is closing it: by the time the map hears it, it is gone.

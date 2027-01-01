@@ -317,6 +317,46 @@ fn home_phone() {
     render("home-phone", (390.0, 844.0), home);
 }
 
+/// What scrolls under the + button stays under it.
+#[test]
+fn nothing_covers_the_create_button() {
+    sandbox();
+    let size = (390.0, 844.0);
+    let app = shell(home, size, notin_ui_kit::Gutters::default());
+    let (mut runner, ()) = TestingRunner::new(app, size.into(), |_| (), 1.0);
+    runner.poll_n(Duration::from_millis(40), 12);
+    runner.sync_and_update();
+    let button = runner
+        .find(|node, element| {
+            (element.accessibility().builder.label()
+                == Some(notin_i18n::tr!("home-create").as_str()))
+            .then(|| node.layout().area)
+        })
+        .expect("the + button");
+    // Inside the round button, where nothing else may show.
+    let inside = |runner: &mut TestingRunner| {
+        let middle = button.inflate(-12.0, -12.0).to_u32();
+        image::load_from_memory(&runner.render())
+            .expect("a picture")
+            .crop_imm(
+                middle.min_x(),
+                middle.min_y(),
+                middle.width(),
+                middle.height(),
+            )
+            .to_rgba8()
+    };
+    let at_first = inside(&mut runner);
+    for step in 1..=12 {
+        runner.scroll((200.0, 400.0), (0.0, -30.0));
+        runner.poll_n(Duration::from_millis(16), 3);
+        runner.sync_and_update();
+        let covered = inside(&mut runner) != at_first;
+        runner.render_to_file(out("home-phone-under-create"));
+        assert!(!covered, "something covers the button at step {step}");
+    }
+}
+
 #[test]
 fn trash_tablet() {
     render("trash-tablet", (1024.0, 768.0), trash);

@@ -678,7 +678,7 @@ fn pencil(write: impl Fn() + 'static) -> Rect {
     let p = notin_ui_kit::theme::palette();
     rect()
         .position(Position::new_absolute().right(20.).bottom(20.))
-        .layer(Layer::Relative(4))
+        .layer(Layer::Overlay)
         .width(Size::px(PENCIL))
         .height(Size::px(PENCIL))
         .center()
