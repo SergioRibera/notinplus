@@ -7,6 +7,9 @@ use wincode::{SchemaRead, SchemaWrite};
 /// heading that is gone, so the reference still opens the note there.
 const HIGHLIGHT: &str = "mark:";
 
+/// The same for a value formulas use.
+const VALUE: &str = "value:";
+
 /// Where a reference into a note points: the note itself, one of its
 /// headings by its [`freya_markdown_editor::document::Document::outline`]
 /// slug, or a highlight by its name.
@@ -33,6 +36,18 @@ impl NoteAnchor {
     #[must_use]
     pub fn highlight_name(&self) -> Option<&str> {
         self.heading.as_deref()?.strip_prefix(HIGHLIGHT)
+    }
+
+    /// The value formulas know as `id`.
+    #[must_use]
+    pub fn value(id: &str) -> Self {
+        Self::heading(format!("{VALUE}{id}"))
+    }
+
+    /// The value it points at, if it does.
+    #[must_use]
+    pub fn value_id(&self) -> Option<&str> {
+        self.heading.as_deref()?.strip_prefix(VALUE)
     }
 
     #[must_use]

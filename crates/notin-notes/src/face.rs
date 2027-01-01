@@ -202,6 +202,14 @@ impl Component for NotePage {
                 HistoryStep::Redo => controller.redo(),
             }
         });
+        use_hook(move || {
+            let changes = crate::values::changes();
+            spawn(async move {
+                while changes.recv_async().await.is_ok() {
+                    controller.refresh_values();
+                }
+            });
+        });
         let panels = use_compact_panels();
         let mut width = use_state(|| 0.0_f32);
         let mut opened = use_state(|| false);
@@ -307,9 +315,15 @@ impl Component for NotePage {
             })
             .on_global_key_down(move |event: Event<KeyboardEventData>| {
                 if event.key != Key::Named(NamedKey::BrowserBack)
-                    || !leaves_writing
                     || notin_ui_kit::ModalController::get().is_open()
                 {
+                    return;
+                }
+                if controller.dismiss_values() {
+                    event.stop_propagation();
+                    return;
+                }
+                if !leaves_writing {
                     return;
                 }
                 event.stop_propagation();
@@ -614,6 +628,9 @@ fn jump(controller: EditorController, mut scroll: ScrollController, anchor: Note
             sismo::instant!("notes::jump_attempt");
             let document = controller.document();
             let place = match (anchor.highlight_name(), anchor.heading.as_deref()) {
+                _ if anchor.value_id().is_some() => {
+                    anchor.value_id().and_then(|id| document.value_block(id))
+                }
                 (Some(name), _) => document
                     .named_highlight(name)
                     .first()

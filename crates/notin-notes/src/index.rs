@@ -46,6 +46,7 @@ impl NotesIndex {
     #[cfg_attr(feature = "sismo", sismo::function("notes::index_update"))]
     pub fn update(&self, item: [u8; 16], title: &str, markdown: &str) {
         let document = Document::parse(markdown);
+        crate::values::publish(item, &document, markdown);
         let highlights = document
             .highlight_names()
             .into_iter()
@@ -93,6 +94,7 @@ impl NotesIndex {
 
     #[cfg_attr(feature = "sismo", sismo::function("notes::index_remove"))]
     pub fn remove(&self, item: [u8; 16]) {
+        crate::values::withdraw(item);
         self.0
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -102,6 +104,7 @@ impl NotesIndex {
     /// Drop every note, before re-populating from the library.
     #[cfg_attr(feature = "sismo", sismo::function("notes::index_clear"))]
     pub fn clear(&self) {
+        crate::values::withdraw_all();
         self.0
             .write()
             .unwrap_or_else(PoisonError::into_inner)

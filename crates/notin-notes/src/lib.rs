@@ -16,6 +16,7 @@ pub mod index;
 pub mod kind;
 pub mod plugin;
 mod share;
+pub mod values;
 
 pub use anchor::NoteAnchor;
 pub use index::NotesIndex;

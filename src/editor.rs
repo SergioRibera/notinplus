@@ -10,6 +10,7 @@ pub(crate) mod crop;
 mod forms;
 pub(crate) mod images;
 pub(crate) mod interlinear;
+mod ledger;
 mod live;
 mod snapshot;
 
@@ -184,7 +185,14 @@ pub fn configure(editor: MarkdownEditor) -> MarkdownEditor {
 /// documents ("Insert as image") go to `sink`.
 #[sismo::function("editor::configure")]
 pub fn configure_with(editor: MarkdownEditor, sink: SnapshotSink) -> MarkdownEditor {
-    let home = editor.controller_handle().map(Home::Editor);
+    let handle = editor.controller_handle();
+    let home = handle.map(Home::Editor);
+    let editor = match &sink {
+        SnapshotSink::Note(item) | SnapshotSink::Board { item, .. } => {
+            editor.ledger(Rc::new(ledger::LibraryLedger { item: *item }))
+        }
+        SnapshotSink::Nowhere => editor,
+    };
     let editor = editor
         .theme(theme(&palette()))
         // Menus stay in what the system bars and the keyboard leave visible.

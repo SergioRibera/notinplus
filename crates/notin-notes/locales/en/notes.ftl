@@ -50,3 +50,4 @@ notes-export-markdown = Markdown
 notes-export-paper = Page size
 notes-export-paper-a4 = A4
 notes-export-paper-letter = Letter
+notes-name-value = Name value

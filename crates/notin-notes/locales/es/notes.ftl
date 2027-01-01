@@ -50,3 +50,4 @@ notes-export-markdown = Markdown
 notes-export-paper = Tamaño de página
 notes-export-paper-a4 = A4
 notes-export-paper-letter = Carta
+notes-name-value = Nombrar valor

@@ -5475,6 +5475,7 @@ name = "notin-notes"
 version = "0.1.0-alpha.10"
 dependencies = [
  "async-io",
+ "flume",
  "freya",
  "freya-icons 0.4.0",
  "freya-markdown-editor",

@@ -19,6 +19,7 @@ use crate::plugins::builtin::{canvas, pdf};
 mod cited;
 mod collections;
 mod dialogs;
+mod formulas;
 mod map;
 mod mesa;
 mod quotes;

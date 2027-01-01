@@ -17,7 +17,7 @@ use freya_markdown_editor::prelude::{EditorController, Highlighter};
 use notin_sdk::bookmark::SourceRef;
 use notin_sdk::doc::DocId;
 use notin_sdk::payload::Payload;
-use notin_sdk::{BookmarkId, SelectionMenu, Ui};
+use notin_sdk::{BookmarkId, SelectionExtra, SelectionMenu, Ui, tr};
 use notin_ui_kit::theme::palette;
 
 use crate::anchor::NoteAnchor;
@@ -220,11 +220,22 @@ fn menu(controller: EditorController, doc: DocId, pending: &Pending) -> Selectio
             selection: Some(pending.text.clone()),
         }),
         document: Some(doc),
-        extra: Vec::new(),
+        extra: name_value(controller).into_iter().collect(),
         caption: None,
         sticky: true,
         on_dismiss: Rc::new(|| {}),
     }
+}
+
+/// Gives a name to the number the bar works on, for formulas to use it.
+fn name_value(controller: EditorController) -> Option<SelectionExtra> {
+    controller.can_name_value().then(|| {
+        (
+            tr!("notes-name-value").into(),
+            freya::icons::lucide::tag(),
+            Rc::new(move || controller.name_value()) as Rc<dyn Fn()>,
+        )
+    })
 }
 
 /// Show the bar while text of `doc` is selected or the caret rests on a

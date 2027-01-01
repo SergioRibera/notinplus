@@ -346,6 +346,14 @@ pub fn share_of(item: ItemId) -> Option<ShareView> {
         .and_then(|s| s.shares.iter().find(|v| v.docs.contains(&item)).cloned())
 }
 
+/// Whether the shares are loaded: [`shares_of`] says nothing about a
+/// document until then.
+#[must_use]
+pub fn sharing_known() -> bool {
+    // Tests run without the service, and share nothing.
+    cfg!(test) || snapshot_slot().as_ref().is_some_and(|s| s.device.is_some())
+}
+
 /// Every share `item` belongs to.
 #[must_use]
 pub fn shares_of(item: ItemId) -> Vec<ShareView> {
@@ -469,7 +477,21 @@ pub fn use_sync() -> freya::prelude::State<SyncSnapshot> {
 
 #[sismo::function("sync::publish")]
 fn publish(snapshot: SyncSnapshot) {
-    *snapshot_slot() = Some(snapshot);
+    let who_sees = |snapshot: &SyncSnapshot| {
+        snapshot.device.is_some().then(|| {
+            snapshot
+                .shares
+                .iter()
+                .map(|share| (share.id, share.docs.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let now = who_sees(&snapshot);
+    let before = snapshot_slot().replace(snapshot);
+    if before.as_ref().and_then(who_sees) != now {
+        // Formulas show only what everyone in a document may see.
+        notin_notes::values::announce();
+    }
     LISTENERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

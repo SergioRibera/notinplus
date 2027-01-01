@@ -117,4 +117,4 @@ pub use services::{
 };
 pub use target::Target;
 pub use text::{Folded, find_all, fold};
-pub use ui::{HostUi, SelectionMenu, Ui};
+pub use ui::{HostUi, SelectionExtra, SelectionMenu, Ui};

@@ -11,7 +11,7 @@ use notin_plugin::bookmark::SourceRef;
 use notin_plugin::kind::Mark;
 
 use super::access::{Part, Shelf};
-use super::note::{self, OpenNote, named};
+use super::note::{self, named};
 use super::window::Edit;
 use super::{
     AddMarks, AddToCollection, AddTopics, ChangeRelation, CreateCollection, Created, LinkDocuments,
@@ -396,7 +396,9 @@ impl Place {
 
     fn heading(item: &Item, heading: &str) -> Result<Self, ActionError> {
         let wanted = notin_plugin::fold(heading.trim_start_matches('#').trim());
-        let note = freya_markdown_editor::document::Document::parse(&OpenNote::of(item.id).text());
+        let note = freya_markdown_editor::document::Document::parse(
+            &crate::note_text::NoteText::of(item.id).text(),
+        );
         note.outline()
             .into_iter()
             .find(|found| notin_plugin::fold(found.text.trim()) == wanted)
@@ -406,7 +408,9 @@ impl Place {
 
     /// A highlight around `passage`, made in the note unless it is there.
     async fn highlight(shelf: &Shelf<'_>, item: &Item, passage: &str) -> Result<Self, ActionError> {
-        let name = if let Some(name) = highlight_of(&OpenNote::of(item.id).text(), passage) {
+        let name = if let Some(name) =
+            highlight_of(&crate::note_text::NoteText::of(item.id).text(), passage)
+        {
             name
         } else {
             let item = shelf.document(&item.id.to_string(), Access::Change).await?;

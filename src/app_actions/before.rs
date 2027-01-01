@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use notin_plugin::Payload as _;
 
-use super::note::OpenNote;
 use crate::collections::{self, Collection};
 use crate::library::{ItemId, LibraryData, bodies};
+use crate::note_text::NoteText;
 
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -91,7 +91,7 @@ pub(crate) fn restore(item: ItemId) -> bool {
         return false;
     };
     match before.was {
-        Was::Note(markdown) => OpenNote::of(item).write(&markdown),
+        Was::Note(markdown) => NoteText::of(item).write(&markdown),
         Was::Collection(bytes) => {
             let Ok(was) = Collection::from_bytes(&bytes) else {
                 return false;
@@ -114,7 +114,7 @@ pub(crate) fn forget(item: ItemId) {
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenNote, Was, collections, keep, restore};
+    use super::{NoteText, Was, collections, keep, restore};
     use crate::library::ItemId;
     use notin_plugin::Payload as _;
 
@@ -122,15 +122,15 @@ mod tests {
     fn a_note_goes_back_to_before_the_first_change() {
         crate::paths::sandbox();
         let item = ItemId::new_v4();
-        OpenNote::of(item).write("mine");
+        NoteText::of(item).write("mine");
         for text in ["theirs", "theirs again"] {
-            let was = OpenNote::of(item).text();
+            let was = NoteText::of(item).text();
             keep(item, "agent", Was::Note(was)).unwrap();
-            OpenNote::of(item).write(text);
+            NoteText::of(item).write(text);
         }
-        assert_eq!(OpenNote::of(item).text(), "theirs again");
+        assert_eq!(NoteText::of(item).text(), "theirs again");
         assert!(restore(item));
-        assert_eq!(OpenNote::of(item).text(), "mine");
+        assert_eq!(NoteText::of(item).text(), "mine");
         assert!(!restore(item), "it goes back once");
     }
 

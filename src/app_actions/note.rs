@@ -1,63 +1,16 @@
 //! Reading and changing the text of notes.
 
-use std::sync::Arc;
-
 use istmo_app_actions::{Access, ActionError};
 use notin_notes::kind::NoteContent;
-use notin_plugin::face::RawStore as _;
-use notin_plugin::services::TextBody as _;
 
 use super::access::{Part, Shelf};
 use super::window::Edit;
 use super::{AppendToNote, CreateNote, Created, EditNote, NoteText, before, failed};
-use crate::library::{BackgroundStyle, DocKind, Item, ItemId};
-use crate::plugins::body::SharedBody;
-use crate::plugins::content::{self, SnapshotStore};
-use crate::sync::open_docs;
+use crate::library::{BackgroundStyle, DocKind, Item};
+use crate::plugins::content;
 
 /// Largest text of a note, in bytes, that a client may leave.
 const LONGEST: usize = 4 << 20;
-
-/// The text of a note, in the copy that an open tab and the other devices
-/// share.
-pub(super) struct OpenNote {
-    item: ItemId,
-    body: Arc<SharedBody>,
-}
-
-impl OpenNote {
-    pub(super) fn of(item: ItemId) -> Self {
-        let body = SharedBody::open(item);
-        Self { item, body }
-    }
-
-    pub(super) fn text(&self) -> String {
-        let text = self.body.text();
-        if text.is_empty() {
-            // A note that was never opened has only its stored content.
-            SnapshotStore::new(self.item, notin_notes::KIND_ID)
-                .load()
-                .map(|bytes| NoteContent::markdown_of(&bytes))
-                .unwrap_or_default()
-        } else {
-            text
-        }
-    }
-
-    /// Replaces the text; what others type meanwhile stays.
-    pub(super) fn write(&self, markdown: &str) {
-        if self.body.text().is_empty() {
-            let stored = self.text();
-            if !stored.is_empty() {
-                self.body.set(&stored);
-            }
-        }
-        if self.body.set(markdown) {
-            SnapshotStore::new(self.item, notin_notes::KIND_ID).save(NoteContent::encode(markdown));
-            open_docs::notify(self.item);
-        }
-    }
-}
 
 /// The note `id`, once the client may use it.
 async fn note<'s>(shelf: &'s Shelf<'_>, id: &str, access: Access) -> Result<&'s Item, ActionError> {
@@ -78,7 +31,7 @@ pub(super) async fn read(shelf: &Shelf<'_>, id: &str) -> Result<NoteText, Action
     Ok(NoteText {
         document: item.id.to_string(),
         name: item.name.clone(),
-        markdown: OpenNote::of(item.id).text(),
+        markdown: crate::note_text::NoteText::of(item.id).text(),
         tags: data
             .item_tags(item.id)
             .iter()
@@ -146,7 +99,7 @@ pub(super) fn change(
     item: &Item,
     edit: impl FnOnce(&str) -> Result<String, ActionError>,
 ) -> Result<(), ActionError> {
-    let open = OpenNote::of(item.id);
+    let open = crate::note_text::NoteText::of(item.id);
     let was = open.text();
     let now = edit(&was)?;
     fits(&now)?;
