@@ -19,6 +19,7 @@ use crate::EditorController;
 use crate::controller::ImageRequest;
 use crate::document::{BlockKind, BlockType, CalloutKind, Document, HeadingLevel, Inline, Table};
 use crate::labels::{Label, Labels};
+use crate::tap::TapExt;
 use crate::theme::EditorTheme;
 use freya::icons::lucide;
 
@@ -725,7 +726,7 @@ impl Component for SuggestionMenu {
                         let on_back = on_back.clone();
                         back_row(title, &row_colors)
                             .key(index)
-                            .on_press(move |event: Event<PressEventData>| {
+                            .on_tap(move |event: Event<PressEventData>| {
                                 event.stop_propagation();
                                 on_back.call(());
                             })
@@ -742,7 +743,7 @@ impl Component for SuggestionMenu {
                                 let (_, y): (i32, i32) = scroll.into();
                                 down_at.set(y);
                             })
-                            .on_press(move |event: Event<PressEventData>| {
+                            .on_tap(move |event: Event<PressEventData>| {
                                 event.stop_propagation();
                                 let (_, y): (i32, i32) = scroll.into();
                                 if press_at.get() == y {

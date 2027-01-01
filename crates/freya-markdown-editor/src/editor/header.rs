@@ -16,6 +16,7 @@ use crate::controller::EditorController;
 use crate::document::{BlockId, CalloutKind};
 use crate::labels::Label;
 use crate::popup::{Anchored, MENU_ROW, MenuItem, input_colors, menu_separator, popup_frame};
+use crate::tap::TapExt;
 use crate::theme::EditorTheme;
 
 /// Height of a header chip.
@@ -89,7 +90,7 @@ impl Component for HeaderChip {
                         hovered.set(matches!(event.data(), PointerEventData::Mouse(_)));
                     })
                     .on_pointer_leave(move |_| hovered.set_if_modified(false))
-                    .on_press(move |event: Event<PressEventData>| {
+                    .on_tap(move |event: Event<PressEventData>| {
                         event.stop_propagation();
                         by_touch.set(matches!(event.data(), PressEventData::Touch(_)));
                         open.toggle();
@@ -374,7 +375,7 @@ impl Component for RenameButton {
             } else {
                 Color::TRANSPARENT
             })
-            .on_press(move |event: Event<PressEventData>| {
+            .on_tap(move |event: Event<PressEventData>| {
                 event.stop_propagation();
                 draft.set(current.clone());
                 open.toggle();
@@ -443,7 +444,7 @@ impl Component for CopyButton {
             .spacing(theme.px(6.))
             .cross_align(Alignment::center())
             .cursor(CursorIcon::Pointer)
-            .on_press(move |event: Event<PressEventData>| {
+            .on_tap(move |event: Event<PressEventData>| {
                 event.stop_propagation();
                 if Clipboard::set(text.clone()).is_ok() {
                     copied.set(true);

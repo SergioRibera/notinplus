@@ -24,6 +24,7 @@ use crate::document::{
 };
 use crate::labels::Label;
 use crate::popup::MenuItem;
+use crate::tap::TapExt;
 use crate::theme::EditorTheme;
 
 const GUTTER: f32 = 24.0;
@@ -296,7 +297,7 @@ impl BlockView {
                 footer
                     .padding((theme.px(4.), 0.))
                     .cursor(CursorIcon::Pointer)
-                    .on_press(move |event: Event<PressEventData>| {
+                    .on_tap(move |event: Event<PressEventData>| {
                         event.stop_propagation();
                         controller.focus(block, usize::MAX);
                         keyboard.call();
@@ -394,7 +395,7 @@ impl BlockView {
             .spacing(theme.px(6.))
             .cross_align(Alignment::center())
             .cursor(CursorIcon::Pointer)
-            .on_press(move |event: Event<PressEventData>| {
+            .on_tap(move |event: Event<PressEventData>| {
                 event.stop_propagation();
                 if folded {
                     open();
@@ -432,7 +433,7 @@ impl BlockView {
             .spacing(theme.px(6.))
             .cross_align(Alignment::center())
             .cursor(CursorIcon::Pointer)
-            .on_press(move |event: Event<PressEventData>| {
+            .on_tap(move |event: Event<PressEventData>| {
                 event.stop_propagation();
                 unfolded.toggle();
             })
@@ -522,7 +523,7 @@ impl BlockView {
                     .spacing(theme.px(6.))
                     .cross_align(Alignment::center())
                     .cursor(CursorIcon::Pointer)
-                    .on_press(move |event: Event<PressEventData>| {
+                    .on_tap(move |event: Event<PressEventData>| {
                         event.stop_propagation();
                         if !open {
                             unfolded.set(true);
@@ -678,7 +679,7 @@ impl BlockView {
                 if !theme.touch {
                     return mark
                         .cursor(CursorIcon::Pointer)
-                        .on_press(press)
+                        .on_tap(press)
                         .into_element();
                 }
                 let around = (theme.px(TOUCH_TARGET) - side) / 2.;
@@ -692,7 +693,7 @@ impl BlockView {
                             .width(Size::px(theme.px(TOUCH_TARGET)))
                             .height(Size::px(theme.px(TOUCH_TARGET)))
                             .cursor(CursorIcon::Pointer)
-                            .on_press(press),
+                            .on_tap(press),
                     )
                     .into_element()
             }
@@ -1025,7 +1026,7 @@ impl BlockView {
                     .alignment(BorderAlignment::Inner)
                     .fill(colors.quote_bar),
             )
-            .on_press(move |event: Event<PressEventData>| {
+            .on_tap(move |event: Event<PressEventData>| {
                 event.stop_propagation();
                 on_link.call(&url);
             })
@@ -1072,7 +1073,7 @@ impl BlockView {
                             theme.px(f32::from(entry.level.get() - min_level) * 16.),
                         ))
                         .cursor(CursorIcon::Pointer)
-                        .on_press(move |event: Event<PressEventData>| {
+                        .on_tap(move |event: Event<PressEventData>| {
                             event.stop_propagation();
                             controller.focus(block, 0);
                         })

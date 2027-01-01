@@ -10,6 +10,7 @@ use crate::controller::EditorController;
 use crate::document::{BlockId, Properties};
 use crate::labels::Label;
 use crate::popup::{Anchored, input_colors, popup_frame};
+use crate::tap::TapExt;
 use crate::theme::EditorTheme;
 
 const ROW: f32 = 34.0;
@@ -53,7 +54,7 @@ impl PropertiesPanel {
                 .corner_radius(theme.px(6.))
                 .center()
                 .cursor(CursorIcon::Pointer)
-                .on_press(move |event: Event<PressEventData>| {
+                .on_tap(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     as_text.toggle();
                 })
@@ -78,7 +79,7 @@ impl PropertiesPanel {
                     .spacing(theme.px(8.))
                     .cross_align(Alignment::center())
                     .maybe(listed, |row| {
-                        row.cursor(CursorIcon::Pointer).on_press(
+                        row.cursor(CursorIcon::Pointer).on_tap(
                             move |event: Event<PressEventData>| {
                                 event.stop_propagation();
                                 unfolded.toggle();
@@ -221,7 +222,7 @@ impl PropertyRow {
                 .center()
                 .background(color.with_a(36))
                 .cursor(CursorIcon::Pointer)
-                .on_press(move |event: Event<PressEventData>| {
+                .on_tap(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     action();
                 })
@@ -293,7 +294,7 @@ impl Component for PropertyRow {
             .maybe(self.editable, |row| {
                 let (mut name, mut value) = (name, value);
                 row.cursor(CursorIcon::Pointer)
-                    .on_press(move |event: Event<PressEventData>| {
+                    .on_tap(move |event: Event<PressEventData>| {
                         event.stop_propagation();
                         name.set(start_name.clone());
                         value.set(start_value.clone());

@@ -20,6 +20,7 @@ use crate::popup::{
     popup_bounds, popup_frame,
 };
 use crate::table_width::{CELL_PADDING, Overflowing, column_widths};
+use crate::tap::{TapExt, take_lift};
 use crate::theme::{EditorColors, EditorTheme};
 
 /// Room around the cells the handles and buttons on the border reach into.
@@ -657,7 +658,7 @@ fn add_button(
         .a11y_alt(name.to_owned())
         .on_pointer_down(|event: Event<PointerEventData>| event.stop_propagation())
         .on_touch_start(|event: Event<TouchEventData>| event.stop_propagation())
-        .on_press(move |event: Event<PressEventData>| {
+        .on_tap(move |event: Event<PressEventData>| {
             event.stop_propagation();
             on_press();
         })
@@ -944,7 +945,7 @@ impl Component for TableView {
                 .width(Size::px(shown.min(places.width())))
                 .height(Size::px(if TOUCH_FIRST { 32. } else { 22. }))
                 .margin((6., 0., 0., 0.))
-                .on_press(move |event: Event<PressEventData>| {
+                .on_tap(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     controller.table_insert_row(block, row_count);
                 })
@@ -1042,7 +1043,17 @@ impl Component for TableView {
                         }
                     }
                 })
-                .on_capture_global_pointer_up(move |_| slide.set_if_modified(None))
+                .on_capture_global_pointer_up(
+                    move |event: Event<PointerEventData>| {
+                        if matches!(
+                            *slide.peek(),
+                            Some(Slide::Bar { .. } | Slide::Finger { sliding: true, .. })
+                        ) {
+                            take_lift(event.global_location());
+                        }
+                        slide.set_if_modified(None);
+                    },
+                )
             })
             .child(
                 rect()
@@ -1330,6 +1341,12 @@ impl TableView {
                     over: Some(over),
                     ..now
                 }));
+            })
+            // The press that picks a line, or drops it, is not one on the note.
+            .on_capture_global_pointer_up(move |event: Event<PointerEventData>| {
+                if drag.peek().is_some_and(|drag| drag.line == line) {
+                    take_lift(event.global_location());
+                }
             })
             .on_global_pointer_up(move |_| {
                 let Some(now) = drag.peek().filter(|drag| drag.line == line) else {

@@ -34,6 +34,7 @@ use crate::document::{
 };
 use crate::labels::{Label, Labels};
 use crate::popup::{ReportedPopup, beside_line, popup_bounds};
+use crate::tap::ends_swipe;
 
 /// Base look of a text block, before inline marks apply.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -866,8 +867,10 @@ impl Component for TextBlock {
         let on_focus_press = move |event: Event<FocusPressEventData>| {
             #[cfg(feature = "sismo")]
             sismo::scope!("markdown::focus_press");
-            // The lift of the finger that slid the table.
-            if slid.get() && matches!(event.data(), FocusPressEventData::Touch(_)) {
+            // The lift of the finger that slid the table or scrolled the note.
+            if matches!(event.data(), FocusPressEventData::Touch(_))
+                && (slid.get() || ends_swipe(event.global_location()))
+            {
                 return;
             }
             let location = in_text(event.element_location(), event.global_location());
@@ -915,9 +918,11 @@ impl Component for TextBlock {
                         reveal_for_press.borrow().as_ref(),
                     ));
                 }
-                // The finger may be about to slide the table: its lift takes
-                // the focus if it did not.
-                if !in_cell || content_for_press.is_empty() {
+                // Where this is the finger going down, it may be about to scroll
+                // the note or slide the table: its lift takes the focus if it
+                // did not. On Android this is the lift already.
+                let lifting = cfg!(target_os = "android");
+                if content_for_press.is_empty() || (lifting && !in_cell) {
                     a11y_id.request_focus();
                 }
                 menu.set_if_modified(None);
@@ -972,8 +977,14 @@ impl Component for TextBlock {
             let scroll_views = scroll_views.clone();
             let selecting = Rc::clone(&table_touch.selecting);
             let reveal = reveal_for_touch.clone();
+            let resting = area.peek().origin;
             let task = spawn(async move {
                 timer(LONG_PRESS_TIMEOUT).await;
+                // The page that scrolls keeps the moves of the finger to
+                // itself: what tells is that the text went with it.
+                if f64::from((area.peek().origin - resting).length()) >= TOUCH_SLOP {
+                    return;
+                }
                 #[cfg(feature = "sismo")]
                 sismo::scope!("markdown::long_press");
                 editable.process_touch(TouchEditEvent::LongPress {
@@ -1059,7 +1070,10 @@ impl Component for TextBlock {
                     let location = (at - area.peek().origin.to_f64()).to_point();
                     let holder = holder.read();
                     let stayed = (at.x - from.x).hypot(at.y - from.y) < TOUCH_SLOP;
-                    if stayed && link_at(&holder, location, &content_for_up).is_none() {
+                    if stayed
+                        && !ends_swipe(at)
+                        && link_at(&holder, location, &content_for_up).is_none()
+                    {
                         let at = text_index(&holder, location, &content_for_up);
                         drop(holder);
                         controller.write_at(target, at);
@@ -1075,6 +1089,16 @@ impl Component for TextBlock {
                     return;
                 }
                 let origin = area.read().to_f64();
+                if touch.is_pressed() && ends_swipe(event.global_location()) {
+                    // The text went along with the finger that scrolled it, so
+                    // from here it looks like a tap: tell it how far it went.
+                    editable.process_touch(TouchEditEvent::Move {
+                        location: CursorPoint::new(f64::from(f32::MAX), 0.),
+                        editor_line: EditorLine::SingleParagraph,
+                        holder: &holder.read(),
+                    });
+                }
+                let touch = editable.touch().peek().clone();
                 editable.process_touch(TouchEditEvent::Up {
                     location: (event.global_location() - origin.min()).to_point(),
                     editor_line: EditorLine::SingleParagraph,

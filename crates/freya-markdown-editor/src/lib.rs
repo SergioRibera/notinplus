@@ -22,6 +22,7 @@ mod picture;
 mod popup;
 mod profile;
 mod table_width;
+mod tap;
 mod theme;
 #[cfg(feature = "toolbar")]
 mod toolbar;

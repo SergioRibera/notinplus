@@ -10,6 +10,7 @@ use super::Shared;
 use crate::document::{Aggregate, BlockId, Column, Expr, Scope, Summary, Table, Total};
 use crate::labels::Label;
 use crate::popup::{Anchored, MenuItem, input_colors, menu_separator, popup_frame};
+use crate::tap::TapExt;
 use crate::theme::EditorTheme;
 
 /// Side of a check mark.
@@ -39,7 +40,7 @@ pub(crate) fn check_mark(shared: &Shared, block: BlockId, row: usize, checked: b
         })
         .maybe(editable, |mark| {
             mark.cursor(CursorIcon::Pointer)
-                .on_press(move |event: Event<PressEventData>| {
+                .on_tap(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     controller.table_toggle_check(block, row);
                 })
@@ -177,7 +178,7 @@ impl Component for TotalCell {
                         hovered.set(matches!(event.data(), PointerEventData::Mouse(_)));
                     })
                     .on_pointer_leave(move |_| hovered.set_if_modified(false))
-                    .on_press(move |event: Event<PressEventData>| {
+                    .on_tap(move |event: Event<PressEventData>| {
                         event.stop_propagation();
                         open.toggle();
                     })
@@ -280,7 +281,7 @@ impl Component for FormulaEditor {
                 .maybe(enabled, |button| {
                     button
                         .cursor(CursorIcon::Pointer)
-                        .on_press(move |_| on_press())
+                        .on_tap(move |_| on_press())
                 })
                 .child(
                     label()
@@ -377,7 +378,7 @@ impl Component for ComputedHeader {
             .maybe(editable, |header| {
                 header
                     .cursor(CursorIcon::Pointer)
-                    .on_press(move |event: Event<PressEventData>| {
+                    .on_tap(move |event: Event<PressEventData>| {
                         event.stop_propagation();
                         open.toggle();
                     })
@@ -458,7 +459,7 @@ impl Component for AddColumnButton {
             })
             .cursor(CursorIcon::Pointer)
             .a11y_alt(theme.labels.get(Label::AddColumn).to_owned())
-            .on_press(move |event: Event<PressEventData>| {
+            .on_tap(move |event: Event<PressEventData>| {
                 event.stop_propagation();
                 let open = adding() != Adding::Nothing;
                 adding.set(if open { Adding::Nothing } else { Adding::Kind });

@@ -181,3 +181,64 @@ fn large_text_fits_the_row_of_a_table() {
         assert!(area.max_x() < 300.0, "{name} fits");
     }
 }
+
+/// Scroll with a finger from `from` up by `by`, and lift it there.
+fn swipe(desk: &mut Desk, (x, from): (f64, f64), by: f64) {
+    desk.runner.press_touch((x, from));
+    for step in 1..=10 {
+        desk.runner
+            .move_touch((x, (by / 10.0).mul_add(-f64::from(step), from)));
+        desk.runner.poll_n(Duration::from_millis(16), 1);
+        desk.runner.sync_and_update();
+    }
+    desk.runner.release_touch((x, from - by));
+    desk.settle();
+}
+
+/// Scrolling a note never counts as a tap, whatever the finger lifts on.
+#[test]
+fn a_scroll_does_not_write_in_the_note() {
+    use std::fmt::Write as _;
+    let _phone = Pretended::phone();
+    let long = (0..40).fold(String::new(), |mut text, i| {
+        let _ = write!(text, "Párrafo {i}.\n\n- [ ] Tarea {i}\n\n");
+        text
+    });
+    let mut desk = Desk::new(PHONE, &long);
+    desk.until("the pencil", |desk| button(desk, "Write").is_some());
+    let top = |desk: &Desk| paragraph_at(desk, "Párrafo 5.").map(|area| area.min_y());
+    // Text, the space beside it, a box to tick and the edge of the page.
+    for x in [60.0, 340.0, 32.0, 6.0] {
+        for lift in 0..4 {
+            let before = top(&desk);
+            swipe(&mut desk, (x, 600.0), f64::from(lift).mul_add(11.0, 40.0));
+            assert_ne!(before, top(&desk), "the note scrolled");
+            assert!(button(&desk, "Insert").is_none(), "still reading at {x}");
+            swipe(&mut desk, (x, 400.0), -f64::from(lift).mul_add(11.0, 40.0));
+        }
+    }
+    tap_text(&mut desk, "Párrafo 2.");
+    desk.until("the row", |desk| button(desk, "Insert").is_some());
+    for x in [60.0, 340.0, 32.0, 6.0] {
+        for lift in 0..4 {
+            swipe(&mut desk, (x, 600.0), f64::from(lift).mul_add(11.0, 40.0));
+            swipe(&mut desk, (x, 400.0), -f64::from(lift).mul_add(11.0, 40.0));
+        }
+    }
+    // Scrolling lets go of the caret, and it goes nowhere else.
+    desk.write("!");
+    let written = |desk: &Desk| {
+        desk.runner.find(|_, element| {
+            Paragraph::try_downcast(element)
+                .map(|p| p.spans.iter().map(|s| s.text.as_ref()).collect::<String>())
+                .filter(|text| text.contains('!'))
+        })
+    };
+    assert_eq!(written(&desk), None);
+    assert!(desk.find("✓").is_none(), "no task was ticked");
+    tap_text(&mut desk, "Párrafo 3.");
+    desk.write("!");
+    desk.until("the letter", |desk| written(desk).is_some());
+    let line = written(&desk).expect("typed").replace('!', "");
+    assert_eq!(line, "Párrafo 3.");
+}

@@ -1486,3 +1486,38 @@ fn a_remote_block_above_keeps_the_selection_on_its_text() {
     harness.settle();
     assert_eq!(harness.value(), "intro\n\n==hello world==\n\nsecond\n");
 }
+
+/// Picking or dropping a row is about the table: the note stays where it is.
+#[test]
+fn a_handle_never_sends_the_caret_to_the_end() {
+    let hovering = || {
+        let mut harness = Harness::new(PRICES);
+        let cell = text_center(&harness, "Arroz");
+        harness.runner.move_cursor(cell);
+        harness.settle();
+        harness
+    };
+    let focused = |harness: &Harness| {
+        let controller = harness.controller;
+        harness.runner.run_in(|| controller.has_focus())
+    };
+    for name in ["Row options", "Column options"] {
+        let mut harness = hovering();
+        let handle = named_center(&harness, name).expect("handle");
+        harness.runner.click_cursor(handle);
+        harness.settle();
+        assert!(!focused(&harness), "{name} took the caret somewhere");
+    }
+    let mut harness = hovering();
+    let from = named_center(&harness, "Row options").expect("handle");
+    let to = (from.0 + 200., from.1 + 60.);
+    harness.runner.press_cursor(from);
+    harness.runner.move_cursor(to);
+    harness.settle();
+    harness.runner.release_cursor(to);
+    harness.settle();
+    assert!(
+        !focused(&harness),
+        "dropping a row took the caret somewhere"
+    );
+}

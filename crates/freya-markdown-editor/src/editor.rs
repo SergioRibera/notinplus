@@ -15,7 +15,7 @@ mod table;
 mod text;
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 
@@ -33,6 +33,7 @@ use crate::decorator::{Decorator, Decorators};
 use crate::document::{Abbreviation, BlockId, BlockKind, Document, Inline, TextTarget};
 use crate::markdown::{Dialect, Extensions, ParseOptions};
 use crate::popup::PopupArea;
+use crate::tap::{Swipe, TapExt as _};
 use crate::theme::EditorTheme;
 
 /// Text of the focused text field and its selection, as the platform input
@@ -629,6 +630,8 @@ impl Component for MarkdownEditor {
         let measured_width = *width.read();
 
         let request_keyboard = self.request_keyboard.clone();
+        let swipe = use_hook(|| Rc::new(Cell::new(Swipe::default())));
+        let (finger_down, finger_moved, finger_up) = (Rc::clone(&swipe), Rc::clone(&swipe), swipe);
 
         #[cfg(feature = "sismo")]
         sismo::scope!("markdown::editor_blocks");
@@ -687,7 +690,20 @@ impl Component for MarkdownEditor {
                 controller.record_root_top(event.area.min_y());
                 width.set_if_modified(event.area.width());
             })
-            .on_press(move |_| {
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                if matches!(event.data(), PointerEventData::Touch(_)) {
+                    finger_down.set(Swipe::starting(event.global_location()));
+                }
+            })
+            .on_capture_global_pointer_move(move |event: Event<PointerEventData>| {
+                finger_moved.set(finger_moved.get().moved(event.global_location()));
+            })
+            .on_capture_global_pointer_up(move |event: Event<PointerEventData>| {
+                finger_up
+                    .replace(Swipe::default())
+                    .lifted(event.global_location());
+            })
+            .on_tap(move |_| {
                 if view.reading {
                     controller.set_reading(false);
                     controller.focus_end();

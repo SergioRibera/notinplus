@@ -7,6 +7,7 @@ use freya::prelude::*;
 use crate::document::{Link, MarkFamily, MarkKind, TextTarget};
 use crate::labels::Label;
 use crate::popup::{Anchored, input_colors, popup_bounds, popup_frame};
+use crate::tap::TapExt;
 
 use super::Shared;
 
@@ -42,7 +43,7 @@ impl Component for LinkBubble {
                 .center()
                 .cursor(CursorIcon::Pointer)
                 .a11y_role(AccessibilityRole::Button)
-                .on_press(move |event: Event<PressEventData>| {
+                .on_tap(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     run();
                 })
