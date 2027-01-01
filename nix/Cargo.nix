@@ -17606,6 +17606,11 @@ rec {
             packageId = "async-io";
           }
           {
+            name = "flume";
+            packageId = "flume";
+            features = [ "async" ];
+          }
+          {
             name = "freya";
             packageId = "freya";
             features = [ "icons" "icons-lucide" ];
