@@ -771,7 +771,7 @@ impl Evaluation<'_> {
                 let scale = 10f64.powi(i32::try_from(digits).ok()?);
                 // Halves come slightly under what they are in binary.
                 let scaled = self.value(value)? * scale;
-                let nudged = scaled + scaled.signum() * scaled.abs().max(1.) * 1e-12;
+                let nudged = (scaled.signum() * scaled.abs().max(1.)).mul_add(1e-12, scaled);
                 Some(nudged.round() / scale)
             }
             (_, [Node::Column(reference)]) if function.reads_columns() => {

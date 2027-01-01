@@ -1,6 +1,8 @@
 //! Shared editor state and the command API used by toolbars, shortcuts and
 //! integrators.
 
+mod values;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -11,11 +13,14 @@ use freya::prelude::*;
 
 use crate::document::{
     Align, Atom, Block, BlockId, BlockKind, BlockType, CalloutKind, Caret, CellPos, Column,
-    ColumnAlign, Document, Inline, Link, MarkFamily, MarkKind, Outside, Rgba, Summary, Table,
-    TextRole, TextTarget, moved_index, utf16_len,
+    ColumnAlign, Document, Inline, Link, MarkFamily, MarkKind, Rgba, Summary, Table, TextRole,
+    TextTarget, moved_index, utf16_len,
 };
 use crate::editor::SuggestionAction;
 use crate::markdown::{Dialect, ParseOptions};
+
+use self::values::Values;
+pub(crate) use self::values::{FormulaRequest, Naming, NewFormula, NewPin, OpenFormula, Picking};
 
 const HISTORY_LIMIT: usize = 256;
 const TYPING_GROUP: Duration = Duration::from_millis(900);
@@ -229,8 +234,7 @@ pub(crate) struct EditorState {
     left: Option<Selection>,
     /// Height of the suggestions stuck under the text.
     docked: f32,
-    /// What other documents hold, once the host gave it.
-    outside: Option<Outside>,
+    values: Values,
 }
 
 /// The rows or the columns of a table.
@@ -276,6 +280,8 @@ struct BlockLayout {
     root: Option<f32>,
     /// Top and bottom edge of every block.
     blocks: HashMap<BlockId, (f32, f32)>,
+    /// The tables in view, in window coordinates.
+    tables: HashMap<BlockId, Area>,
     /// Measures the caret of the focused text field.
     caret: Option<(TextTarget, CaretProbe)>,
     /// Measures the found text being shown.
@@ -326,8 +332,12 @@ impl EditorState {
             mention: None,
             left: None,
             docked: 0.0,
-            outside: None,
+            values: Values::default(),
         }
+    }
+
+    pub(crate) fn document(&self) -> &Document {
+        &self.document
     }
 
     pub(crate) const fn revision(&self) -> u64 {
@@ -412,10 +422,7 @@ impl EditorState {
         if !self.document.has_linked_formulas() {
             return false;
         }
-        let outside = self.outside.take();
-        let changed = Rc::make_mut(&mut self.document).settle(outside.as_ref());
-        self.outside = outside;
-        changed
+        Rc::make_mut(&mut self.document).settle(self.values.outside.borrow().as_ref())
     }
 
     const fn request_caret(&mut self, selection: Selection) {

@@ -376,6 +376,12 @@ impl Calculation {
             .map_or_else(|| Self::NOTHING.to_owned(), |number| number.to_string())
     }
 
+    /// Make it the result of `formula`.
+    pub(crate) fn change(&mut self, formula: &Expr) {
+        self.formula = formula.to_string();
+        self.result = Self::text_of(formula);
+    }
+
     /// Whether some number of it may be out of date.
     #[must_use]
     pub fn is_stale(&self) -> bool {
@@ -484,6 +490,9 @@ pub struct Outside(HashMap<String, OutsideDocument>);
 pub struct OutsideDocument {
     pub title: String,
     pub values: Vec<Listed>,
+    /// It has more than `values`, held back: one that is not among them
+    /// counts as out of reach, not as deleted.
+    pub partial: bool,
 }
 
 impl Outside {
@@ -499,10 +508,30 @@ impl Outside {
             .values
             .iter()
             .find(|listed| listed.is(value))
-            .map_or(Found::Gone, |listed| Found::Value {
-                number: listed.number,
-                name: listed.name.clone(),
-            });
-        (Some(&document.title), found)
+            // Its document could not note down the id.
+            .or_else(|| {
+                let unnoted = ValueRef {
+                    id: None,
+                    ..value.clone()
+                };
+                document
+                    .values
+                    .iter()
+                    .find(|listed| listed.id.is_none() && listed.is(&unnoted))
+            })
+            .map_or(
+                if document.partial {
+                    Found::Away
+                } else {
+                    Found::Gone
+                },
+                |listed| Found::Value {
+                    number: listed.number,
+                    name: listed.name.clone(),
+                },
+            );
+        // Not even its name, when the value is held back.
+        let named = !document.partial || matches!(found, Found::Value { .. });
+        (named.then_some(document.title.as_str()), found)
     }
 }

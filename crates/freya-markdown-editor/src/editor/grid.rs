@@ -7,12 +7,15 @@ use std::rc::Rc;
 use freya::icons::lucide;
 use freya::prelude::*;
 
+use super::Shared;
 use super::block::{BlockView, TOUCH_FIRST};
 use super::table::{AddColumnButton, ComputedHeader, TotalCell, check_mark, column_is_numeric};
+use super::table_name::TableName;
 use super::text::{CellLook, TableTouch, TextBlock, TextLook, TextPlace};
-use crate::controller::Line;
+use crate::controller::{Line, Picking};
 use crate::document::{
-    BlockKind, CellPos, Column, ColumnAlign, Evaluated, Table, TextRole, TextTarget,
+    BlockId, BlockKind, CellPos, Column, ColumnAlign, Evaluated, Pinned, Table, TextRole,
+    TextTarget, ValuePlace,
 };
 use crate::labels::Label;
 use crate::popup::{
@@ -79,7 +82,7 @@ enum Slide {
 
 /// Where the rows and columns are, from the top left of the visible cells.
 #[derive(Clone, PartialEq)]
-struct Places {
+pub(super) struct Places {
     widths: Vec<f32>,
     heights: Vec<f32>,
     scroll: f32,
@@ -193,6 +196,129 @@ impl Places {
     }
 }
 
+/// The cells and totals of a table while a value is chosen in the page.
+#[derive(Clone, PartialEq)]
+struct PickTargets {
+    shared: Shared,
+    block: BlockId,
+    places: Rc<Places>,
+    picking: Picking,
+}
+
+impl Component for PickTargets {
+    #[expect(clippy::too_many_lines, reason = "declarative layout of the targets")]
+    fn render(&self) -> impl IntoElement {
+        let mut hovered = use_state(|| None::<(Column, Pinned)>);
+        let controller = self.shared.controller;
+        let theme = &self.shared.theme;
+        let colors = &theme.colors;
+        let places = &self.places;
+        let document = controller.document();
+        let Some(table) = document.table(self.block) else {
+            return rect().into_element();
+        };
+        let chosen = self
+            .picking
+            .touched
+            .as_ref()
+            .and_then(|listed| match listed.place {
+                ValuePlace::Table {
+                    block,
+                    column,
+                    what,
+                } if block == self.block => Some((column, what)),
+                _ => None,
+            });
+        let cells = table
+            .shown_columns()
+            .enumerate()
+            .filter_map(|(shown, column)| Some((places.visible_column(shown)?, column)))
+            .flat_map(|(across, column)| {
+                let total = table
+                    .summary(column)
+                    .map(|summary| (places.rows, Pinned::Total(summary)));
+                (1..places.rows)
+                    .map(|row| (row, Pinned::Cell(row)))
+                    .chain(total)
+                    .map(move |(row, what)| (across, column, row, what))
+            })
+            .filter_map(|(across, column, row, what)| {
+                let listed = document.listed(self.block, column, what)?;
+                listed.number?;
+                Some((across, column, row, what, listed))
+            });
+        let targets = cells
+            .enumerate()
+            .map(|(key, ((left, right), column, row, what, listed))| {
+                let here = Some((column, what));
+                let marked = chosen == here || hovered() == here;
+                let tip = (marked && !theme.touch).then(|| {
+                    rect()
+                        .position(
+                            Position::new_absolute()
+                                .left(0.)
+                                .bottom(places.heights[row] + 4.),
+                        )
+                        .layer(Layer::Overlay)
+                        .interactive(false)
+                        .child(
+                            popup_frame(colors).padding((5., 9.)).child(
+                                label()
+                                    .max_lines(1)
+                                    .font_size(12.5)
+                                    .color(colors.popup_text)
+                                    .text(format!(
+                                        "{}: {}",
+                                        theme.labels.value_name(&listed.name),
+                                        listed.text
+                                    )),
+                            ),
+                        )
+                });
+                rect()
+                    .key(key)
+                    .position(Position::new_absolute().left(left).top(places.top(row)))
+                    .layer(BUTTONS)
+                    .width(Size::px(right - left))
+                    .height(Size::px(places.heights[row]))
+                    .corner_radius(4.)
+                    .cursor(CursorIcon::Pointer)
+                    .background(if marked {
+                        colors.accent.with_a(48)
+                    } else {
+                        colors.accent.with_a(14)
+                    })
+                    .border(
+                        Border::new()
+                            .width(if marked { 2. } else { 0. })
+                            .alignment(BorderAlignment::Inner)
+                            .fill(colors.accent),
+                    )
+                    .on_pointer_enter(move |event: Event<PointerEventData>| {
+                        if matches!(event.data(), PointerEventData::Mouse(_)) {
+                            hovered.set_if_modified(here);
+                        }
+                    })
+                    .on_pointer_leave(move |_| hovered.set_if_modified(None))
+                    .on_focus_press(|event: Event<FocusPressEventData>| event.stop_propagation())
+                    .on_tap(move |event: Event<PressEventData>| {
+                        event.stop_propagation();
+                        controller.pick_on_page(Some(Picking {
+                            touched: Some(listed.clone()),
+                            accepted: matches!(event.data(), PressEventData::Mouse(_)),
+                        }));
+                    })
+                    .maybe_child(tip)
+                    .into_element()
+            });
+        rect()
+            .position(Position::new_absolute().left(0.).top(0.))
+            .layer(BUTTONS)
+            .children(targets)
+            .into_element()
+    }
+}
+
 /// Where `line` ends when dropped on the divider before `gap`.
 const fn dropped_index(from: usize, gap: usize) -> usize {
     if gap > from { gap - 1 } else { gap }
@@ -276,7 +402,6 @@ impl TableView {
                             block,
                             index,
                             header: computed.header.clone(),
-                            formula: computed.formula.clone(),
                         })
                         .into_element();
                 }
@@ -717,6 +842,7 @@ impl Component for TableView {
         let editing = editable && caret_cell.is_some();
         let evaluated = table.evaluate();
         let with_totals = editing || evaluated.has_totals();
+        let picking = controller.picking();
         let row_count = table.rows().len();
 
         // Before the first layout there is no width to share yet.
@@ -863,6 +989,7 @@ impl Component for TableView {
         let stage = rect()
             .on_sized(move |event: Event<SizedEventData>| {
                 origin.set_if_modified((event.area.min_x(), event.area.min_y()));
+                controller.record_table_area(block, event.area);
             })
             .child(frame)
             .children(self.marks(&places, chosen, dragging, hovered.gap))
@@ -880,7 +1007,16 @@ impl Component for TableView {
                 )
             } else {
                 Vec::new()
-            });
+            })
+            .children(picking.map(|picking| {
+                PickTargets {
+                    shared: shared.clone(),
+                    block,
+                    places: Rc::clone(&places),
+                    picking,
+                }
+                .into_element()
+            }));
         let bar = (furthest > 0.).then(|| {
             let track = shown;
             let width = (track * track / whole).max(32.);
@@ -1061,9 +1197,21 @@ impl Component for TableView {
                     .on_sized(move |event: Event<SizedEventData>| {
                         room.set_if_modified(event.area.width());
                     })
+                    .maybe_child(table.name().map(|name| TableName {
+                        shared: shared.clone(),
+                        block,
+                        name: Some(name.to_owned()),
+                    }))
                     .child(rect().horizontal().child(stage).maybe_child(add_column))
                     .maybe_child(bar)
-                    .maybe_child(add_row),
+                    .maybe_child(add_row)
+                    // Under it, for its cells to stay where they were
+                    // touched.
+                    .maybe_child((editing && table.name().is_none()).then(|| TableName {
+                        shared: shared.clone(),
+                        block,
+                        name: None,
+                    })),
             )
             .into_element()
     }

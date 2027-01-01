@@ -185,8 +185,6 @@ md-scope-all = All rows
 md-scope-checked = Checked rows only
 md-scope-unchecked = Unchecked rows only
 md-column-name = Column name
-md-formula-placeholder = [Cost] - [Budget]
-md-formula-hint = Name columns as [Header]; + − × ÷ and parentheses; “8 kg” counts as 8
 md-formula-invalid = That formula does not compute
 md-remove-computed-column = Remove column
 md-no-number-in = No number in
@@ -200,3 +198,85 @@ md-contents = CONTENTS
 md-use-language = Use “{ $language }”
 # $kind is a callout title such as Note or Tip
 md-insert-callout = Callout · { $kind }
+
+# Formulas and values
+md-formula-computed-column = Computed column
+md-formula-result = Result in the text
+md-result-caption = Result
+md-result-name = Name, if another formula will use it
+md-value-name-field = Name
+md-edit-name = Change the name
+md-insert-value = Insert value
+md-functions = Functions
+md-search-values = Search a table, column or value
+md-this-document = This note
+md-other-documents = Other notes
+md-this-table = This table
+md-in-the-text = In the text
+md-other-column-or-cell = Another column or cell
+md-cells-of-column = Cells
+md-pick-from-page = Take it from the page
+md-pick-hint = Pick the cell or total you want to use
+md-use-value = Use
+md-cancel = Cancel
+md-close = Close
+md-nothing-found = Nothing with that name
+md-no-values-yet = No values yet. Give a column a total or name a number of the text.
+md-no-other-values = No other note has totals or named values
+md-formula-unfinished = The formula is not complete
+md-formula-circular = This formula needs its own result, so it cannot be worked out. Change one of its values.
+md-formula-no-result = No result: a number is missing or it divides by zero
+md-name-value = Name value
+md-remove-name = Remove name
+md-edit-formula = Edit formula
+md-convert-to-text = Turn into text
+md-pick-another = Pick another value
+md-table-name = Name of the table
+md-calculation = Calculation
+md-calculation-detail = Result of a formula in the text
+md-expose-anyway = Use it anyway
+md-function-sum = Sum
+md-function-average = Average
+md-function-min = Minimum
+md-function-max = Maximum
+md-function-count = Count
+md-function-round = Round
+md-function-percent = Percent
+md-function-if = If
+md-function-sum-detail = Adds up a column or several values
+md-function-average-detail = The average of a column or several values
+md-function-min-detail = The smallest one
+md-function-max-detail = The largest one
+md-function-count-detail = How many numbers there are
+md-function-round-detail = A value with the decimals you want
+md-function-percent-detail = What part of a total a value is
+md-function-if-detail = One value or another by a condition
+
+# Names of values of tables. $summary is Sum, Average…
+md-value-total = { $table }, { $summary } of { $column }
+md-value-cell = { $table }, { $column } of { $row }
+md-column-summary = { $summary } of { $column }
+md-value-amount = It is { $value }
+md-value-missing = “{ $name }” is gone
+md-value-missing-last = This is the last result, from { $date }.
+md-value-away = Last saved value, from { $date }
+md-value-in-note = Note { $note }
+md-value-exposes = “{ $note }” is not shared. People who see this note will see the name and the number of this value.
+md-table-uses = { $count ->
+    [one] 1 formula uses this table. It will show the new name.
+   *[other] { $count } formulas use this table. They will show the new name.
+}
+md-month-day = { $month ->
+    [1] January
+    [2] February
+    [3] March
+    [4] April
+    [5] May
+    [6] June
+    [7] July
+    [8] August
+    [9] September
+    [10] October
+    [11] November
+   *[12] December
+} { $day }

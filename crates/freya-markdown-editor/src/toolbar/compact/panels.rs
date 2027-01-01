@@ -7,7 +7,7 @@ use freya::prelude::*;
 
 use super::super::{ColorRequest, ColorUse, color_palette};
 use super::{CompactToolbar, Panel, label_text};
-use crate::controller::{ActiveFormat, ImageRequest};
+use crate::controller::{ActiveFormat, FormulaRequest, ImageRequest};
 use crate::document::{
     Align, BlockId, BlockKind, BlockType, CalloutKind, CellPos, ColumnAlign, HeadingLevel, Inline,
     MarkFamily, MarkKind, Rgba, Table,
@@ -85,7 +85,7 @@ impl Component for PanelView {
             Panel::More => self.more(&format),
             Panel::Fonts => self.fonts(&format),
             // In the row itself.
-            Panel::Inks => rect().into_element(),
+            Panel::Inks | Panel::Formula => rect().into_element(),
             Panel::Row => self.row(&format),
             Panel::Column => self.column(&format),
             Panel::Color | Panel::Background | Panel::Ink => {
@@ -318,6 +318,11 @@ impl PanelView {
                     lucide::table(),
                     Label::Table,
                     Rc::new(move || controller.insert_table(3, 3)) as Rc<dyn Fn()>,
+                ),
+                (
+                    lucide::calculator(),
+                    Label::Calculation,
+                    Rc::new(move || controller.start_calculation()) as Rc<dyn Fn()>,
                 ),
                 (lucide::quote(), Label::Quote, set(BlockType::Quote)),
                 (
@@ -959,6 +964,19 @@ impl PanelView {
             .into_element()
     }
 
+    /// A line of the panel that is one button.
+    fn wide(&self, label: Label, run: impl Fn() + 'static) -> Element {
+        self.card()
+            .width(Size::fill())
+            .height(Size::px(TARGET))
+            .center()
+            .a11y_role(AccessibilityRole::Button)
+            .cursor(CursorIcon::Pointer)
+            .on_press(self.pressing(Rc::new(run)))
+            .child(label_text(self.text(label), self.theme.colors.text))
+            .into_element()
+    }
+
     /// The last line: a copy of it, or none of it.
     fn copy_or_remove(
         &self,
@@ -1080,6 +1098,12 @@ impl PanelView {
                     ),
                 ],
             ))
+            .child(self.wide(Label::TableComputedColumn, move || {
+                controller.edit_formula(
+                    FormulaRequest::Column { block, index: None },
+                    Area::default(),
+                );
+            }))
             .child(self.pair(
                 Label::Move,
                 [

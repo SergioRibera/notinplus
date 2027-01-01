@@ -440,6 +440,16 @@ impl BlockSuggestions {
             ),
         ];
         entries.extend(image);
+        entries.push(
+            Suggestion::new(
+                text(Label::Calculation),
+                SuggestionAction::Run(SuggestionRun::new(|controller| {
+                    controller.start_calculation();
+                })),
+            )
+            .icon("=")
+            .detail(text(Label::CalculationDetail)),
+        );
         entries
     }
 }

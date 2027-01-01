@@ -30,6 +30,7 @@ pub use table::{
     Aggregate, Column, ColumnAlign, ComputedCell, ComputedColumn, Evaluated, Pin, Pinned, Scope,
     Summary, Table, Total,
 };
+pub(crate) use values::fresh_id;
 pub use values::{
     Calculation, FormulaPlace, Listed, NamedValue, Outside, OutsideDocument, Source, TableValues,
     ValueName, ValuePlace, ValueRef, ValueState, today,

@@ -15,6 +15,7 @@ use freya_engine::prelude::{
     Paint, PaintStyle, PathEffect, RectHeightStyle, RectWidthStyle, SkRect,
 };
 
+use super::formula::ResultAtom;
 use super::image::ImageAtom;
 use super::link_bubble::LinkBubble;
 use super::math::MathAtom;
@@ -2167,9 +2168,13 @@ fn atom_element(
             shared: shared.clone(),
         }
         .into_element(),
-        Some(Atom::Result(result)) => {
-            pill(result.result.clone(), colors.accent.with_a(30), colors.text)
+        Some(Atom::Result(result)) => ResultAtom {
+            shared: shared.clone(),
+            slot,
+            result: result.as_ref().clone(),
+            font_size: base_size,
         }
+        .into_element(),
         Some(Atom::Html { raw }) => match html_comment(raw) {
             Some(_) if shared.read_only => rect().into_element(),
             Some(note) => pill(
@@ -2263,7 +2268,7 @@ fn atom_at(holder: &ParagraphHolder, location: CursorPoint, content: &Inline) ->
         .filter(|index| {
             matches!(
                 content.atoms().get(*index),
-                Some(Atom::Image { .. } | Atom::Math { .. })
+                Some(Atom::Image { .. } | Atom::Math { .. } | Atom::Result(_))
             )
         })
 }

@@ -12,8 +12,9 @@ use freya::icons::lucide;
 use freya::prelude::*;
 
 use super::{ColorChooser, ToolButton, separator};
-use crate::controller::{ActiveFormat, Axis, EditorController};
+use crate::controller::{ActiveFormat, Axis, EditorController, OpenFormula};
 use crate::document::{BlockType, MarkFamily, MarkKind, Rgba};
+use crate::editor::formula::{DOCKED, FormulaPanel};
 use crate::labels::Label;
 use crate::popup::{PopupArea, popup_frame};
 use crate::theme::EditorTheme;
@@ -172,15 +173,21 @@ enum Panel {
     Link,
     Row,
     Column,
+    /// Writing a formula, for as long as the editor has one open.
+    Formula,
 }
 
 impl Panel {
     /// Where its back button leads.
     const fn parent(self) -> Option<Self> {
         match self {
-            Self::Insert | Self::Format | Self::Inks | Self::Link | Self::Row | Self::Column => {
-                None
-            }
+            Self::Insert
+            | Self::Format
+            | Self::Inks
+            | Self::Link
+            | Self::Row
+            | Self::Column
+            | Self::Formula => None,
             Self::More | Self::Color => Some(Self::Format),
             Self::Fonts | Self::Background => Some(Self::More),
             Self::Ink => Some(Self::Inks),
@@ -244,6 +251,10 @@ impl CompactPanels {
         let Some(panel) = *self.open.peek() else {
             return false;
         };
+        // The editor closes it, see `EditorController::dismiss_values`.
+        if panel == Panel::Formula {
+            return false;
+        }
         self.show(panel.parent());
         true
     }
@@ -350,6 +361,32 @@ impl CompactToolbar {
         if let Some(keyboard) = &self.keyboard {
             keyboard.show();
         }
+    }
+
+    /// Give a formula being written the place of the keyboard, for as long
+    /// as it is open. A hook.
+    fn follow_formula(&self) -> Option<OpenFormula> {
+        let (controller, panels) = (self.controller, self.panels);
+        use_hook(|| {
+            let bars = controller.formula_bars();
+            bars.set(bars.get() + 1);
+        });
+        let bars = use_hook(|| controller.formula_bars());
+        use_drop(move || bars.set(bars.get().saturating_sub(1)));
+        let formula = controller.open_formula();
+        let writing = formula.is_some();
+        let was_writing = use_hook(|| Rc::new(Cell::new(false)));
+        if was_writing.replace(writing) != writing {
+            if writing {
+                panels.press();
+                self.hide_keyboard();
+            }
+            panels.show(writing.then_some(Panel::Formula));
+        } else if writing && *panels.open.peek() != Some(Panel::Formula) {
+            // Something else took its place.
+            spawn(async move { controller.close_formula() });
+        }
+        formula
     }
 
     fn hide_keyboard(&self) {
@@ -703,25 +740,37 @@ impl Component for CompactToolbar {
             }
         });
 
+        let formula = self.follow_formula();
+        let writing = formula.is_some();
         let colors = theme.colors.clone();
         let open = *panels.open.read();
         let width = area.read().width().min(MAX_WIDTH);
         let room = self.keyboard.as_ref().map(SoftKeyboard::room);
-        let panel = open.map(|panel| PanelView {
-            bar: self.clone(),
-            panel,
-            theme: theme.clone(),
-            width,
-            body: room.map(|room| {
-                (room
-                    - if panel.parent().is_some() || panel.types() {
-                        HEADER
-                    } else {
-                        0.
-                    })
-                .max(0.)
-            }),
-        });
+        let docked_formula = formula
+            .filter(|_| open == Some(Panel::Formula))
+            .map(|open| FormulaPanel {
+                controller,
+                theme: Rc::new(theme.clone()),
+                open,
+                docked: Some(room.unwrap_or_default().max(DOCKED)),
+            });
+        let panel = open
+            .filter(|panel| *panel != Panel::Formula)
+            .map(|panel| PanelView {
+                bar: self.clone(),
+                panel,
+                theme: theme.clone(),
+                width,
+                body: room.map(|room| {
+                    (room
+                        - if panel.parent().is_some() || panel.types() {
+                            HEADER
+                        } else {
+                            0.
+                        })
+                    .max(0.)
+                }),
+            });
         let (inks, panel) = match panel {
             Some(panel) if panel.panel.in_row() => (Some(panel.inks()), None),
             panel => (None, panel),
@@ -755,21 +804,24 @@ impl Component for CompactToolbar {
                     .height(Size::px(1.))
                     .background(colors.border),
             )
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .max_width(Size::px(MAX_WIDTH))
-                    .height(Size::px(ROW))
-                    .padding((0., 4.))
-                    .horizontal()
-                    .content(Content::flex())
-                    .cross_align(Alignment::center())
-                    .map(inks.clone(), ChildrenExt::child)
-                    .maybe(inks.is_none(), |row| {
-                        row.children(self.buttons(&format, &theme, width))
-                    }),
-            )
+            .maybe(!writing, |bar| {
+                bar.child(
+                    rect()
+                        .width(Size::fill())
+                        .max_width(Size::px(MAX_WIDTH))
+                        .height(Size::px(ROW))
+                        .padding((0., 4.))
+                        .horizontal()
+                        .content(Content::flex())
+                        .cross_align(Alignment::center())
+                        .map(inks.clone(), ChildrenExt::child)
+                        .maybe(inks.is_none(), |row| {
+                            row.children(self.buttons(&format, &theme, width))
+                        }),
+                )
+            })
             .maybe_child(docked)
+            .maybe_child(docked_formula)
             .maybe_child(floating.map(|panel| {
                 rect()
                     .position(

@@ -294,10 +294,21 @@ fn another_document_is_asked_only_when_it_is_at_hand() {
         OutsideDocument {
             title: "Presupuesto 2026".into(),
             values: other.values(),
+            partial: false,
         },
     );
     document.settle(Some(&outside));
     assert_eq!(state(&document), ValueState::Current);
+    // Held back is not deleted.
+    outside.insert(
+        "n1",
+        OutsideDocument {
+            partial: true,
+            ..OutsideDocument::default()
+        },
+    );
+    document.settle(Some(&outside));
+    assert_eq!(state(&document), ValueState::Away);
     outside.insert("n1", OutsideDocument::default());
     document.settle(Some(&outside));
     assert_eq!(state(&document), ValueState::Gone);

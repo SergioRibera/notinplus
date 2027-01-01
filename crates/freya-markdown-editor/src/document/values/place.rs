@@ -51,12 +51,10 @@ pub struct Listed {
 impl Listed {
     /// Whether `value` points at it.
     pub(super) fn is(&self, value: &ValueRef) -> bool {
-        match &value.id {
-            Some(id) => self.id.as_ref() == Some(id),
-            None => {
-                matches!(self.name, ValueName::Total { .. }) && same_name(&self.name, &value.name)
-            }
+        if value.id.is_some() {
+            return self.id == value.id;
         }
+        matches!(self.name, ValueName::Total { .. }) && same_name(&self.name, &value.name)
     }
 
     /// What a formula holds to use it.
@@ -212,7 +210,27 @@ impl Document {
             .collect()
     }
 
-    pub(super) fn tables(&self) -> impl Iterator<Item = (BlockId, &Table)> {
+    /// Pin a value of the table number `table`; whether it was not yet.
+    pub fn pin_value(&mut self, table: usize, column: Column, what: Pinned, id: &str) -> bool {
+        let Some((block, _)) = self.tables().nth(table) else {
+            return false;
+        };
+        let Some(BlockKind::Table(table)) = self.block_mut(block).map(|block| &mut block.kind)
+        else {
+            return false;
+        };
+        let known = table
+            .pins()
+            .iter()
+            .any(|pin| pin.column == column && pin.what == what);
+        if known {
+            return false;
+        }
+        table.pin(column, what, || id.to_owned());
+        true
+    }
+
+    pub(crate) fn tables(&self) -> impl Iterator<Item = (BlockId, &Table)> {
         self.blocks().iter().filter_map(|block| match &block.kind {
             BlockKind::Table(table) => Some((block.id, table)),
             _ => None,
@@ -311,6 +329,15 @@ impl Document {
             .or_else(|| self.find_total(&value.name))
     }
 
+    /// The block that holds what formulas know as `id`.
+    #[must_use]
+    pub fn value_block(&self, id: &str) -> Option<BlockId> {
+        self.tables()
+            .find(|(_, table)| table.pins().iter().any(|pin| pin.id == id))
+            .map(|(block, _)| block)
+            .or_else(|| self.find_text(id).as_ref().map(ValuePlace::block))
+    }
+
     fn find_text(&self, id: &str) -> Option<ValuePlace> {
         let mut found = None;
         self.each_inline(&mut |target, inline| {
@@ -402,7 +429,7 @@ impl Table {
     }
 
     /// What row `row` starts with.
-    fn row_name(&self, row: usize) -> String {
+    pub(crate) fn row_name(&self, row: usize) -> String {
         self.rows()
             .get(row)
             .into_iter()

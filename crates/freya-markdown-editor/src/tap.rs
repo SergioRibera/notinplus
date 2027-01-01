@@ -5,6 +5,7 @@
 //! goes for the end of a drag.
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use freya::prelude::*;
@@ -82,5 +83,33 @@ impl TapExt for Rect {
                 handler.call(event);
             }
         })
+    }
+}
+
+/// Keeps count of the finger over `child`, for what sits over an editor
+/// and does not let it see it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct TapArea {
+    pub(crate) child: Element,
+}
+
+impl Component for TapArea {
+    fn render(&self) -> impl IntoElement {
+        let swipe = use_hook(|| Rc::new(Cell::new(Swipe::default())));
+        let (down, moved, up) = (Rc::clone(&swipe), Rc::clone(&swipe), swipe);
+        rect()
+            .width(Size::fill())
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                if matches!(event.data(), PointerEventData::Touch(_)) {
+                    down.set(Swipe::starting(event.global_location()));
+                }
+            })
+            .on_capture_global_pointer_move(move |event: Event<PointerEventData>| {
+                moved.set(moved.get().moved(event.global_location()));
+            })
+            .on_capture_global_pointer_up(move |event: Event<PointerEventData>| {
+                up.replace(Swipe::default()).lifted(event.global_location());
+            })
+            .child(self.child.clone())
     }
 }

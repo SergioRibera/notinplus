@@ -858,6 +858,14 @@ impl Table {
     }
 
     /// The number in `row` of `column`, typed or computed.
+    #[must_use]
+    pub fn number_in(&self, column: Column, row: usize) -> Option<Number> {
+        match column {
+            Column::Data(column) => self.cell_number(row, column),
+            Column::Computed(_) => self.shown_number(&self.evaluate(), column, row),
+        }
+    }
+
     fn shown_number(&self, evaluated: &Evaluated, column: Column, row: usize) -> Option<Number> {
         match column {
             Column::Data(column) => self.cell_number(row, column),

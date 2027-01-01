@@ -1,17 +1,15 @@
 //! Table chrome beyond the typed cells: check marks, the totals row and
 //! computed columns, see [`Table::evaluate`].
 
-use std::rc::Rc;
-
 use freya::icons::lucide;
 use freya::prelude::*;
 
 use super::Shared;
-use crate::document::{Aggregate, BlockId, Column, Expr, Scope, Summary, Table, Total};
+use crate::controller::{EditorController, FormulaRequest};
+use crate::document::{Aggregate, BlockId, Column, Scope, Summary, Table, Total};
 use crate::labels::Label;
-use crate::popup::{Anchored, MenuItem, input_colors, menu_separator, popup_frame};
+use crate::popup::{Anchored, MenuItem, menu_separator, popup_frame};
 use crate::tap::TapExt;
-use crate::theme::EditorTheme;
 
 /// Side of a check mark.
 const MARK: f32 = 16.0;
@@ -239,116 +237,6 @@ impl Component for TotalCell {
     }
 }
 
-/// Name and formula of a computed column, with a way to save or drop it.
-#[derive(Clone, PartialEq)]
-struct FormulaEditor {
-    theme: Rc<EditorTheme>,
-    header: String,
-    formula: String,
-    on_save: EventHandler<(String, String)>,
-    on_remove: Option<EventHandler<()>>,
-    on_done: EventHandler<()>,
-}
-
-impl Component for FormulaEditor {
-    fn render(&self) -> impl IntoElement {
-        let theme = &self.theme;
-        let colors = &theme.colors.on_popup();
-        let header = self.header.clone();
-        let formula = self.formula.clone();
-        let name = use_state(move || header);
-        let source = use_state(move || formula);
-        let parsed = Expr::parse(source.read().trim());
-        let valid = parsed.is_ok() && !name.read().trim().is_empty();
-        let on_save = self.on_save.clone();
-        let on_done = self.on_done.clone();
-        let save = move || {
-            if !valid {
-                return;
-            }
-            on_save.call((
-                name.peek().trim().to_owned(),
-                source.peek().trim().to_owned(),
-            ));
-            on_done.call(());
-        };
-        let save_for_submit = save.clone();
-        let button = |text: &str, color: Color, enabled: bool, on_press: Box<dyn Fn()>| {
-            rect()
-                .padding((5., 10.))
-                .corner_radius(6.)
-                .background(colors.popup_selected)
-                .maybe(enabled, |button| {
-                    button
-                        .cursor(CursorIcon::Pointer)
-                        .on_tap(move |_| on_press())
-                })
-                .child(
-                    label()
-                        .font_size(12.)
-                        .color(if enabled { color } else { colors.muted })
-                        .text(text.to_owned()),
-                )
-        };
-        let note = match (&parsed, source.read().trim().is_empty()) {
-            (Err(_), false) => (theme.labels.get(Label::FormulaInvalid), colors.caution),
-            _ => (theme.labels.get(Label::FormulaHint), colors.muted),
-        };
-        popup_frame(colors)
-            .width(Size::px(300.))
-            .spacing(8.)
-            .child(
-                Input::new(name)
-                    .placeholder(theme.labels.get(Label::ColumnName).to_owned())
-                    .theme_colors(input_colors(colors))
-                    .auto_focus(true)
-                    .width(Size::fill())
-                    .on_submit(move |_| ()),
-            )
-            .child(
-                Input::new(source)
-                    .placeholder(theme.labels.get(Label::FormulaPlaceholder).to_owned())
-                    .theme_colors(input_colors(colors))
-                    .width(Size::fill())
-                    .on_submit(move |_| save_for_submit()),
-            )
-            .child(
-                label()
-                    .font_size(11.5)
-                    .color(note.1)
-                    .text(note.0.to_owned()),
-            )
-            .child(
-                rect()
-                    .horizontal()
-                    .spacing(6.)
-                    .child(button(
-                        theme.labels.get(Label::Save),
-                        colors.accent,
-                        valid,
-                        Box::new(save),
-                    ))
-                    .maybe_child(self.on_remove.clone().map(|on_remove| {
-                        let on_done = self.on_done.clone();
-                        button(
-                            theme.labels.get(Label::RemoveComputedColumn),
-                            colors.caution,
-                            true,
-                            Box::new(move || {
-                                on_remove.call(());
-                                on_done.call(());
-                            }),
-                        )
-                    })),
-            )
-            .on_press(|event: Event<PressEventData>| event.stop_propagation())
-            // Keep the fields from reaching the editor: the inputs are not
-            // part of the document.
-            .on_key_down(|event: Event<KeyboardEventData>| event.stop_propagation())
-            .into_element()
-    }
-}
-
 /// Header cell of computed column `index`: its name, opening the formula
 /// editor when pressed.
 #[derive(Clone, PartialEq)]
@@ -357,20 +245,26 @@ pub(crate) struct ComputedHeader {
     pub(crate) block: BlockId,
     pub(crate) index: usize,
     pub(crate) header: String,
-    pub(crate) formula: String,
+}
+
+/// What a formula panel of the table `block` opens beside: the table, or
+/// `near` before it was laid out.
+fn beside(controller: EditorController, block: BlockId, near: Area) -> Area {
+    controller.table_area(block).unwrap_or(near)
 }
 
 impl Component for ComputedHeader {
     fn render(&self) -> impl IntoElement {
-        let mut open = use_state(|| false);
+        let mut area = use_state(Area::default);
         let theme = &self.shared.theme;
         let colors = &theme.colors;
         let editable = !self.shared.read_only;
         let controller = self.shared.controller;
         let block = self.block;
         let index = self.index;
-        let header = rect()
+        rect()
             .width(Size::fill())
+            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
             .horizontal()
             .content(Content::flex())
             .spacing(theme.px(4.))
@@ -380,7 +274,11 @@ impl Component for ComputedHeader {
                     .cursor(CursorIcon::Pointer)
                     .on_tap(move |event: Event<PressEventData>| {
                         event.stop_propagation();
-                        open.toggle();
+                        let request = FormulaRequest::Column {
+                            block,
+                            index: Some(index),
+                        };
+                        controller.edit_formula(request, beside(controller, block, *area.peek()));
                     })
             })
             .child(
@@ -398,24 +296,6 @@ impl Component for ComputedHeader {
                     .width(Size::px(theme.px(13.)))
                     .height(Size::px(theme.px(13.)))
             }))
-            .into_element();
-        let popup = (editable && open()).then(|| {
-            FormulaEditor {
-                theme: theme.clone(),
-                header: self.header.clone(),
-                formula: self.formula.clone(),
-                on_save: EventHandler::new(move |(header, formula): (String, String)| {
-                    controller.table_set_computed(block, index, &header, &formula);
-                }),
-                on_remove: Some(EventHandler::new(move |()| {
-                    controller.table_remove_computed(block, index);
-                })),
-                on_done: EventHandler::new(move |()| open.set(false)),
-            }
-            .into_element()
-        });
-        Anchored::new(header, popup)
-            .on_dismiss(move || open.set(false))
             .into_element()
     }
 }
@@ -425,7 +305,6 @@ impl Component for ComputedHeader {
 enum Adding {
     Nothing,
     Kind,
-    Computed,
 }
 
 /// Button along the right side of a table that adds a column to it: a
@@ -488,9 +367,13 @@ impl Component for AddColumnButton {
                     item(
                         Label::TableComputedColumn,
                         lucide::square_function(),
-                        Box::new(move || adding.set(Adding::Computed)),
+                        Box::new(move || {
+                            let request = FormulaRequest::Column { block, index: None };
+                            controller
+                                .edit_formula(request, beside(controller, block, Area::default()));
+                        }),
                     )
-                    .row(1, colors, None),
+                    .row(1, colors, Some(close.clone())),
                 ];
                 if !self.checks {
                     rows.push(
@@ -511,19 +394,6 @@ impl Component for AddColumnButton {
                         .into_element(),
                 )
             }
-            Adding::Computed => Some(
-                FormulaEditor {
-                    theme: theme.clone(),
-                    header: String::new(),
-                    formula: String::new(),
-                    on_save: EventHandler::new(move |(header, formula): (String, String)| {
-                        controller.table_add_computed(block, &header, &formula);
-                    }),
-                    on_remove: None,
-                    on_done: EventHandler::new(move |()| adding.set(Adding::Nothing)),
-                }
-                .into_element(),
-            ),
         };
         Anchored::new(button, popup)
             .on_dismiss(move || adding.set(Adding::Nothing))

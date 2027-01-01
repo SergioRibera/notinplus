@@ -185,8 +185,6 @@ md-scope-all = Todas las filas
 md-scope-checked = Solo marcadas
 md-scope-unchecked = Solo sin marcar
 md-column-name = Nombre de la columna
-md-formula-placeholder = [Costo] - [Presupuesto]
-md-formula-hint = Nombra columnas como [Encabezado]; + − × ÷ y paréntesis; “8 kg” cuenta como 8
 md-formula-invalid = Esa fórmula no se puede calcular
 md-remove-computed-column = Quitar columna
 md-no-number-in = Sin número en
@@ -200,3 +198,85 @@ md-contents = ÍNDICE
 md-use-language = Usar “{ $language }”
 # $kind is a callout title such as Note or Tip
 md-insert-callout = Aviso · { $kind }
+
+# Fórmulas y valores
+md-formula-computed-column = Columna calculada
+md-formula-result = Resultado en el texto
+md-result-caption = Resultado
+md-result-name = Nombre, si lo vas a usar en otra fórmula
+md-value-name-field = Nombre
+md-edit-name = Cambiar el nombre
+md-insert-value = Insertar valor
+md-functions = Funciones
+md-search-values = Buscar tabla, columna o valor
+md-this-document = Esta nota
+md-other-documents = Otras notas
+md-this-table = Esta tabla
+md-in-the-text = En el texto
+md-other-column-or-cell = Otra columna o celda
+md-cells-of-column = Celdas
+md-pick-from-page = Tomarlo de la página
+md-pick-hint = Toca la celda o el total que quieres usar
+md-use-value = Usar
+md-cancel = Cancelar
+md-close = Cerrar
+md-nothing-found = No hay nada con ese nombre
+md-no-values-yet = Todavía no hay valores. Ponle un total a una columna o nombra un número del texto.
+md-no-other-values = Ninguna otra nota tiene totales ni valores con nombre
+md-formula-unfinished = La fórmula está incompleta
+md-formula-circular = Esta fórmula necesita su propio resultado, así que no se puede calcular. Cambia uno de los valores.
+md-formula-no-result = Sin resultado: falta un número o se divide por cero
+md-name-value = Nombrar valor
+md-remove-name = Quitar nombre
+md-edit-formula = Editar fórmula
+md-convert-to-text = Convertir en texto
+md-pick-another = Elegir otro valor
+md-table-name = Nombre de la tabla
+md-calculation = Cálculo
+md-calculation-detail = Resultado de una fórmula en el texto
+md-expose-anyway = Usar de todos modos
+md-function-sum = Suma
+md-function-average = Promedio
+md-function-min = Mínimo
+md-function-max = Máximo
+md-function-count = Cantidad
+md-function-round = Redondear
+md-function-percent = Porcentaje
+md-function-if = Si
+md-function-sum-detail = Suma una columna o varios valores
+md-function-average-detail = El promedio de una columna o varios valores
+md-function-min-detail = El más chico
+md-function-max-detail = El más grande
+md-function-count-detail = Cuántos números hay
+md-function-round-detail = Un valor con los decimales que quieras
+md-function-percent-detail = Qué parte de un total es un valor
+md-function-if-detail = Un valor u otro según una condición
+
+# Nombres de valores de tablas. $summary es Suma, Promedio…
+md-value-total = { $table }, { $summary } de { $column }
+md-value-cell = { $table }, { $column } de { $row }
+md-column-summary = { $summary } de { $column }
+md-value-amount = Vale { $value }
+md-value-missing = Ya no existe «{ $name }»
+md-value-missing-last = Es el último resultado, del { $date }.
+md-value-away = Último valor guardado, del { $date }
+md-value-in-note = Nota { $note }
+md-value-exposes = «{ $note }» no está compartida. Quienes ven esta nota van a ver el nombre y el número de este valor.
+md-table-uses = { $count ->
+    [one] 1 fórmula usa esta tabla. Va a mostrar el nombre nuevo.
+   *[other] { $count } fórmulas usan esta tabla. Van a mostrar el nombre nuevo.
+}
+md-month-day = { $day } de { $month ->
+    [1] enero
+    [2] febrero
+    [3] marzo
+    [4] abril
+    [5] mayo
+    [6] junio
+    [7] julio
+    [8] agosto
+    [9] septiembre
+    [10] octubre
+    [11] noviembre
+   *[12] diciembre
+}

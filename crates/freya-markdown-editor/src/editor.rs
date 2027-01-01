@@ -1,6 +1,7 @@
 //! The [`MarkdownEditor`] component.
 
 mod block;
+pub(crate) mod formula;
 mod grid;
 pub(crate) mod header;
 mod hint;
@@ -12,6 +13,7 @@ mod properties;
 mod reveal;
 mod suggest;
 mod table;
+mod table_name;
 mod text;
 
 use std::borrow::Cow;
@@ -27,10 +29,12 @@ pub use suggest::{
 };
 
 use self::block::{BlockView, TocEntry};
+use self::formula::FormulaOverlays;
 use self::suggest::{MenuSource, SlashMenu};
 use crate::controller::{EditorController, EditorState, FoundText, ImagePicker, Line, RemoteCaret};
 use crate::decorator::{Decorator, Decorators};
 use crate::document::{Abbreviation, BlockId, BlockKind, Document, Inline, TextTarget};
+use crate::ledger::Ledger;
 use crate::markdown::{Dialect, Extensions, ParseOptions};
 use crate::popup::PopupArea;
 use crate::tap::{Swipe, TapExt as _};
@@ -227,6 +231,16 @@ pub(crate) struct Shared {
     pub(crate) found: Rc<Vec<FoundText>>,
 }
 
+/// Hosts may hand a fresh one every render; that changes nothing shown.
+#[derive(Clone, Default)]
+struct LedgerHandle(Option<Rc<dyn Ledger>>);
+
+impl PartialEq for LedgerHandle {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Block based Markdown editor and viewer.
 ///
 /// The markdown string in [`Self::new`] is the source of truth: it is parsed
@@ -271,6 +285,7 @@ pub struct MarkdownEditor {
     request_keyboard: KeyboardRequest,
     on_input_context: InputContextHandler,
     block_shell: BlockShellHandler,
+    ledger: LedgerHandle,
     image_picker: Option<ImagePicker>,
     popup_area: Option<Area>,
     remote_carets: Vec<RemoteCaret>,
@@ -312,6 +327,7 @@ impl Default for MarkdownEditor {
             mentions: None,
             on_input_context: InputContextHandler::default(),
             block_shell: BlockShellHandler::default(),
+            ledger: LedgerHandle::default(),
             image_picker: None,
             popup_area: None,
             remote_carets: Vec::new(),
@@ -444,6 +460,15 @@ impl MarkdownEditor {
     #[must_use]
     pub fn found(mut self, found: Rc<Vec<FoundText>>) -> Self {
         self.found = found;
+        self
+    }
+
+    /// Where the formulas of this document find the other ones, see
+    /// [`Ledger`]. Call [`EditorController::refresh_values`] when what it
+    /// says changes.
+    #[must_use]
+    pub fn ledger(mut self, ledger: Rc<dyn Ledger>) -> Self {
+        self.ledger = LedgerHandle(Some(ledger));
         self
     }
 
@@ -588,6 +613,8 @@ impl Component for MarkdownEditor {
         }
         controller.set_image_picker(self.image_picker.clone());
         controller.set_mentions(self.mentions.clone());
+        controller.set_ledger(self.ledger.0.clone());
+        use_hook(move || controller.refresh_values());
 
         use_value_sync(self.value.clone(), controller, self.dialect);
 
@@ -716,6 +743,10 @@ impl Component for MarkdownEditor {
                 }
             })
             .children(blocks)
+            .maybe_child((!read_only || view.reading).then(|| FormulaOverlays {
+                controller,
+                theme: Rc::clone(&theme),
+            }))
     }
 
     fn render_key(&self) -> DiffKey {

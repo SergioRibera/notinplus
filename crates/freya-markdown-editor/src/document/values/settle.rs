@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::place::{named_marks, results};
-use super::{Calculation, Found, Outside, ValuePlace, ValueRef, ValueState, today};
+use super::{Found, Outside, ValuePlace, ValueRef, ValueState, today};
 use crate::document::table::{Column, Pinned};
 use crate::document::{Atom, BlockId, BlockKind, Document, Expr, Number, TextTarget};
 
@@ -224,8 +224,7 @@ impl Document {
                     .inline_mut(target)
                     .and_then(|inline| inline.atom_mut(atom))
                 {
-                    result.formula = formula.to_string();
-                    result.result = Calculation::text_of(formula);
+                    result.change(formula);
                 }
             }
         }

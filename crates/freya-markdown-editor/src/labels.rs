@@ -16,9 +16,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use notin_i18n::Lang;
+use notin_i18n::{Lang, tr};
 
-use crate::document::{Aggregate, BlockType, CalloutKind, HeadingLevel, Scope, Total};
+use crate::document::{
+    Aggregate, BlockType, CalloutKind, Function, HeadingLevel, Scope, Summary, Total, ValueName,
+};
 
 macro_rules! labels {
     ($($name:ident = $id:literal,)*) => {
@@ -227,8 +229,6 @@ labels! {
     ScopeChecked = "md-scope-checked",
     ScopeUnchecked = "md-scope-unchecked",
     ColumnName = "md-column-name",
-    FormulaPlaceholder = "md-formula-placeholder",
-    FormulaHint = "md-formula-hint",
     FormulaInvalid = "md-formula-invalid",
     RemoveComputedColumn = "md-remove-computed-column",
     NoNumberIn = "md-no-number-in",
@@ -237,6 +237,57 @@ labels! {
     CalcReplace = "md-calc-replace",
     CalcAppend = "md-calc-append",
     Contents = "md-contents",
+    FormulaComputedColumn = "md-formula-computed-column",
+    FormulaResult = "md-formula-result",
+    ResultCaption = "md-result-caption",
+    ResultName = "md-result-name",
+    ValueNameField = "md-value-name-field",
+    EditName = "md-edit-name",
+    InsertValue = "md-insert-value",
+    Functions = "md-functions",
+    SearchValues = "md-search-values",
+    ThisDocument = "md-this-document",
+    OtherDocuments = "md-other-documents",
+    ThisTable = "md-this-table",
+    InTheText = "md-in-the-text",
+    OtherColumnOrCell = "md-other-column-or-cell",
+    CellsOfColumn = "md-cells-of-column",
+    PickFromPage = "md-pick-from-page",
+    PickHint = "md-pick-hint",
+    UseValue = "md-use-value",
+    Cancel = "md-cancel",
+    Close = "md-close",
+    NothingFound = "md-nothing-found",
+    NoValuesYet = "md-no-values-yet",
+    NoOtherValues = "md-no-other-values",
+    FormulaUnfinished = "md-formula-unfinished",
+    FormulaCircular = "md-formula-circular",
+    FormulaNoResult = "md-formula-no-result",
+    NameValue = "md-name-value",
+    RemoveName = "md-remove-name",
+    EditFormula = "md-edit-formula",
+    ConvertToText = "md-convert-to-text",
+    PickAnother = "md-pick-another",
+    TableName = "md-table-name",
+    Calculation = "md-calculation",
+    CalculationDetail = "md-calculation-detail",
+    ExposeAnyway = "md-expose-anyway",
+    FunctionSum = "md-function-sum",
+    FunctionAverage = "md-function-average",
+    FunctionMin = "md-function-min",
+    FunctionMax = "md-function-max",
+    FunctionCount = "md-function-count",
+    FunctionRound = "md-function-round",
+    FunctionPercent = "md-function-percent",
+    FunctionIf = "md-function-if",
+    FunctionSumDetail = "md-function-sum-detail",
+    FunctionAverageDetail = "md-function-average-detail",
+    FunctionMinDetail = "md-function-min-detail",
+    FunctionMaxDetail = "md-function-max-detail",
+    FunctionCountDetail = "md-function-count-detail",
+    FunctionRoundDetail = "md-function-round-detail",
+    FunctionPercentDetail = "md-function-percent-detail",
+    FunctionIfDetail = "md-function-if-detail",
 }
 
 impl Label {
@@ -339,6 +390,66 @@ impl Labels {
                 total.skipped,
                 self.get(Label::WithoutNumber)
             )
+        }
+    }
+
+    /// Name of a function of formulas.
+    #[must_use]
+    pub fn function(&self, function: Function) -> &str {
+        self.get(match function {
+            Function::Sum => Label::FunctionSum,
+            Function::Average => Label::FunctionAverage,
+            Function::Min => Label::FunctionMin,
+            Function::Max => Label::FunctionMax,
+            Function::Count => Label::FunctionCount,
+            Function::Round => Label::FunctionRound,
+            Function::Percent => Label::FunctionPercent,
+            Function::If => Label::FunctionIf,
+        })
+    }
+
+    /// What a function of formulas does.
+    #[must_use]
+    pub fn function_detail(&self, function: Function) -> &str {
+        self.get(match function {
+            Function::Sum => Label::FunctionSumDetail,
+            Function::Average => Label::FunctionAverageDetail,
+            Function::Min => Label::FunctionMinDetail,
+            Function::Max => Label::FunctionMaxDetail,
+            Function::Count => Label::FunctionCountDetail,
+            Function::Round => Label::FunctionRoundDetail,
+            Function::Percent => Label::FunctionPercentDetail,
+            Function::If => Label::FunctionIfDetail,
+        })
+    }
+
+    /// Name of a summary of a column, with the rows it looks at when they
+    /// are not all.
+    #[must_use]
+    pub fn summary(&self, summary: Summary) -> String {
+        let name = self.aggregate(summary.op);
+        if summary.scope == Scope::All {
+            name.to_owned()
+        } else {
+            format!("{name}, {}", self.scope(summary.scope).to_lowercase())
+        }
+    }
+
+    /// What people call a value formulas use.
+    #[must_use]
+    pub fn value_name(&self, name: &ValueName) -> String {
+        match name {
+            ValueName::Text(name) => name.clone(),
+            ValueName::Total {
+                table,
+                column,
+                summary,
+            } => {
+                tr!("md-value-total", "table" => table.clone(), "summary" => self.summary(*summary), "column" => column.clone())
+            }
+            ValueName::Cell { table, column, row } => {
+                tr!("md-value-cell", "table" => table.clone(), "column" => column.clone(), "row" => row.clone())
+            }
         }
     }
 

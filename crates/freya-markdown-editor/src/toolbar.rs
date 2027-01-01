@@ -710,6 +710,11 @@ fn insert_items(
                 close();
             })
             .icon(lucide::sigma(), icon),
+            MenuItem::new(text.get(Label::Calculation), move || {
+                close();
+                controller.start_calculation();
+            })
+            .icon(lucide::calculator(), icon),
             MenuItem::new(text.get(Label::TableOfContents), move || {
                 controller.insert_block(BlockKind::TableOfContents);
                 close();
