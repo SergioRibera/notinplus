@@ -1521,3 +1521,37 @@ fn a_handle_never_sends_the_caret_to_the_end() {
         "dropping a row took the caret somewhere"
     );
 }
+
+/// The button that adds a row or a column is where the mouse is.
+#[test]
+fn the_add_button_is_in_the_middle_of_the_edge_of_the_cell() {
+    let mut harness = Harness::new(PRICES);
+    let cell = text_center(&harness, "Arroz");
+    harness.runner.move_cursor(cell);
+    harness.settle();
+    let row = named_center(&harness, "Row options").expect("row handle");
+    let column = named_center(&harness, "Column options").expect("column handle");
+    let mut at = cell;
+    while named_center(&harness, "Add row").is_none() {
+        at.1 += 1.;
+        assert!(at.1 < cell.1 + 60., "no row divider");
+        harness.runner.move_cursor(at);
+        harness.settle();
+    }
+    harness.snapshot("table_add_row_here");
+    let button = named_center(&harness, "Add row").expect("button");
+    assert!((button.0 - column.0).abs() < 1., "{button:?} {column:?}");
+    at = (at.0, cell.1);
+    harness.runner.move_cursor(at);
+    harness.settle();
+    let divider = |harness: &Harness| {
+        named_center(harness, "Add column").filter(|button| (button.1 - row.1).abs() < 1.)
+    };
+    while divider(&harness).is_none() {
+        at.0 += 1.;
+        assert!(at.0 < cell.0 + 400., "no column divider");
+        harness.runner.move_cursor(at);
+        harness.settle();
+    }
+    harness.snapshot("table_add_column_here");
+}

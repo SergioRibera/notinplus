@@ -1215,12 +1215,23 @@ impl TableView {
             }
             None => [hovered.gap, None],
         };
+        // By the mouse, in the middle of the edge of the cell it is over.
         // Those of a picked row go on its other end: a row is too low for
         // both of them and its handle.
         let row_buttons = if picked.is_some() {
             places.shown.min(places.width())
         } else {
+            hovered
+                .cell
+                .and_then(|cell| places.visible_column(cell.column))
+                .map_or(0., |(left, right)| f32::midpoint(left, right))
+        };
+        let column_buttons = if picked.is_some() {
             0.
+        } else {
+            hovered.cell.map_or(0., |cell| {
+                places.heights[cell.row].mul_add(0.5, places.top(cell.row))
+            })
         };
         for gap in gaps.into_iter().flatten() {
             let mut picked = handles.picked;
@@ -1240,7 +1251,7 @@ impl TableView {
                     if at >= usize::from(places.checks) && places.shows_divider(at) =>
                 {
                     controls.push(add_button(
-                        (places.left(at), 0.),
+                        (places.left(at), column_buttons),
                         labels.get(Label::AddColumn),
                         &theme.colors,
                         move || {
